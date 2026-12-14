@@ -1,0 +1,24 @@
+F300 AI PTT third-party provenance
+==================================
+
+sherpa-onnx 2.0.4
+- Official project: https://github.com/k2-fsa/sherpa-onnx
+- Kotlin bindings: tag v2.0.4, sherpa-onnx/kotlin-api
+- ARMv7 native libraries: official sherpa-onnx-v2.0.4-android.tar.bz2 release
+- The upstream Apache License 2.0 is included as THIRD_PARTY_SHERPA_ONNX_LICENSE.txt.
+
+Offline ASR model
+- Distributed archive: sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2
+- Documentation: https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html
+- Upstream model: https://www.modelscope.cn/models/crazyant/speech_paraformer_asr_nat-zh-cn-16k-common-vocab8358-onnx/summary
+- Files used: model.int8.onnx, tokens.txt, README.md.
+
+Offline TTS model
+- Distributed archive: vits-icefall-zh-aishell3.tar.bz2
+- Documentation: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html
+- Model trained on AISHELL-3; 174 speakers.
+- Files used: model.onnx, lexicon.txt, tokens.txt, phone.fst, date.fst, number.fst.
+- rule.far is intentionally not packaged; the equivalent individual FST rules avoid about 180 MB.
+
+Test-only dependencies and the official ASR test WAV are not included in the application APK.
+Model redistribution permissions were not independently established by this notice. Review the upstream model and dataset terms before public or commercial redistribution.

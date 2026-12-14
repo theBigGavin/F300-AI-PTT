@@ -1,0 +1,12 @@
+.gradle/
+.gradle-home/
+.idea/
+.toolchain/
+.dependency-cache/
+.android-build/
+dist/
+**/build/
+local.properties
+*.jks
+*.keystore
+config.json

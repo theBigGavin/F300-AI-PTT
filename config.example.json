@@ -1,0 +1,12 @@
+{
+  "baseUrl": "https://api.openai.com/v1",
+  "apiKey": "在这里填写你的_API_密钥",
+  "model": "在这里填写模型名",
+  "systemPrompt": "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。",
+  "testMode": false,
+  "keys": {
+    "ptt": 139,
+    "confirm": 140,
+    "edit": 141
+  }
+}
