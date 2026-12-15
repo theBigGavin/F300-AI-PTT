@@ -3,8 +3,10 @@ package com.f300.aiptt
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Process
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class PttRecorder {
     private var audioRecord: AudioRecord? = null
@@ -12,7 +14,7 @@ class PttRecorder {
     private val running = AtomicBoolean(false)
     @Volatile private var lastAudio: ByteArray = ByteArray(0)
 
-    fun start(onError: (String) -> Unit): Boolean {
+    fun start(onError: (String) -> Unit, onChunk: (ShortArray, Float) -> Unit = { _, _ -> }): Boolean {
         if (running.get()) return false
         val minimum = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -45,18 +47,22 @@ class PttRecorder {
             return false
         }
         lastAudio = ByteArray(0)
-        worker = Thread({
+        worker = VoiceThreads.thread("f300-audio-recorder", Process.THREAD_PRIORITY_URGENT_AUDIO) {
             val output = ByteArrayOutputStream(SAMPLE_RATE * 2 * 12)
             val buffer = ShortArray(1024)
             try {
                 while (running.get()) {
                     val count = record.read(buffer, 0, buffer.size)
                     if (count > 0) {
+                        var energy = 0.0
                         for (index in 0 until count) {
                             val value = buffer[index].toInt()
+                            energy += value.toDouble() * value.toDouble()
                             output.write(value and 0xff)
                             output.write((value shr 8) and 0xff)
                         }
+                        val level = (sqrt(energy / count) / 32768.0).toFloat()
+                        onChunk(buffer.copyOf(count), level)
                         if (output.size() >= MAX_BYTES) break
                     } else if (count < 0 && running.get()) {
                         throw IllegalStateException("录音读取错误：$count")
@@ -71,7 +77,7 @@ class PttRecorder {
                 if (audioRecord === record) audioRecord = null
                 lastAudio = output.toByteArray()
             }
-        }, "f300-audio-recorder")
+        }
         worker?.start()
         return true
     }

@@ -1,0 +1,50 @@
+{
+  "device": "DOSMONO T2",
+  "text": "你好，这是声谈离线语音基准测试。今天天气怎么样？",
+  "whole": {
+    "firstAudioMs": 10232,
+    "totalMs": 14547,
+    "segments": [],
+    "gaps": []
+  },
+  "pipeline": {
+    "firstAudioMs": 7172,
+    "totalMs": 13805,
+    "segments": [
+      {
+        "index": 0,
+        "text": "你好，这是声谈离线语音基准测试。",
+        "sampleRate": 8000,
+        "audioDurationMs": 3110,
+        "synthesisMs": 7139,
+        "synthesisStartedMs": 23,
+        "synthesizedMs": 7162,
+        "playbackStartedMs": 7172,
+        "writesFinishedMs": 9732,
+        "playbackFinishedMs": 10267
+      },
+      {
+        "index": 1,
+        "text": "今天天气怎么样？",
+        "sampleRate": 8000,
+        "audioDurationMs": 1655,
+        "synthesisMs": 4922,
+        "synthesisStartedMs": 7164,
+        "synthesizedMs": 12086,
+        "playbackStartedMs": 12092,
+        "writesFinishedMs": 13303,
+        "playbackFinishedMs": 13798
+      }
+    ],
+    "gaps": [
+      {
+        "beforeIndex": 1,
+        "gapMs": 1825,
+        "synthesisNotReadyMs": 1819,
+        "previousFinishedMs": 10267,
+        "nextSynthesizedMs": 12086,
+        "nextStartedMs": 12092
+      }
+    ]
+  }
+}

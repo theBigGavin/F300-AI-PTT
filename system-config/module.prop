@@ -1,0 +1,6 @@
+id=f300_ptt_keylayout
+name=F300 PTT key layout
+version=v1
+versionCode=1
+author=F300 AI PTT
+description=Maps sprd-gpio-keys scan code 88 from F12 to F9 without modifying the system partition.

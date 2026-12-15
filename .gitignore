@@ -10,3 +10,10 @@ local.properties
 *.jks
 *.keystore
 config.json
+.reference/
+device-backup/
+model-downloads/
+test-evidence/
+verification/*
+!verification/speech-pipeline-before.json
+!verification/speech-pipeline-final.json

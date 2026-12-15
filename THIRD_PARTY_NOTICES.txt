@@ -20,5 +20,11 @@ Offline TTS model
 - Files used: model.onnx, lexicon.txt, tokens.txt, phone.fst, date.fst, number.fst.
 - rule.far is intentionally not packaged; the equivalent individual FST rules avoid about 180 MB.
 
+Offline punctuation model
+- Distributed with the sherpa-onnx Paraformer small model archive.
+- Upstream model: https://www.modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/summary
+- Files used: model.int8.onnx and its upstream README.md.
+- English synthesis uses the device's existing Android/Pico TTS service; no Pico engine binary is bundled.
+
 Test-only dependencies and the official ASR test WAV are not included in the application APK.
 Model redistribution permissions were not independently established by this notice. Review the upstream model and dataset terms before public or commercial redistribution.

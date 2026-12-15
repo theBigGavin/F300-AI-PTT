@@ -30,10 +30,31 @@ class VoiceEngineInstrumentedTest {
         val engine = VoiceEngine(target)
         try {
             engine.initialize()
+
+            // Feed the same real recording in 100 ms chunks, decode a midpoint preview,
+            // then verify that the tail-inclusive streaming result matches one-shot ASR.
+            val streaming = engine.newStreamingSession()
+            val midpoint = pcm.size / 2
+            var offset = 0
+            while (offset < midpoint) {
+                val end = minOf(offset + 1600, midpoint)
+                streaming.append(pcm.copyOfRange(offset, end))
+                offset = end
+            }
+            val partial = streaming.decode()
+            Log.i("F300VoiceTest", "ASR_PARTIAL=$partial")
+            assertTrue("Streaming preview returned blank text", partial.isNotBlank())
+            assertTrue("Streaming preview did not recognize Chinese", partial.any { it in '\u4e00'..'\u9fff' })
+            streaming.append(pcm.copyOfRange(midpoint, pcm.size))
+            val streamedText = streaming.decode(final = true)
+            Log.i("F300VoiceTest", "ASR_STREAM_FINAL=$streamedText")
+
             val text = engine.recognize(pcm)
             Log.i("F300VoiceTest", "ASR_RESULT=$text")
             assertTrue("ASR returned blank text", text.isNotBlank())
             assertTrue("ASR did not recognize Chinese", text.any { it in '\u4e00'..'\u9fff' })
+            assertTrue("Final ASR did not restore punctuation: $text", text.any { it in "，。！？；：" })
+            assertEquals("Streaming final result must include every queued chunk", text, streamedText)
 
             val tts = engine.tts ?: throw AssertionError("TTS was not initialized")
             assertEquals(174, tts.numSpeakers())
@@ -41,25 +62,64 @@ class VoiceEngineInstrumentedTest {
             assertEquals(tts.sampleRate(), audio.sampleRate)
             assertTrue(audio.samples.size > tts.sampleRate() / 2)
             assertTrue(audio.samples.any { max(it, -it) > 0.01f })
+            val chinesePeak = audio.samples.maxOf { max(it, -it) }
+            val chineseRms = kotlin.math.sqrt(audio.samples.map { it * it }.average())
+            Log.i("F300AudioTest", "Chinese sampleRate=${audio.sampleRate} samples=${audio.samples.size} peak=$chinesePeak rms=$chineseRms")
 
-            val playback = SpeechPlayer()
-            val finished = CountDownLatch(1)
-            val outcome = AtomicReference<String>()
-            try {
-                playback.speak(tts, "离线播报测试。", { completed ->
-                    outcome.set("finished:$completed")
-                    finished.countDown()
-                }, { message ->
-                    outcome.set("error:$message")
-                    finished.countDown()
-                })
-                assertTrue("Audio playback timed out", finished.await(60, TimeUnit.SECONDS))
-                assertEquals("finished:true", outcome.get())
-            } finally {
-                playback.release()
-            }
+            assertPlayback(target, tts, "离线播报测试。")
+            assertPlayback(target, tts, "AI")
+            assertPlayback(target, tts, "Hello F300, this is an offline English test.")
+            assertPlayback(target, tts, "你好，Hello F300，现在支持中英文混读。")
+            assertPlaybackCanBeStopped(target, tts)
         } finally {
             engine.release()
+        }
+    }
+
+    private fun assertPlaybackCanBeStopped(context: android.content.Context, tts: com.k2fsa.sherpa.onnx.OfflineTts) {
+        val playback = SpeechPlayer()
+        val finished = CountDownLatch(1)
+        val outcome = AtomicReference<String>()
+        try {
+            playback.speakMixed(
+                context,
+                tts,
+                "This is a long offline English playback used to verify cancellation without stale audio. " +
+                    "The listener should stop as soon as the user presses the push to talk button.",
+                { completed ->
+                    outcome.set("finished:$completed")
+                    finished.countDown()
+                },
+                { message ->
+                    outcome.set("error:$message")
+                    finished.countDown()
+                }
+            )
+            Thread.sleep(300)
+            playback.stop()
+            assertTrue("Cancelled playback did not finish", finished.await(15, TimeUnit.SECONDS))
+            assertEquals("finished:false", outcome.get())
+        } finally {
+            playback.release()
+        }
+    }
+
+    private fun assertPlayback(context: android.content.Context, tts: com.k2fsa.sherpa.onnx.OfflineTts, text: String) {
+        val playback = SpeechPlayer()
+        val finished = CountDownLatch(1)
+        val outcome = AtomicReference<String>()
+        try {
+            playback.speakMixed(context, tts, text, { completed ->
+                outcome.set("finished:$completed")
+                finished.countDown()
+            }, { message ->
+                outcome.set("error:$message")
+                finished.countDown()
+            })
+            assertTrue("Audio playback timed out: $text", finished.await(60, TimeUnit.SECONDS))
+            assertEquals("finished:true", outcome.get())
+        } finally {
+            playback.release()
         }
     }
 }

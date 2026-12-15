@@ -1,0 +1,70 @@
+{
+  "device": "DOSMONO T2",
+  "text": "你好，这是声谈离线语音基准测试。今天天气怎么样？",
+  "whole": {
+    "firstAudioMs": 6197,
+    "totalMs": 10493,
+    "chunks": [
+      {
+        "index": 0,
+        "text": "",
+        "sampleRate": 8000,
+        "audioDurationMs": 4206,
+        "synthesisMs": 0,
+        "synthesisStartedMs": 6172,
+        "synthesizedMs": 6172,
+        "writeStartedMs": 6193,
+        "writesFinishedMs": 10056,
+        "bufferedMsBeforeWrite": 0,
+        "starvedBeforeWrite": false
+      }
+    ],
+    "underrunCount": 0
+  },
+  "pipeline": {
+    "firstAudioMs": 3356,
+    "totalMs": 7446,
+    "chunks": [
+      {
+        "index": 0,
+        "text": "你好，这是声谈离线语音基准测试。今天天气怎么样？",
+        "sampleRate": 8000,
+        "audioDurationMs": 2544,
+        "synthesisMs": 3310,
+        "synthesisStartedMs": 27,
+        "synthesizedMs": 3337,
+        "writeStartedMs": 3345,
+        "writesFinishedMs": 5395,
+        "bufferedMsBeforeWrite": 0,
+        "starvedBeforeWrite": false
+      },
+      {
+        "index": 0,
+        "text": "你好，这是声谈离线语音基准测试。今天天气怎么样？",
+        "sampleRate": 8000,
+        "audioDurationMs": 1414,
+        "synthesisMs": 5455,
+        "synthesisStartedMs": 27,
+        "synthesizedMs": 5482,
+        "writeStartedMs": 5484,
+        "writesFinishedMs": 6895,
+        "bufferedMsBeforeWrite": 367,
+        "starvedBeforeWrite": false
+      },
+      {
+        "index": 0,
+        "text": "你好，这是声谈离线语音基准测试。今天天气怎么样？",
+        "sampleRate": 8000,
+        "audioDurationMs": 147,
+        "synthesisMs": 6233,
+        "synthesisStartedMs": 27,
+        "synthesizedMs": 6260,
+        "writeStartedMs": 6896,
+        "writesFinishedMs": 7050,
+        "bufferedMsBeforeWrite": 389,
+        "starvedBeforeWrite": false
+      }
+    ],
+    "underrunCount": 0
+  }
+}
