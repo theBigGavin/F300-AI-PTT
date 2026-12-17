@@ -16,6 +16,7 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -29,7 +30,24 @@ class SystemEnglishTtsInstrumentedTest {
             val wave = tts.synthesize("AI", File(context.cacheDir, "pico-ai.wav")) { true }
             val peak = wave.samples.maxOf { max(it, -it) }
             val rms = sqrt(wave.samples.map { it * it }.average())
-            Log.i("F300AudioTest", "AI sampleRate=${wave.sampleRate} samples=${wave.samples.size} peak=$peak rms=$rms first=${wave.samples.take(12)}")
+            Log.i("F300AudioTest", "AI raw sampleRate=${wave.sampleRate} samples=${wave.samples.size} peak=$peak rms=$rms first=${wave.samples.take(12)}")
+
+            val prepared = PcmPlayback.prepare(wave.samples, wave.sampleRate)
+            val preparedPeak = prepared.maxOf { abs(it.toInt()) } / 32767f
+            val preparedRms = sqrt(prepared.map {
+                val sample = it.toFloat() / 32767f
+                sample * sample
+            }.average())
+            var maxJump = 0
+            for (index in 1 until prepared.size) {
+                maxJump = maxOf(maxJump, abs(prepared[index].toInt() - prepared[index - 1].toInt()))
+            }
+            Log.i("F300AudioTest", "AI prepared peak=$preparedPeak rms=$preparedRms " +
+                "maxAdjacentJump=$maxJump first=${prepared.first()} last=${prepared.last()}")
+            assertTrue("Prepared English still clips: $preparedPeak", preparedPeak <= 0.85f)
+            assertTrue("Prepared English is silent: $preparedRms", preparedRms > 0.0f)
+            assertEquals("Prepared English starts with a hard edge", 0, prepared.first().toInt())
+            assertEquals("Prepared English ends with a hard edge", 0, prepared.last().toInt())
         } finally {
             tts.close()
         }

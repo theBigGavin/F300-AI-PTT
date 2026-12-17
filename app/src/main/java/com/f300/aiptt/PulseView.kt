@@ -3,16 +3,15 @@ package com.f300.aiptt
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
 import android.view.animation.LinearInterpolator
 import kotlin.math.min
 
-class PulseView(context: Context) : View(context) {
+internal class PulseView(context: Context, palette: ThemePalette) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var color = Color.parseColor("#70E1BC")
+    private var color = palette.accent
     private var active = false
     private var phase = 0f
     private var animator: ValueAnimator? = null

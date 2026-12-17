@@ -5,13 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,11 +32,18 @@ class MainActivityInstrumentedTest {
         // Permission is granted by `adb install -g`; UiAutomation.grantRuntimePermission needs API 28.
         target.getSharedPreferences("conversation", 0).edit().clear().commit()
         target.getSharedPreferences("ui", 0).edit().clear().commit()
+        // The isolated candidate package uses a deterministic local reply. Never read or
+        // overwrite the production package's AI endpoint, credentials, or conversation data.
+        AppConfig.externalConfigFile(target).writeText("""{"testMode":true}""")
 
         ActivityScenario.launch<MainActivity>(Intent(target, MainActivity::class.java)).use { scenario ->
-            waitForOverlay(scenario, "startup-overlay", true, 5_000)
-            waitForText(scenario, "中文识别")
-            screenshot(scenario, "00-startup.png")
+            // On this slow device, ActivityScenario may regain the main thread only after
+            // model loading has finished. Verify the splash when observable, then always
+            // verify the completed ready state instead of racing that transition.
+            if (overlayVisible(scenario, "startup-overlay")) {
+                waitForText(scenario, "中文识别")
+                screenshot(scenario, "00-startup.png")
+            }
             waitForOverlay(scenario, "startup-overlay", false, 90_000)
             waitForText(scenario, "可以说话", 15_000)
 
@@ -49,7 +61,40 @@ class MainActivityInstrumentedTest {
             waitForOverlay(scenario, "key-guide-overlay", true)
             pressKey(instrumentation, KeyEvent.KEYCODE_BACK)
             waitForOverlay(scenario, "key-guide-overlay", false)
+            assertFalse(hasText(scenario, "A · 删除"))
+            assertFalse(hasText(scenario, "B · 发送"))
+            assertFalse(hasText(scenario, "松开识别  ·  插入光标处"))
+            scenario.onActivity {
+                assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN != 0)
+            }
             screenshot(scenario, "00-home.png")
+
+            // Both palettes round-trip without recreating the Activity or loading ASR again.
+            var originalActivity: MainActivity? = null
+            scenario.onActivity { originalActivity = it }
+            click(scenario, "设置")
+            waitForSettings(instrumentation)
+            clickSettings(instrumentation, "瓷韵白")
+            Thread.sleep(400)
+            waitForSettings(instrumentation)
+            pressKey(instrumentation, KeyEvent.KEYCODE_BACK)
+            waitForText(scenario, "可以说话")
+            assertTrue(composerText(scenario).isEmpty())
+            scenario.onActivity {
+                assertSame(originalActivity, it)
+                assertEquals(ThemePalettes.light.primaryText, it.window.navigationBarColor)
+            }
+            screenshot(scenario, "00-home-porcelain.png")
+            click(scenario, "设置")
+            waitForSettings(instrumentation)
+            clickSettings(instrumentation, "星夜黑")
+            Thread.sleep(400)
+            waitForSettings(instrumentation)
+            pressKey(instrumentation, KeyEvent.KEYCODE_BACK)
+            waitForText(scenario, "可以说话")
+            scenario.onActivity {
+                assertEquals(ThemePalettes.dark.background, it.window.navigationBarColor)
+            }
 
             // A genuinely short press preserves the empty draft.
             pressKey(instrumentation, KeyEvent.KEYCODE_F9)
@@ -102,7 +147,8 @@ class MainActivityInstrumentedTest {
 
             // With no selection, A is a single-character backspace.
             scenario.onActivity { composer(it).setSelection(12, 12) }
-            click(scenario, "A · 删除")
+            Thread.sleep(400)
+            pressKey(instrumentation, KeyEvent.KEYCODE_F10)
             waitForText(scenario, "请提醒我明天上午十点开")
             click(scenario, "撤销")
             waitForText(scenario, "请提醒我明天上午十点开会")
@@ -130,6 +176,30 @@ class MainActivityInstrumentedTest {
             click(scenario, "保留当前对话")
             waitForText(scenario, "本机测试回复，不是 AI 内容。")
         }
+    }
+
+    private fun clickSettings(instrumentation: android.app.Instrumentation, value: String) {
+        var clicked = false
+        instrumentation.runOnMainSync {
+            val settings = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED).filterIsInstance<SettingsActivity>().firstOrNull()
+            if (settings != null) clicked = findAction(settings.window.decorView, value)?.performClick() == true
+        }
+        assertTrue("Enabled settings action not found: $value", clicked)
+    }
+
+    private fun waitForSettings(instrumentation: android.app.Instrumentation) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            var resumed = false
+            instrumentation.runOnMainSync {
+                resumed = ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.RESUMED).any { it is SettingsActivity }
+            }
+            if (resumed) return
+            Thread.sleep(100)
+        }
+        throw AssertionError("SettingsActivity did not become resumed")
     }
 
     private fun pressKey(instrumentation: android.app.Instrumentation, keyCode: Int) {

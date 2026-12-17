@@ -20,19 +20,19 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class SpeechPipelineBenchmarkInstrumentedTest {
     @Test
-    fun sentencePipelineStartsAudioBeforeWholeReplySynthesis() {
+    fun matchaSentenceCallbacksShareOneContinuousPlaybackTrack() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val engine = VoiceEngine(target)
         try {
             val tts = engine.ensureTts()
-            tts.generate("预热", sid = 10, speed = 1.0f)
-            val whole = measure(tts, pipelined = false)
-            val pipeline = measure(tts, pipelined = true)
+            tts.generate("预热", sid = 0, speed = 1.0f)
+            val mixed = measure(tts, text = MIXED_TEXT)
+            assertTrue("Matcha did not produce sentence callbacks", mixed.getInt("chunkCount") > 1)
             val report = JSONObject()
                 .put("device", Build.MODEL)
-                .put("text", TEXT)
-                .put("whole", whole)
-                .put("pipeline", pipeline)
+                .put("engine", "matcha")
+                .put("text", MIXED_TEXT)
+                .put("mixed", mixed)
             val output = File(target.getExternalFilesDir(null), "benchmark/speech-pipeline.json").apply {
                 parentFile?.mkdirs()
                 writeText(report.toString(2), Charsets.UTF_8)
@@ -44,7 +44,7 @@ class SpeechPipelineBenchmarkInstrumentedTest {
         }
     }
 
-    private fun measure(tts: OfflineTts, pipelined: Boolean): JSONObject {
+    private fun measure(tts: OfflineTts, text: String): JSONObject {
         val startedAt = SystemClock.elapsedRealtime()
         val firstAudioMs = AtomicLong(-1)
         val finished = CountDownLatch(1)
@@ -63,17 +63,7 @@ class SpeechPipelineBenchmarkInstrumentedTest {
                 outcome.set("error:$message")
                 finished.countDown()
             }
-            if (pipelined) {
-                player.speakMixed(
-                    InstrumentationRegistry.getInstrumentation().targetContext,
-                    tts,
-                    TEXT,
-                    onFinished,
-                    onError
-                )
-            } else {
-                player.speak(tts, TEXT, onFinished, onError)
-            }
+            player.speak(tts, text, onFinished, onError)
             assertTrue("Playback timed out", finished.await(90, TimeUnit.SECONDS))
             assertTrue("Unexpected playback outcome: ${outcome.get()}", outcome.get() == "finished:true")
             assertTrue("AudioTrack never started", firstAudioMs.get() >= 0)
@@ -96,6 +86,7 @@ class SpeechPipelineBenchmarkInstrumentedTest {
             return JSONObject()
                 .put("firstAudioMs", firstAudioMs.get())
                 .put("totalMs", SystemClock.elapsedRealtime() - startedAt)
+                .put("chunkCount", timings.size)
                 .put("chunks", chunks)
                 .put("underrunCount", timings.count { it.starvedBeforeWrite })
         } finally {
@@ -105,5 +96,7 @@ class SpeechPipelineBenchmarkInstrumentedTest {
 
     companion object {
         private const val TEXT = "你好，这是声谈离线语音基准测试。今天天气怎么样？"
+        private const val MIXED_TEXT = "你好，欢迎使用声谈。Hello F300, this is an offline English test. " +
+            "现在继续中文播报。AI 可以帮助你回答问题。Thank you. 测试结束。"
     }
 }

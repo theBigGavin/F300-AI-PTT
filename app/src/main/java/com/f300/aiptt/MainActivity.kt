@@ -2,15 +2,22 @@ package com.f300.aiptt
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : Activity(), VoiceUi.Listener {
@@ -27,6 +34,9 @@ class MainActivity : Activity(), VoiceUi.Listener {
     private var voiceEngine: VoiceEngine? = null
 
     private var engineReady = false
+    private var waitingForUserUnlock = false
+    private var unlockReceiver: BroadcastReceiver? = null
+    private var currentTheme: AppThemeMode? = null
     private var startupStartedAt = 0L
     private var recording = false
     private var recognizing = false
@@ -59,13 +69,36 @@ class MainActivity : Activity(), VoiceUi.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val userUnlocked = getSystemService(UserManager::class.java).isUserUnlocked
+        if (DirectBootSplash.shouldWaitForUnlock(BuildConfig.KIOSK_DEFAULT, userUnlocked)) {
+            waitingForUserUnlock = true
+            DirectBootSplash.show(this)
+            unlockReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_USER_UNLOCKED &&
+                        getSystemService(UserManager::class.java).isUserUnlocked
+                    ) recreate()
+                }
+            }
+            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+            return
+        }
+        AppPreferences.provisionDedicatedKiosk(this)
+        VoiceResidentService.mainActivityAlive = true
+        VoiceResidentService.sync(this)
         store = ConversationStore(this)
         config = AppConfig.load(this)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         startupStartedAt = SystemClock.elapsedRealtime()
+        currentTheme = AppPreferences.theme(this)
         ui = VoiceUi(this, this)
         setContentView(ui.view)
-        ui.showStartup(10, "检查麦克风权限", "步骤 1/3 · 语音只在本机识别")
+        ui.showStartup(
+            10,
+            "检查麦克风权限",
+            "步骤 1/3 · 随后并行准备识别与播报",
+            "● 权限检查   ○ 中文识别   ○ 离线播报",
+        )
         ui.setStatus("正在准备", "离线模型只在本机运行")
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -77,10 +110,30 @@ class MainActivity : Activity(), VoiceUi.Listener {
 
     override fun onResume() {
         super.onResume()
+        if (waitingForUserUnlock) return
         if (::config.isInitialized) config = AppConfig.load(this)
+        val selectedTheme = AppPreferences.theme(this)
+        if (::ui.isInitialized && selectedTheme != currentTheme) {
+            val draft = ui.composerSnapshot()
+            // Rebuild only native views. The ASR/TTS engines and all conversation state stay alive.
+            ui = VoiceUi(this, this)
+            currentTheme = selectedTheme
+            setContentView(ui.view)
+            ui.hideStartup()
+            ui.restoreComposer(draft)
+        }
+        if (::ui.isInitialized) ui.applyFontScale()
         if (engineReady && !recording && !recognizing && !sending && !speaking) {
             setIdleStatus()
             render()
+        }
+        if (AppPreferences.kioskEnabled(this)) KioskController.enter(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::config.isInitialized) {
+            KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
         }
     }
 
@@ -92,24 +145,53 @@ class MainActivity : Activity(), VoiceUi.Listener {
             } else {
                 ui.showStartupError("需要麦克风权限", "请在系统设置中允许麦克风权限，然后重新打开应用。")
                 ui.setStatus("需要麦克风权限", "允许后才能使用离线语音识别", "error")
-                ui.setRecordEnabled(false, "请在系统设置中允许麦克风权限")
             }
         }
     }
 
     private fun initializeVoiceEngine() {
-        ui.showStartup(35, "加载中文识别模型", "步骤 2/3 · 播报模型将在需要时加载")
+        ui.showStartup(
+            30,
+            "正在加载离线语音",
+            "步骤 2/3 · 并行准备中文识别与离线播报",
+            "✓ 权限检查   ● 中文识别   ● 离线播报",
+        )
         asrExecutor.execute {
             var engine: VoiceEngine? = null
+            var loading = "中文识别"
             try {
                 val created = VoiceEngine(applicationContext)
                 engine = created
-                created.initializeAsr()
                 voiceEngine = created
+                val ttsStartedAt = SystemClock.elapsedRealtime()
+                val ttsLoad = ttsExecutor.submit(Callable { created.ensureTts() })
+                created.initializeAsr()
+                Log.i("F300Startup", "ASR ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
                 handler.post {
                     if (isDestroyed) return@post
-                    Log.i("F300Startup", "ASR ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
-                    ui.showStartup(100, "语音识别已就绪", "步骤 3/3 · 正在进入对话")
+                    ui.showStartup(
+                        65,
+                        "中文识别已就绪",
+                        "步骤 2/3 · 正在完成离线播报准备",
+                        "✓ 权限检查   ✓ 中文识别   ● 离线播报",
+                    )
+                }
+                loading = "离线播报"
+                try {
+                    ttsLoad.get()
+                } catch (error: ExecutionException) {
+                    throw error.cause ?: error
+                }
+                Log.i("F300Startup", "TTS ready in ${SystemClock.elapsedRealtime() - ttsStartedAt} ms")
+                handler.post {
+                    if (isDestroyed) return@post
+                    Log.i("F300Startup", "ASR and TTS ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
+                    ui.showStartup(
+                        100,
+                        "语音已就绪",
+                        "步骤 3/3 · 中文识别与离线播报均已加载",
+                        "✓ 权限检查   ✓ 中文识别   ✓ 离线播报",
+                    )
                     ui.hideStartup()
                     engineReady = true
                     setIdleStatus()
@@ -123,9 +205,8 @@ class MainActivity : Activity(), VoiceUi.Listener {
                 handler.post {
                     if (isDestroyed) return@post
                     engineReady = false
-                    ui.showStartupError("离线识别模型加载失败", readableError(error))
-                    ui.setStatus("离线模型加载失败", readableError(error), "error")
-                    ui.setRecordEnabled(false, "请查看应用日志或重新安装完整模型")
+                    ui.showStartupError("${loading}模型加载失败", readableError(error))
+                    ui.setStatus("离线语音准备失败", readableError(error), "error")
                 }
             }
         }
@@ -188,7 +269,6 @@ class MainActivity : Activity(), VoiceUi.Listener {
             else -> "识别后替换选中的文字"
         }
         ui.setStatus("正在聆听", detail, "normal", true)
-        ui.setRecordEnabled(true, "松开结束，最长 60 秒")
         handler.postDelayed(stopLongRecording, 60_000)
     }
 
@@ -214,7 +294,6 @@ class MainActivity : Activity(), VoiceUi.Listener {
         ui.showFinalizing()
         ui.setStatus("正在本机识别", "语音不会上传到网络", "normal", true)
         ui.setBusy(recognizing = true, sending = sending, speaking = speaking)
-        ui.setRecordEnabled(false, "正在识别，原草稿已保留")
         asrExecutor.execute {
             try {
                 if (activeCapture !== capture || isDestroyed) return@execute
@@ -326,6 +405,12 @@ class MainActivity : Activity(), VoiceUi.Listener {
         render()
     }
 
+    override fun onShowSettings() {
+        if (recording || recognizing || sending || newChatConfirming || ui.isKeyGuideVisible()) return
+        stopSpeaking()
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
     private fun sendConfirmedDraft() {
         val text = ui.composerSnapshot().text.trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
@@ -339,7 +424,6 @@ class MainActivity : Activity(), VoiceUi.Listener {
         sending = true
         ui.setStatus("正在等待 AI", "仅发送草稿文字，语音不上传", "normal", true)
         ui.setBusy(recognizing = false, sending = true, speaking = speaking)
-        ui.setRecordEnabled(false, "等待 AI 时可取消本次请求")
         render()
         aiExecutor.execute {
             try {
@@ -379,41 +463,29 @@ class MainActivity : Activity(), VoiceUi.Listener {
         if (text.isBlank() || speaking) return
         speaking = true
         val ticket = ++speechTicket
-        ui.setStatus(
-            if (engine.tts == null) "正在准备离线播报" else "正在离线播报",
-            if (engine.tts == null) "首次播报需要加载模型，按 PTT 可取消" else "按 PTT 可打断并说话",
-            "normal",
-            true
-        )
+        ui.setStatus("正在离线播报", "按 PTT 可打断并说话", "normal", true)
         render()
         ttsExecutor.execute {
-            try {
-                val tts = engine.ensureTts()
-                handler.post speechStart@{
-                    if (isDestroyed || ticket != speechTicket) return@speechStart
-                    ui.setStatus("正在离线播报", "按 PTT 可打断并说话", "normal", true)
-                    player.speakMixed(applicationContext, tts, text, {
-                        handler.post speechDone@{
-                            if (isDestroyed || ticket != speechTicket) return@speechDone
-                            speaking = false
-                            setIdleStatus()
-                            render()
-                        }
-                    }, { message ->
-                        handler.post speechError@{
-                            if (isDestroyed || ticket != speechTicket) return@speechError
-                            speaking = false
-                            showError("离线播报失败：$message")
-                        }
-                    })
-                }
-            } catch (error: Throwable) {
-                handler.post {
-                    if (isDestroyed || ticket != speechTicket) return@post
-                    speaking = false
-                    showError("离线播报准备失败：${readableError(error)}")
-                }
-            }
+            if (isDestroyed || ticket != speechTicket) return@execute
+            player.speak(
+                engine.ensureTts(),
+                text,
+                {
+                    handler.post speechDone@{
+                        if (isDestroyed || ticket != speechTicket) return@speechDone
+                        speaking = false
+                        setIdleStatus()
+                        render()
+                    }
+                },
+                { message ->
+                    handler.post speechError@{
+                        if (isDestroyed || ticket != speechTicket) return@speechError
+                        speaking = false
+                        showError("离线播报失败：$message")
+                    }
+                },
+            )
         }
     }
 
@@ -472,15 +544,6 @@ class MainActivity : Activity(), VoiceUi.Listener {
         ui.setBusy(recognizing, sending, speaking)
         ui.showConversation(store.messages(), notice)
         notice = ""
-        val canRecord = engineReady && !ui.isKeyGuideVisible() && activeCapture == null && !recognizing && !sending && !newChatConfirming
-        val reason = when {
-            !engineReady -> "离线模型尚未就绪"
-            speaking -> "按住可打断播报并录音"
-            sending -> "等待 AI 时可取消本次请求"
-            recognizing -> "正在识别，原草稿已保留"
-            else -> "松开识别  ·  插入光标处"
-        }
-        ui.setRecordEnabled(canRecord, reason)
     }
 
     private fun setIdleStatus() {
@@ -543,6 +606,13 @@ class MainActivity : Activity(), VoiceUi.Listener {
                     if (event.action == KeyEvent.ACTION_UP) onDismissKeyGuide()
                     return true
                 }
+                if (AppPreferences.kioskEnabled(this)) {
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        notice = "Kiosk 正在运行；可从右上角“设置”进入并退出。"
+                        render()
+                    }
+                    return true
+                }
                 val recentVirtualPttFallback = event.deviceId < 0 &&
                     SystemClock.elapsedRealtime() - lastPttKeyAt < 1500
                 // Stock firmware intercepts F12 before apps; the device key layout maps scan
@@ -558,11 +628,26 @@ class MainActivity : Activity(), VoiceUi.Listener {
     }
 
     override fun onPause() {
-        cancelActiveCapture()
+        if (!waitingForUserUnlock && ::ui.isInitialized) cancelActiveCapture()
         super.onPause()
     }
 
     override fun onDestroy() {
+        unlockReceiver?.let { unregisterReceiver(it) }
+        unlockReceiver = null
+        if (waitingForUserUnlock) {
+            player.release()
+            handler.removeCallbacksAndMessages(null)
+            ttsExecutor.shutdownNow()
+            asrExecutor.shutdownNow()
+            aiExecutor.shutdownNow()
+            super.onDestroy()
+            return
+        }
+        VoiceResidentService.mainActivityAlive = false
+        if (isTaskRoot && !isChangingConfigurations && AppPreferences.kioskEnabled(this)) {
+            VoiceResidentService.recover(this)
+        }
         cancelActiveCapture()
         requestTicket++
         recognitionTicket++

@@ -1,0 +1,67 @@
+diff --git a/kaldi-native-fbank/csrc/rfft.cc b/kaldi-native-fbank/csrc/rfft.cc
+--- a/kaldi-native-fbank/csrc/rfft.cc
++++ b/kaldi-native-fbank/csrc/rfft.cc
+@@ -31,6 +31,13 @@
+ namespace knf {
+ 
+ class Rfft::RfftImpl {
++ private:
++  struct ConfigDeleter {
++    void operator()(kiss_fftr_cfg p) const { kiss_fftr_free(p); }
++  };
++  using Config =
++      std::unique_ptr<std::remove_pointer_t<kiss_fftr_cfg>, ConfigDeleter>;
++
+  public:
+   RfftImpl(int32_t n, bool inverse) : n_(n), inverse_(inverse) {
+     if ((n & 1) != 0) {
+@@ -41,6 +48,11 @@
+     if (n < 0) {
+       KNF_LOGE("n should be positive. Given: %d", n);
+       throw std::invalid_argument("n should be positive");
++    }
++
++    cfg_.reset(kiss_fftr_alloc(n_, inverse_ ? 1 : 0, nullptr, nullptr));
++    if (!cfg_) {
++      throw std::runtime_error("Failed to allocate the real FFT plan");
+     }
+   }
+ 
+@@ -62,15 +74,9 @@
+ 
+  private:
+   void Forward(float *in_out) const {
+-    // kiss_fftr_free is the deallocator matching kiss_fftr_alloc; lifetime
+-    // is managed by the unique_ptr below (RAII).
+-    auto free_cfg = [](kiss_fftr_cfg p) { kiss_fftr_free(p); };  // NOLINT
+-    std::unique_ptr<std::remove_pointer_t<kiss_fftr_cfg>, decltype(free_cfg)>
+-        cfg(kiss_fftr_alloc(n_, 0, nullptr, nullptr), free_cfg);
+-
+     std::vector<kiss_fft_cpx> out(n_ / 2 + 1);
+ 
+-    kiss_fftr(cfg.get(), in_out, out.data());
++    kiss_fftr(cfg_.get(), in_out, out.data());
+ 
+     in_out[0] = out[0].r;
+     in_out[1] = out[n_ / 2].r;
+@@ -94,18 +100,13 @@
+       out[i].i = in_out[2 * i + 1];
+     }
+ 
+-    // kiss_fftr_free is the deallocator matching kiss_fftr_alloc; lifetime
+-    // is managed by the unique_ptr below (RAII).
+-    auto free_cfg = [](kiss_fftr_cfg p) { kiss_fftr_free(p); };  // NOLINT
+-    std::unique_ptr<std::remove_pointer_t<kiss_fftr_cfg>, decltype(free_cfg)>
+-        cfg(kiss_fftr_alloc(n_, 1, nullptr, nullptr), free_cfg);
+-
+-    kiss_fftri(cfg.get(), out.data(), in_out);
++    kiss_fftri(cfg_.get(), out.data(), in_out);
+   }
+ 
+  private:
+   int32_t n_;
+   bool inverse_ = false;
++  Config cfg_;
+ };
+ 
+ Rfft::Rfft(int32_t n, bool inverse /*=false*/)

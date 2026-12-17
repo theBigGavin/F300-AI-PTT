@@ -24,13 +24,13 @@ class VoiceEngine(private val context: Context) {
     @Volatile var tts: OfflineTts? = null
         private set
 
-    /** Test and utility entry point that explicitly needs both engines. */
+    /** Test and utility entry point that explicitly needs ASR and Matcha. */
     fun initialize() {
         initializeAsr()
         ensureTts()
     }
 
-    /** Only the recognizer gates the conversation screen; punctuation warms up separately. */
+    /** ASR can be initialized independently for staged setup; punctuation warms up separately. */
     @Synchronized
     fun initializeAsr() {
         check(!released) { "语音引擎已释放" }
@@ -100,7 +100,7 @@ class VoiceEngine(private val context: Context) {
         }
     }
 
-    /** TTS has its own lock so its lazy loading never blocks an in-progress ASR decode. */
+    /** Matcha stays resident alongside ASR; Chinese and English share one model. */
     fun ensureTts(): OfflineTts {
         check(!released) { "语音引擎已释放" }
         tts?.let { return it }
@@ -110,12 +110,14 @@ class VoiceEngine(private val context: Context) {
             val created = OfflineTts(
                 assetManager = context.assets,
                 config = getOfflineTtsConfig(
-                    modelDir = "models/tts",
-                    modelName = "model.onnx",
-                    lexicon = "lexicon.txt",
-                    ruleFsts = "models/tts/phone.fst,models/tts/date.fst,models/tts/number.fst",
+                    modelDir = "models/tts-matcha",
+                    acousticModelName = "model-steps-3.onnx",
+                    vocoder = "models/tts-matcha/vocos-16khz-univ.onnx",
+                    lexicon = "lexicon.txt,lexicon-en-us.txt",
+                    ruleFsts = "models/tts-matcha/phone-zh.fst," +
+                        "models/tts-matcha/date-zh.fst,models/tts-matcha/number-zh.fst",
                     numThreads = TTS_THREADS,
-                )
+                ),
             )
             tts = created
             return created

@@ -1,6 +1,6 @@
 package com.f300.aiptt
 
-/** Lightweight PCM16 resampling for the device's 8 kHz Chinese and 16 kHz English engines. */
+/** Lightweight PCM16 conversion for the shared 16 kHz playback stream. */
 internal object PcmResampler {
     const val OUTPUT_SAMPLE_RATE = 16_000
 

@@ -8,28 +8,32 @@
 - 按住 PTT 录音，松开后识别到光标位置，**绝不自动发送**；框选文字后重说会替换选区。
 - 点按输入框可移动光标或框选文字，系统输入法保持关闭，修改仍使用语音。
 - A 键删除选中的文字；无选区时删除光标前一个字符。误删和语音修改均可撤销。
-- B 键或触屏“发送”明确发送当前草稿；识别、插入和删除都不会触发请求。
+- B 键明确发送当前草稿；识别、插入和删除都不会触发请求。
 - 短录音保护、操作去抖、空识别保护和新建对话二次确认避免误操作。
+- 专用版通过 Device Owner 白名单进入系统级锁定任务；开机启动前台语音服务，异常进程退出后自动恢复。普通开发版仍按需使用 Android 原生屏幕固定。
 - 无真实 AI 配置时可开启本机测试模式；测试回复始终以“本机测试回复，不是 AI 内容。”开头。
 
 ## 设备与依赖
 
 - Android 7.0（API 24）或更高版本
 - `armeabi-v7a`
-- 建议至少 2 GB RAM；当前调试 APK 约 206 MB
+- 建议至少 2 GB RAM；当前仅 Matcha 调试 APK 约 348 MB
 - JDK 17、Android SDK 35、Build Tools 35.0.0
 - Gradle 8.9（使用仓库内 wrapper）
 
-离线引擎使用 sherpa-onnx 2.0.4 官方 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型，TTS 使用 VITS Icefall AISHELL3 模型。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
+离线引擎使用 sherpa-onnx 2.0.4 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型；TTS 固定使用 Matcha 中英双语声学模型与 Vocos 声码器，中文、英文和混读不再切换引擎。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
 
 ## 低性能设备调度
 
 - F300 是四核 Cortex-A7 同构 CPU，不使用大小核假设。ASR 与 TTS 固定使用四个推理线程，避免系统空闲热插拔时 `availableProcessors()` 误报单核；普通 interactive 调度下已验证，无需长期锁定性能模式。
-- 离线 Paraformer 的预览只解码最近 4 秒，松开 PTT 后始终对完整录音做最终识别；标点模型独立后台加载，不阻塞对话界面启动。
-- 中文 TTS 使用原生回调边合成边输出，容量为 2 的有界内存队列提供背压；每次回复共用一条 AudioTrack，仅在最后排空一次。中文 8 kHz 与英文 16 kHz 统一为 16 kHz 输出，中英混读仅在开播前预缓冲两块。
+- 启动期使用独立线程并行装载 ASR 与 TTS，两者都就绪后才进入对话，避免首次播报再次等待模型加载；标点模型仍在独立后台预热。
+- 离线 Paraformer 的预览只解码最近 4 秒，松开 PTT 后始终对完整录音做最终识别。
+- Matcha 使用原生句批回调输出，容量为 2 的有界内存队列提供背压；每次回复共用一条 16 kHz AudioTrack，仅在最后排空一次。该机制是句级流水，不是帧级实时流式；长回复是否欠载以真机报告为准。
 - 录音和播放线程使用音频优先级，AI 网络与标点预加载使用后台优先级。最长 60 秒的 PCM 与模型保留在内存，冷对话记录仍使用现有文件存储，不把热点 PCM 或模型主动换出到闪存。
 
-相同测试回复的真机对照中，旧链路首次出声为 7.172 秒、总耗时 13.805 秒，并有约 1.825 秒句间空隙；当前链路首次出声为 3.356 秒、总耗时 7.446 秒，中文与中英混读测试均未检测到音频欠载。原始结果保存在 `verification/speech-pipeline-before.json` 和 `verification/speech-pipeline-final.json`；这些数据不代表主观听感验收。
+Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。报告记录首音时间、逐句合成耗时和 AudioTrack 欠载，不把测试完成等同于零停顿，也不代表主观听感验收。
+
+本机实测未采用 XNNPACK 或动态 INT8：前者在这台 ARMv7 设备上更慢，后者初始化略快但推理更慢。C++ 词典预分配候选也没有缩短启动，已拒绝合入；正式版继续使用四线程 CPU 和已验证的 ARMv7 运行库。
 
 ## 构建
 
@@ -43,7 +47,7 @@ Windows 可使用：
 gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。调试应用 ID 为 `com.f300.aiptt.candidate`，测试应用 ID 为 `com.f300.aiptt.candidate.test`，均不会覆盖正式包 `com.f300.aiptt`。
 
 ## 配置 AI 接口
 
@@ -61,7 +65,7 @@ Root 设备通过 Magisk 模块安装，不写原厂系统分区：将 `system-c
 
 ## 测试与验证状态
 
-桌面测试覆盖光标插入、选区替换、逐字删除、Unicode 字符、空输入、请求体、历史上限、HTTP 错误、PCM 转换、8→16 kHz 重采样、识别滑窗、播放分段，以及有界流水线的并行、预缓冲、背压、取消和异常传播。
+桌面测试覆盖光标插入、选区替换、逐字删除、Unicode 字符、空输入、请求体、历史上限、HTTP 错误、PCM 转换、采样率归一、峰值与防爆音处理、识别滑窗，以及有界流水线的并行、预缓冲、背压、取消和异常传播。
 
 设备测试使用真实 ARMv7 引擎、官方中文测试音频和真实 Activity，覆盖 ASR、TTS、AudioTrack 播放，以及输入框插入、选区替换、A 删除、撤销、B 发送和新建对话取消。运行方式：
 
@@ -69,10 +73,18 @@ Root 设备通过 Magisk 模块安装，不写原厂系统分区：将 `system-c
 ./gradlew testDebugUnitTest assembleDebugAndroidTest
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -r com.f300.aiptt.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -r com.f300.aiptt.candidate.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-当前 52 项桌面单测通过；设备回归包括官方中文音频识别、离线合成、连续中文与中英混读、播放取消、系统音频播放和 IM 输入框编辑。F9／F10／F11 已通过系统按键注入回归，实体键和真实麦克风已完成初步手工验证。真实 AI 服务需在用户提供有效接口配置后验证；连续播报与英文音色仍建议由使用者做最终听感验收。
+当前普通版与 Kiosk 版各有 56 项桌面单测通过；设备回归包括官方中文音频识别、Matcha 离线合成、连续中文与中英混读、播放取消和 IM 输入框编辑。F9／F10／F11 已通过系统按键注入回归，实体键和真实麦克风已完成初步手工验证。真实 AI 服务需在用户提供有效接口配置后验证；连续播报与英文音色仍建议由使用者做最终听感验收。
+
+## 0.2.1 Kiosk 与常驻修正
+
+专用版使用 Device Owner 管理的 `LOCKED` 任务，不再把普通 `PINNED` 屏幕固定当作 Kiosk 完成。设备已有系统账号时，保留账号，通过 `dpm set-active-admin` 和 root 写入可恢复的 Device Owner 标记。前台语音服务支持开机启动、`START_STICKY` 异常恢复和任务移除恢复；主动退出 Kiosk 会停止服务并解除锁定。
+
+Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统栏。专用刷机包使用可恢复的 Magisk 启动模块将上下装饰区域移出屏幕，同时保留 SystemUI、ADB、Root、音量与 USB 功能。`KioskInstrumentedTest` 覆盖真实锁定状态、最近任务与状态栏手势、前台服务启停和恢复；另已在 F300 上完成重启及强制终止进程后的恢复验证。ADB `force-stop` 是显式开发停止操作，不属于普通崩溃恢复承诺。
+
+专用版 `MainActivity` 声明 `directBootAware`，避免系统开机时先进入 `FallbackHome` 而短暂露出旧桌面壁纸。用户解锁前只显示不读取用户存储的声谈安全启动页；收到 `ACTION_USER_UNLOCKED` 后才加载配置、会话和语音模型。开发版保持原有启动行为。
 
 ## 发布说明
 

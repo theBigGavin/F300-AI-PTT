@@ -1,5 +1,6 @@
 package com.f300.aiptt
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -29,7 +30,14 @@ class VoiceEngineInstrumentedTest {
         }
         val engine = VoiceEngine(target)
         try {
+            val initStartedAt = SystemClock.elapsedRealtime()
             engine.initialize()
+            val activityManager = target.getSystemService(android.app.ActivityManager::class.java)
+            val memory = activityManager.getProcessMemoryInfo(intArrayOf(android.os.Process.myPid())).first()
+            Log.i(
+                "F300VoiceTest",
+                "INIT_TOTAL_MS=${SystemClock.elapsedRealtime() - initStartedAt} PSS_AFTER_INIT_KB=${memory.totalPss}",
+            )
 
             // Feed the same real recording in 100 ms chunks, decode a midpoint preview,
             // then verify that the tail-inclusive streaming result matches one-shot ASR.
@@ -57,8 +65,11 @@ class VoiceEngineInstrumentedTest {
             assertEquals("Streaming final result must include every queued chunk", text, streamedText)
 
             val tts = engine.tts ?: throw AssertionError("TTS was not initialized")
-            assertEquals(174, tts.numSpeakers())
-            val audio = tts.generate("你好，这是离线语音测试。", sid = 10, speed = 1.0f)
+            assertEquals(1, tts.numSpeakers())
+            assertEquals(16000, tts.sampleRate())
+            val synthesisStartedAt = SystemClock.elapsedRealtime()
+            val audio = tts.generate("你好，这是离线语音测试。", sid = 0, speed = 1.0f)
+            Log.i("F300VoiceTest", "TTS_CHINESE_MS=${SystemClock.elapsedRealtime() - synthesisStartedAt}")
             assertEquals(tts.sampleRate(), audio.sampleRate)
             assertTrue(audio.samples.size > tts.sampleRate() / 2)
             assertTrue(audio.samples.any { max(it, -it) > 0.01f })
@@ -66,23 +77,22 @@ class VoiceEngineInstrumentedTest {
             val chineseRms = kotlin.math.sqrt(audio.samples.map { it * it }.average())
             Log.i("F300AudioTest", "Chinese sampleRate=${audio.sampleRate} samples=${audio.samples.size} peak=$chinesePeak rms=$chineseRms")
 
-            assertPlayback(target, tts, "离线播报测试。")
-            assertPlayback(target, tts, "AI")
-            assertPlayback(target, tts, "Hello F300, this is an offline English test.")
-            assertPlayback(target, tts, "你好，Hello F300，现在支持中英文混读。")
-            assertPlaybackCanBeStopped(target, tts)
+            assertPlayback(tts, "离线播报测试。")
+            assertPlayback(tts, "AI")
+            assertPlayback(tts, "Hello F300, this is an offline English test.")
+            assertPlayback(tts, "你好，Hello F300，现在支持中英文混读。")
+            assertPlaybackCanBeStopped(tts)
         } finally {
             engine.release()
         }
     }
 
-    private fun assertPlaybackCanBeStopped(context: android.content.Context, tts: com.k2fsa.sherpa.onnx.OfflineTts) {
+    private fun assertPlaybackCanBeStopped(tts: com.k2fsa.sherpa.onnx.OfflineTts) {
         val playback = SpeechPlayer()
         val finished = CountDownLatch(1)
         val outcome = AtomicReference<String>()
         try {
-            playback.speakMixed(
-                context,
+            playback.speak(
                 tts,
                 "This is a long offline English playback used to verify cancellation without stale audio. " +
                     "The listener should stop as soon as the user presses the push to talk button.",
@@ -104,12 +114,12 @@ class VoiceEngineInstrumentedTest {
         }
     }
 
-    private fun assertPlayback(context: android.content.Context, tts: com.k2fsa.sherpa.onnx.OfflineTts, text: String) {
+    private fun assertPlayback(tts: com.k2fsa.sherpa.onnx.OfflineTts, text: String) {
         val playback = SpeechPlayer()
         val finished = CountDownLatch(1)
         val outcome = AtomicReference<String>()
         try {
-            playback.speakMixed(context, tts, text, { completed ->
+            playback.speak(tts, text, { completed ->
                 outcome.set("finished:$completed")
                 finished.countDown()
             }, { message ->

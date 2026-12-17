@@ -3,6 +3,7 @@ package com.f300.aiptt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class PcmPlaybackTest {
     @Test
@@ -14,17 +15,14 @@ class PcmPlaybackTest {
     }
 
     @Test
-    fun attenuatesLoudEnglishToCommonRmsWithoutBoostingChinese() {
-        val loud = PcmPlayback.prepare(FloatArray(16_000) { 0.263f }, 16_000)
-        val loudRms = kotlin.math.sqrt(loud.map {
-            val value = it.toFloat() / 32767f
-            value * value
-        }.average())
-        assertTrue("RMS was $loudRms", loudRms in 0.044f..0.046f)
+    fun preservesNaturalMatchaDynamicsWithoutBoostingQuietSpeech() {
+        val naturalInput = FloatArray(16_000) { 0.263f }
+        val natural = PcmPlayback.prepare(naturalInput, 16_000)
+        assertEquals((naturalInput[100] * 32767f).roundToInt(), natural[100].toInt())
 
         val quietInput = FloatArray(16_000) { 0.03f }
         val quiet = PcmPlayback.prepare(quietInput, 16_000)
-        assertEquals((quietInput[100] * 32767f).toInt(), quiet[100].toInt())
+        assertEquals((quietInput[100] * 32767f).roundToInt(), quiet[100].toInt())
         assertTrue(kotlin.math.abs(quiet[100].toInt()) in 975..990)
     }
 

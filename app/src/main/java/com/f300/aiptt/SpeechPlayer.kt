@@ -1,6 +1,5 @@
 package com.f300.aiptt
 
-import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -10,9 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
-import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 internal data class StreamChunkTiming(
     val index: Int,
@@ -27,6 +24,7 @@ internal data class StreamChunkTiming(
     val starvedBeforeWrite: Boolean,
 )
 
+/** Serial Matcha synthesis with bounded playback buffering and deterministic interruption. */
 class SpeechPlayer(
     internal val onPlaybackStarted: () -> Unit = {},
 ) {
@@ -34,98 +32,53 @@ class SpeechPlayer(
     private val executor = VoiceThreads.single("f300-speech-synthesis", Process.THREAD_PRIORITY_FOREGROUND)
     @Volatile private var stopped = true
     @Volatile private var track: AudioTrack? = null
-    @Volatile private var englishTts: SystemEnglishTts? = null
     private var generation = 0
-    private val fileSequence = AtomicLong(0)
 
     private data class PreparedAudio(
         val samples: ShortArray,
         val sampleRate: Int,
-        val text: String = "",
-        val synthesisStartedAtMs: Long = SystemClock.elapsedRealtime(),
-        val synthesizedAtMs: Long = SystemClock.elapsedRealtime(),
+        val text: String,
+        val synthesisStartedAtMs: Long,
+        val synthesizedAtMs: Long,
     )
 
     private data class IndexedAudio(val index: Int, val audio: PreparedAudio)
 
-    /** Compatibility entry for Chinese-only tests and callers. */
     fun speak(tts: OfflineTts, text: String, onFinished: (Boolean) -> Unit, onError: (String) -> Unit) {
-        submit(onFinished, onError) { isActive -> playChinese(tts, text, isActive) }
+        submit(onFinished, onError) { isActive -> playMatcha(tts, text, isActive) }
     }
 
-    fun speakMixed(
-        context: Context,
-        tts: OfflineTts,
-        text: String,
-        onFinished: (Boolean) -> Unit,
-        onError: (String) -> Unit,
-    ) {
-        val applicationContext = context.applicationContext
-        submit(onFinished, onError) { isActive ->
-            val segments = SpeechText.splitForPlayback(text)
-            var english: SystemEnglishTts? = null
-            val playback = ContinuousPlayback()
-            try {
-                val hasChinese = segments.any { it.language == SpeechText.Language.CHINESE }
-                val hasEnglish = segments.any { it.language == SpeechText.Language.ENGLISH }
-                BoundedPipeline.run<IndexedAudio>(
-                    capacity = 2,
-                    // A short Chinese lead-in must not finish before the system English engine
-                    // has produced its first chunk. Pure Chinese starts on its first native chunk.
-                    preloadItems = if (hasChinese && hasEnglish) 2 else 0,
-                    isActive = isActive,
-                    consumerStarter = { task ->
-                        VoiceThreads.thread("f300-audio-playback", Process.THREAD_PRIORITY_URGENT_AUDIO) {
-                            task.run()
-                        }
-                    },
-                    produce = { emit, active ->
-                        for ((index, segment) in segments.withIndex()) {
-                            if (!active()) throw PlaybackCancelled()
-                            val synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                            if (segment.language == SpeechText.Language.ENGLISH) {
-                                if (english == null) {
-                                    english = SystemEnglishTts(applicationContext).also { englishTts = it }
-                                }
-                                val output = File(
-                                    applicationContext.cacheDir,
-                                    "speech-${fileSequence.incrementAndGet()}.wav"
-                                )
-                                val wave = english!!.synthesize(segment.text, output, active)
-                                val audio = PreparedAudio(
-                                    PcmPlayback.prepare(wave.samples, wave.sampleRate),
-                                    wave.sampleRate,
-                                    segment.text,
-                                    synthesisStartedAtMs,
-                                    SystemClock.elapsedRealtime(),
-                                )
-                                emit(IndexedAudio(index, audio))
-                            } else {
-                                generateChinese(tts, segment.text, active) { samples ->
-                                    val audio = PreparedAudio(
-                                        PcmPlayback.prepare(samples, tts.sampleRate()),
-                                        tts.sampleRate(),
-                                        segment.text,
-                                        synthesisStartedAtMs,
-                                        SystemClock.elapsedRealtime(),
-                                    )
-                                    emit(IndexedAudio(index, audio))
-                                }
-                            }
-                        }
-                    },
-                    consume = { indexed, active ->
-                        playback.write(indexed, active)
+    private fun playMatcha(tts: OfflineTts, text: String, isActive: () -> Boolean) {
+        if (text.isBlank()) return
+        val playback = ContinuousPlayback()
+        try {
+            var index = 0
+            var synthesisStartedAtMs = SystemClock.elapsedRealtime()
+            BoundedPipeline.run<IndexedAudio>(
+                capacity = 2,
+                isActive = isActive,
+                consumerStarter = { task ->
+                    VoiceThreads.thread("f300-audio-playback", Process.THREAD_PRIORITY_URGENT_AUDIO) {
+                        task.run()
                     }
-                )
-            } finally {
-                try {
-                    playback.close(isActive())
-                } finally {
-                    english?.close()
-                    if (englishTts === english) englishTts = null
-                }
-            }
+                },
+                produce = { emit, active ->
+                    generateMatcha(tts, text, active) { samples ->
+                        val synthesizedAtMs = SystemClock.elapsedRealtime()
+                        emit(IndexedAudio(index++, PreparedAudio(
+                            PcmPlayback.prepare(samples, tts.sampleRate()),
+                            tts.sampleRate(),
+                            text,
+                            synthesisStartedAtMs,
+                            synthesizedAtMs,
+                        )))
+                        synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                    }
+                },
+                consume = { indexed, active -> playback.write(indexed, active) },
+            )
+        } finally {
+            playback.close(isActive())
         }
     }
 
@@ -150,34 +103,8 @@ class SpeechPlayer(
         }
     }
 
-    private fun playChinese(tts: OfflineTts, text: String, isActive: () -> Boolean) {
-        val audio = synthesizeChinese(tts, text, isActive)
-        val playback = ContinuousPlayback()
-        try {
-            playback.write(IndexedAudio(0, audio), isActive)
-        } finally {
-            playback.close(isActive())
-        }
-    }
-
-    private fun synthesizeChinese(tts: OfflineTts, text: String, isActive: () -> Boolean): PreparedAudio {
-        val chunks = mutableListOf<FloatArray>()
-        var total = 0
-        generateChinese(tts, text, isActive) { samples ->
-            chunks.add(samples)
-            total += samples.size
-        }
-        val audio = FloatArray(total)
-        var offset = 0
-        for (chunk in chunks) {
-            chunk.copyInto(audio, offset)
-            offset += chunk.size
-        }
-        return PreparedAudio(PcmPlayback.prepare(audio, tts.sampleRate()), tts.sampleRate())
-    }
-
-    /** Emits native synthesis callbacks immediately; backpressure bounds queued PCM retention. */
-    private fun generateChinese(
+    /** Sherpa emits one callback per native sentence batch; this is not frame-level streaming. */
+    private fun generateMatcha(
         tts: OfflineTts,
         text: String,
         isActive: () -> Boolean,
@@ -187,14 +114,14 @@ class SpeechPlayer(
         var total = 0
         var chunkCount = 0
         var callbackFailure: Throwable? = null
-        tts.generateWithConfigAndCallback(text, GenerationConfig(sid = 10, speed = 1.0f)) { samples ->
+        tts.generateWithConfigAndCallback(text, GenerationConfig(sid = 0, speed = 1.0f)) { samples ->
             if (!isActive() || callbackFailure != null) {
                 0
             } else {
                 try {
-                    val copy = samples.copyOf()
-                    onChunk(copy)
-                    total += copy.size
+                    // Native owns this buffer; retain a copy until the consumer finishes writing it.
+                    onChunk(samples.copyOf())
+                    total += samples.size
                     chunkCount++
                     1
                 } catch (error: Throwable) {
@@ -207,8 +134,8 @@ class SpeechPlayer(
         if (!isActive()) throw PlaybackCancelled()
         Log.i(
             "F300Audio",
-            "Chinese synthesized in ${SystemClock.elapsedRealtime() - startedAt} ms, " +
-                "chunks=$chunkCount samples=$total"
+            "Matcha synthesized in ${SystemClock.elapsedRealtime() - startedAt} ms, " +
+                "chunks=$chunkCount samples=$total",
         )
     }
 
@@ -227,11 +154,11 @@ class SpeechPlayer(
                 audioTrack = it
                 track = it
             }
-            val bufferedBefore = if (started) framesWritten - headPosition(output) else 0L
+            val hadStarted = started
+            val bufferedBefore = if (hadStarted) framesWritten - headPosition(output) else 0L
             val writeStartedAtMs = SystemClock.elapsedRealtime()
             var offset = 0
             if (!started) {
-                // Prime once per reply, not once per native callback.
                 val initial = minOf(samples.size, PcmResampler.OUTPUT_SAMPLE_RATE / 4)
                 offset += write(output, samples, 0, initial)
                 output.play()
@@ -254,7 +181,7 @@ class SpeechPlayer(
                 writeStartedAtMs = writeStartedAtMs,
                 writesFinishedAtMs = SystemClock.elapsedRealtime(),
                 bufferedFramesBeforeWrite = bufferedBefore,
-                starvedBeforeWrite = started && bufferedBefore <= 0 && framesWritten > samples.size,
+                starvedBeforeWrite = hadStarted && bufferedBefore <= 0,
             ))
         }
 
@@ -262,7 +189,6 @@ class SpeechPlayer(
             val output = audioTrack ?: return
             try {
                 if (isActive && started) {
-                    // Drain only the final tail. Short callback chunks never pay a timeout.
                     val deadline = SystemClock.elapsedRealtime() +
                         framesWritten * 1000L / PcmResampler.OUTPUT_SAMPLE_RATE + 2_000
                     while (isActive && headPosition(output) < framesWritten &&
@@ -284,7 +210,6 @@ class SpeechPlayer(
             sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
         if (minimum <= 0) throw IllegalStateException("音频缓冲区创建失败")
-        // At least 500 ms or four HAL buffers, so brief UI/CPU scheduling cannot starve audio.
         val bufferBytes = maxOf(minimum * 4, sampleRate)
         val audioTrack = AudioTrack(
             AudioAttributes.Builder()
@@ -296,7 +221,7 @@ class SpeechPlayer(
                 .setSampleRate(sampleRate).build(),
             bufferBytes,
             AudioTrack.MODE_STREAM,
-            AudioManager.AUDIO_SESSION_ID_GENERATE
+            AudioManager.AUDIO_SESSION_ID_GENERATE,
         )
         if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
             audioTrack.release()
@@ -323,7 +248,6 @@ class SpeechPlayer(
             track?.pause()
             track?.flush()
         } catch (_: Exception) {}
-        try { englishTts?.current?.stop() } catch (_: Exception) {}
     }
 
     fun release() {

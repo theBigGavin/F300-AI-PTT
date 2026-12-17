@@ -17,3 +17,6 @@ test-evidence/
 verification/*
 !verification/speech-pipeline-before.json
 !verification/speech-pipeline-final.json
+*.apk
+.cache/
+store-work/

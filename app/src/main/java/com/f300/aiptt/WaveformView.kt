@@ -2,14 +2,13 @@ package com.f300.aiptt
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Lightweight RMS history for the recording overlay; no animation or audio framework dependency. */
-class WaveformView(context: Context) : View(context) {
+internal class WaveformView(context: Context, private val palette: ThemePalette) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -45,7 +44,7 @@ class WaveformView(context: Context) : View(context) {
         var animating = false
 
         paint.strokeWidth = 1f
-        paint.color = Color.parseColor("#29433B")
+        paint.color = palette.divider
         paint.alpha = 255
         canvas.drawLine(0f, centerY, width.toFloat(), centerY, paint)
 
@@ -63,7 +62,7 @@ class WaveformView(context: Context) : View(context) {
                 minHalfHeight + rendered[index] * (maxHalfHeight - minHalfHeight)
             )
             val x = slot * (index + 0.5f)
-            paint.color = Color.parseColor("#70E1BC")
+            paint.color = palette.accent
             paint.alpha = 85 + (170f * (index + 1f) / BAR_COUNT).toInt()
             canvas.drawLine(x, centerY - halfHeight, x, centerY + halfHeight, paint)
         }

@@ -13,18 +13,21 @@ Offline ASR model
 - Upstream model: https://www.modelscope.cn/models/crazyant/speech_paraformer_asr_nat-zh-cn-16k-common-vocab8358-onnx/summary
 - Files used: model.int8.onnx, tokens.txt, README.md.
 
-Offline TTS model
-- Distributed archive: vits-icefall-zh-aishell3.tar.bz2
-- Documentation: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html
-- Model trained on AISHELL-3; 174 speakers.
-- Files used: model.onnx, lexicon.txt, tokens.txt, phone.fst, date.fst, number.fst.
-- rule.far is intentionally not packaged; the equivalent individual FST rules avoid about 180 MB.
+Offline TTS models: Matcha acoustic model and Vocos vocoder
+- Acoustic model archive: matcha-icefall-zh-en.tar.bz2.
+- Upstream model: https://www.modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010
+- Files used: model-steps-3.onnx, lexicon.txt, lexicon-en-us.txt, tokens.txt,
+  phone-zh.fst, date-zh.fst and number-zh.fst.
+- Chinese, English and mixed-language speech all use this single acoustic model.
+- Vocoder: vocos-16khz-univ.onnx from the sherpa-onnx vocoder model releases.
+- Documentation: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html
+- The full-precision acoustic model and vocoder are bundled; experimental INT8 models are not.
+- No Android/Pico TTS engine is used by the production playback path.
 
 Offline punctuation model
 - Distributed with the sherpa-onnx Paraformer small model archive.
 - Upstream model: https://www.modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/summary
 - Files used: model.int8.onnx and its upstream README.md.
-- English synthesis uses the device's existing Android/Pico TTS service; no Pico engine binary is bundled.
 
 Test-only dependencies and the official ASR test WAV are not included in the application APK.
 Model redistribution permissions were not independently established by this notice. Review the upstream model and dataset terms before public or commercial redistribution.
