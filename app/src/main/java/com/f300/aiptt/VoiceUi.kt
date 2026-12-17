@@ -99,7 +99,6 @@ class VoiceUi(
         val statusBarHeight = dp(AppStatusBar.HEIGHT_DP)
         val mainContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = kit.gradientBackground()
             setPadding(dp(16), statusBarHeight + dp(4), dp(16), dp(10))
         }
         val header = LinearLayout(activity).apply {

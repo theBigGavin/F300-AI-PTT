@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.telephony.PhoneStateListener
 import android.telephony.SignalStrength
 import android.telephony.TelephonyManager
@@ -114,17 +115,29 @@ internal class AppStatusBar(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = labelTypeface }
     private var snapshot = StatusSnapshot()
     private var attached = false
+    private var interactive = true
     private var telephony: TelephonyManager? = null
     private var signalListener: PhoneStateListener? = null
     private var batteryRegistered = false
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = readBattery(intent)
     }
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            interactive = intent.action == Intent.ACTION_SCREEN_ON
+            if (interactive) {
+                refreshNow()
+                scheduleTicks()
+            } else {
+                handler.removeCallbacks(tick)
+            }
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
-            if (!attached) return
+            if (!attached || !interactive) return
             refreshNow()
-            handler.postDelayed(this, REFRESH_MS)
+            scheduleTicks()
         }
     }
 
@@ -137,10 +150,17 @@ internal class AppStatusBar(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
+        interactive = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
         registerBattery()
+        try {
+            context.registerReceiver(screenReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            })
+        } catch (_: Exception) {}
         startTelephony()
-        handler.removeCallbacks(tick)
-        handler.post(tick)
+        refreshNow()
+        scheduleTicks()
     }
 
     override fun onDetachedFromWindow() {
@@ -150,8 +170,14 @@ internal class AppStatusBar(
             try { context.unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
             batteryRegistered = false
         }
+        try { context.unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         stopTelephony()
         super.onDetachedFromWindow()
+    }
+
+    private fun scheduleTicks() {
+        handler.removeCallbacks(tick)
+        if (attached && interactive) handler.postDelayed(tick, REFRESH_MS)
     }
 
     fun refreshNow() {
@@ -167,14 +193,17 @@ internal class AppStatusBar(
             try { wifiManager?.connectionInfo?.rssi ?: -127 } catch (_: Exception) { -127 }
         } else -127
         val agent = agentProvider?.invoke(connected) ?: snapshot.agent
-        snapshot = snapshot.copy(
+        val updated = snapshot.copy(
             wifiConnected = wifi,
             wifiRssi = rssi,
             networkConnected = connected,
             agent = agent,
         )
-        contentDescription = snapshot.accessibilityText()
-        invalidate()
+        if (updated != snapshot) {
+            snapshot = updated
+            contentDescription = snapshot.accessibilityText()
+            if (interactive) invalidate()
+        }
     }
 
     private fun registerBattery() {
@@ -195,9 +224,12 @@ internal class AppStatusBar(
         val status = value.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         val plugged = value.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
         val charging = plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        snapshot = snapshot.copy(batteryPercent = StatusLevels.batteryPercent(level, scale), charging = charging)
-        contentDescription = snapshot.accessibilityText()
-        invalidate()
+        val updated = snapshot.copy(batteryPercent = StatusLevels.batteryPercent(level, scale), charging = charging)
+        if (updated != snapshot) {
+            snapshot = updated
+            contentDescription = snapshot.accessibilityText()
+            if (interactive) invalidate()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -208,9 +240,12 @@ internal class AppStatusBar(
             val listener = object : PhoneStateListener() {
                 override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
                     val level = signalStrength?.level?.coerceIn(0, 4) ?: 0
-                    snapshot = snapshot.copy(cellularLevel = level)
-                    contentDescription = snapshot.accessibilityText()
-                    invalidate()
+                    val updated = snapshot.copy(cellularLevel = level)
+                    if (updated != snapshot) {
+                        snapshot = updated
+                        contentDescription = snapshot.accessibilityText()
+                        if (interactive) invalidate()
+                    }
                 }
             }
             manager.listen(listener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
@@ -318,6 +353,6 @@ internal class AppStatusBar(
 
     companion object {
         const val HEIGHT_DP = 26
-        private const val REFRESH_MS = 1_500L
+        private const val REFRESH_MS = 3_000L
     }
 }
