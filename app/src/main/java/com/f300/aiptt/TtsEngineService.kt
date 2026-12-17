@@ -190,6 +190,6 @@ class TtsEngineService : Service() {
         private const val NOTIFICATION_ID = 3102
         // 16,384 float samples = 64 KiB PCM float, about 1.02 s at 16 kHz: safely below Binder's 1 MiB limit.
         private const val MAX_CALLBACK_SAMPLES = 16_384
-        private const val DEFAULT_ENGLISH_MAX_CHARS = 160
+        private const val DEFAULT_ENGLISH_MAX_CHARS = 80
     }
 }

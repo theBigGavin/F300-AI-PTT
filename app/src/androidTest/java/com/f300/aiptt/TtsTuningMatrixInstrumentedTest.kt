@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.random.Random
 
 /** Device matrix for Binder chunk size and English utterance length. */
 @RunWith(AndroidJUnit4::class)
@@ -26,25 +27,27 @@ class TtsTuningMatrixInstrumentedTest {
             Thread.sleep(2_000)
             val report = JSONArray()
             val chinese = "你好，这是离线语音测试。今天天气不错，我们继续测试长句子的播报速度和连续性。请核对每句话是否完整，并记录第一段音频返回的时间。"
-            val english = "Hello. This is a longer English paragraph for streaming tests. The first sentence should start quickly. Later sentences can be synthesized while audio is playing. Please verify the whole paragraph is read in order."
-            val chunkSizes = intArrayOf(4096, 8192, 16384, 32768, 65536)
-            for (limit in chunkSizes) {
-                client.configureForBenchmark(limit, 160)
-                repeat(2) { repeat ->
-                    val result = measure(client, "chinese", "chunk=$limit", chinese, repeat)
-                    result.put("callbackLimit", limit).put("maxChars", 160)
-                    report.put(result)
-                    Log.i(TAG, result.toString())
+            val english = List(4) {
+                "this is a deliberately long english utterance without punctuation used for measuring piper synthesis latency and total cost"
+            }.joinToString(" ")
+            data class Task(val kind: String, val limit: Int, val maxChars: Int, val text: String, val repeat: Int)
+            val tasks = mutableListOf<Task>()
+            for (repeat in 0..1) {
+                for (limit in intArrayOf(4096, 8192, 16384, 32768, 65536)) {
+                    tasks.add(Task("chinese", limit, 160, chinese, repeat))
+                }
+                for (maxChars in intArrayOf(80, 160, 320, 1000)) {
+                    tasks.add(Task("english", 16384, maxChars, english, repeat))
                 }
             }
-            for (maxChars in intArrayOf(80, 160, 320, 2000)) {
-                client.configureForBenchmark(16384, maxChars)
-                repeat(2) { repeat ->
-                    val result = measure(client, "english", "maxChars=$maxChars", english, repeat)
-                    result.put("callbackLimit", 16384).put("maxChars", maxChars)
-                    report.put(result)
-                    Log.i(TAG, result.toString())
-                }
+            tasks.shuffle(Random(20261218))
+            for (task in tasks) {
+                client.configureForBenchmark(task.limit, task.maxChars)
+                Thread.sleep(3000)
+                val result = measure(client, task.kind, if (task.kind == "chinese") "chunk=${task.limit}" else "maxChars=${task.maxChars}", task.text, task.repeat)
+                result.put("callbackLimit", task.limit).put("maxChars", task.maxChars).put("batteryTemp", readTemp())
+                report.put(result)
+                Log.i(TAG, result.toString())
             }
             val output = File(target.getExternalFilesDir(null), "benchmark/tts-tuning-matrix.json").apply {
                 parentFile?.mkdirs()
@@ -76,4 +79,8 @@ class TtsTuningMatrixInstrumentedTest {
     }
 
     companion object { private const val TAG = "F300TtsMatrix" }
+
+    private fun readTemp(): String = try {
+        File("/sys/class/power_supply/battery/temp").readText().trim()
+    } catch (_: Throwable) { "" }
 }
