@@ -31,7 +31,8 @@ class MainActivity : Activity(), VoiceUi.Listener {
     private val ttsExecutor = VoiceThreads.single("f300-tts-loader", Process.THREAD_PRIORITY_FOREGROUND)
     private val aiExecutor = VoiceThreads.single("f300-ai-network", Process.THREAD_PRIORITY_BACKGROUND)
     private val handler = Handler(Looper.getMainLooper())
-    private var voiceEngine: VoiceEngine? = null
+    private lateinit var asrClient: AsrClient
+    private lateinit var ttsClient: TtsClient
 
     private var engineReady = false
     private var waitingForUserUnlock = false
@@ -55,7 +56,6 @@ class MainActivity : Activity(), VoiceUi.Listener {
     @Volatile private var activeCapture: CaptureSession? = null
 
     private class CaptureSession(
-        val recognition: VoiceEngine.StreamingRecognition,
         val selection: ComposerSelection,
         val ticket: Int,
     ) {
@@ -88,18 +88,18 @@ class MainActivity : Activity(), VoiceUi.Listener {
         VoiceResidentService.sync(this)
         store = ConversationStore(this)
         config = AppConfig.load(this)
+        AgentLinkTracker.syncConfig(config)
+        asrClient = AsrClient(applicationContext)
+        ttsClient = TtsClient(applicationContext)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         startupStartedAt = SystemClock.elapsedRealtime()
         currentTheme = AppPreferences.theme(this)
-        ui = VoiceUi(this, this)
+        ui = VoiceUi(this, this) { networkConnected -> AgentLinkTracker.resolve(config, networkConnected) }
         setContentView(ui.view)
-        ui.showStartup(
-            10,
-            "检查麦克风权限",
-            "步骤 1/3 · 随后并行准备识别与播报",
-            "● 权限检查   ○ 中文识别   ○ 离线播报",
-        )
-        ui.setStatus("正在准备", "离线模型只在本机运行")
+        // Engines are independent boot-time services. The client UI never blocks on model loading.
+        ui.hideStartup()
+        setIdleStatus()
+        render()
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             initializeVoiceEngine()
@@ -112,11 +112,12 @@ class MainActivity : Activity(), VoiceUi.Listener {
         super.onResume()
         if (waitingForUserUnlock) return
         if (::config.isInitialized) config = AppConfig.load(this)
+        if (::config.isInitialized) AgentLinkTracker.syncConfig(config)
         val selectedTheme = AppPreferences.theme(this)
         if (::ui.isInitialized && selectedTheme != currentTheme) {
             val draft = ui.composerSnapshot()
             // Rebuild only native views. The ASR/TTS engines and all conversation state stay alive.
-            ui = VoiceUi(this, this)
+            ui = VoiceUi(this, this) { networkConnected -> AgentLinkTracker.resolve(config, networkConnected) }
             currentTheme = selectedTheme
             setContentView(ui.view)
             ui.hideStartup()
@@ -150,49 +151,17 @@ class MainActivity : Activity(), VoiceUi.Listener {
     }
 
     private fun initializeVoiceEngine() {
-        ui.showStartup(
-            30,
-            "正在加载离线语音",
-            "步骤 2/3 · 并行准备中文识别与离线播报",
-            "✓ 权限检查   ● 中文识别   ● 离线播报",
-        )
         asrExecutor.execute {
-            var engine: VoiceEngine? = null
             var loading = "中文识别"
             try {
-                val created = VoiceEngine(applicationContext)
-                engine = created
-                voiceEngine = created
-                val ttsStartedAt = SystemClock.elapsedRealtime()
-                val ttsLoad = ttsExecutor.submit(Callable { created.ensureTts() })
-                created.initializeAsr()
+                awaitService("ASR") { asrClient.status() }
                 Log.i("F300Startup", "ASR ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
-                handler.post {
-                    if (isDestroyed) return@post
-                    ui.showStartup(
-                        65,
-                        "中文识别已就绪",
-                        "步骤 2/3 · 正在完成离线播报准备",
-                        "✓ 权限检查   ✓ 中文识别   ● 离线播报",
-                    )
-                }
                 loading = "离线播报"
-                try {
-                    ttsLoad.get()
-                } catch (error: ExecutionException) {
-                    throw error.cause ?: error
-                }
-                Log.i("F300Startup", "TTS ready in ${SystemClock.elapsedRealtime() - ttsStartedAt} ms")
+                awaitService("TTS") { ttsClient.status() }
+                Log.i("F300Startup", "TTS ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
                 handler.post {
                     if (isDestroyed) return@post
                     Log.i("F300Startup", "ASR and TTS ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
-                    ui.showStartup(
-                        100,
-                        "语音已就绪",
-                        "步骤 3/3 · 中文识别与离线播报均已加载",
-                        "✓ 权限检查   ✓ 中文识别   ✓ 离线播报",
-                    )
-                    ui.hideStartup()
                     engineReady = true
                     setIdleStatus()
                     render()
@@ -201,26 +170,44 @@ class MainActivity : Activity(), VoiceUi.Listener {
                     }
                 }
             } catch (error: Throwable) {
-                engine?.release()
                 handler.post {
                     if (isDestroyed) return@post
                     engineReady = false
-                    ui.showStartupError("${loading}模型加载失败", readableError(error))
                     ui.setStatus("离线语音准备失败", readableError(error), "error")
                 }
             }
         }
     }
 
+    private fun awaitService(name: String, status: () -> String) {
+        val deadline = SystemClock.elapsedRealtime() + 240_000
+        while (true) {
+            val value = status()
+            if (value == "ready") return
+            if (value.contains("失败")) throw IllegalStateException(value)
+            if (SystemClock.elapsedRealtime() > deadline) throw IllegalStateException("$name 服务启动超时：$value")
+            Thread.sleep(150)
+        }
+    }
+
     override fun onPttDown() {
-        if (!engineReady || ui.isKeyGuideVisible() || activeCapture != null || recording || recognizing || sending || newChatConfirming) return
+        if (ui.isKeyGuideVisible() || activeCapture != null || recording || recognizing || sending || newChatConfirming) return
+        if (!engineReady) {
+            notice = when {
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "需要麦克风权限后才能录音。"
+                !asrClient.isReady() -> "离线识别服务正在预热，请稍候再按住 PTT。"
+                else -> "离线播报服务正在预热，请稍候再试。"
+            }
+            render()
+            return
+        }
         if (speaking) stopSpeaking()
         notice = ""
         recordingSelection = ui.composerSnapshot().let {
             ComposerSelection(it.selectionStart, it.selectionEnd)
         }
-        val recognition = voiceEngine?.newStreamingSession() ?: return
-        val capture = CaptureSession(recognition, recordingSelection, ++recognitionTicket)
+        try { asrClient.reset() } catch (error: Throwable) { showError("离线识别服务不可用：${readableError(error)}"); return }
+        val capture = CaptureSession(recordingSelection, ++recognitionTicket)
         activeCapture = capture
         val started = recorder.start({ message ->
             handler.post {
@@ -235,10 +222,10 @@ class MainActivity : Activity(), VoiceUi.Listener {
                 try {
                     // Stop only disables previews. Queued chunks still append before the final decode.
                     if (activeCapture !== capture || isDestroyed) return@execute
-                    capture.recognition.append(samples)
+                    asrClient.append(samples)
                     val now = SystemClock.elapsedRealtime()
                     if (capture.capturing && now - capture.lastPartialDecodeAt.get() >= PARTIAL_DECODE_INTERVAL_MS) {
-                        val partial = capture.recognition.decode()
+                        val partial = asrClient.decode(false)
                         // Throttle after completion, not before decoding. Otherwise a slow decode
                         // immediately triggers another full-audio decode from the queued chunks.
                         capture.lastPartialDecodeAt.set(SystemClock.elapsedRealtime())
@@ -298,7 +285,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
             try {
                 if (activeCapture !== capture || isDestroyed) return@execute
                 // This runs after every queued append, so the audio tail is included exactly once.
-                val text = capture.recognition.decode(final = true)
+                val text = asrClient.decode(true)
                 handler.post {
                     if (isDestroyed || capture.ticket != recognitionTicket || activeCapture !== capture) return@post
                     recognizing = false
@@ -370,6 +357,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         aiClient.cancel()
         requestTicket++
         sending = false
+        if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
         store.clear()
         ui.clearComposer()
         undoStack.clear()
@@ -415,6 +403,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         val text = ui.composerSnapshot().text.trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
         config = AppConfig.load(this)
+        AgentLinkTracker.syncConfig(config)
         if (!config.isAiConfigured) {
             showError("尚未配置 AI 接口。草稿已保留；可先使用本机测试模式验证完整流程。")
             return
@@ -422,6 +411,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         val history = store.messages()
         val ticket = ++requestTicket
         sending = true
+        if (!config.testMode) AgentLinkTracker.markConnecting()
         ui.setStatus("正在等待 AI", "仅发送草稿文字，语音不上传", "normal", true)
         ui.setBusy(recognizing = false, sending = true, speaking = speaking)
         render()
@@ -431,6 +421,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
+                    if (!config.testMode) AgentLinkTracker.markOnline()
                     store.append(ChatMessage("user", text))
                     store.append(ChatMessage("assistant", reply))
                     ui.clearComposer()
@@ -443,6 +434,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
+                    if (!config.testMode) AgentLinkTracker.markFailed()
                     showError("AI 请求失败，草稿已保留：${readableError(error)}")
                 }
             }
@@ -453,13 +445,13 @@ class MainActivity : Activity(), VoiceUi.Listener {
         aiClient.cancel()
         requestTicket++
         sending = false
+        if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
         if (showMessage) notice = "已取消等待，草稿完整保留，没有重复发送。"
         setIdleStatus()
         render()
     }
 
     private fun speak(text: String) {
-        val engine = voiceEngine ?: return
         if (text.isBlank() || speaking) return
         speaking = true
         val ticket = ++speechTicket
@@ -468,7 +460,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         ttsExecutor.execute {
             if (isDestroyed || ticket != speechTicket) return@execute
             player.speak(
-                engine.ensureTts(),
+                ttsClient,
                 text,
                 {
                     handler.post speechDone@{
@@ -656,7 +648,8 @@ class MainActivity : Activity(), VoiceUi.Listener {
         player.release()
         handler.removeCallbacksAndMessages(null)
         ttsExecutor.shutdownNow()
-        asrExecutor.execute { voiceEngine?.release() }
+        if (::ttsClient.isInitialized) ttsClient.close()
+        if (::asrClient.isInitialized) asrClient.close()
         asrExecutor.shutdown()
         aiExecutor.shutdownNow()
         super.onDestroy()

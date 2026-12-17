@@ -2,7 +2,6 @@ package com.f300.aiptt
 
 import android.app.Activity
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -19,7 +18,11 @@ import android.view.WindowManager
 
 private typealias LayoutParams = ViewGroup.LayoutParams
 
-class VoiceUi(private val activity: Activity, private val listener: Listener) {
+class VoiceUi(
+    private val activity: Activity,
+    private val listener: Listener,
+    private val agentProvider: (Boolean) -> AgentLinkState = { AgentLinkState.UNCONFIGURED },
+) {
     interface Listener {
         fun onPttDown()
         fun onPttUp()
@@ -50,6 +53,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
 
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
+    private lateinit var statusCard: LinearLayout
     private lateinit var modeBadge: TextView
     private lateinit var pulse: PulseView
     private lateinit var content: LinearLayout
@@ -70,6 +74,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     private lateinit var startupProgress: ProgressBar
     private lateinit var startupStages: TextView
     private lateinit var keyGuideOverlay: View
+    private lateinit var statusBar: AppStatusBar
     private var recording = false
     private var recognizing = false
     private var sending = false
@@ -77,6 +82,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     private var confirming = false
     private var canUndo = false
     val view: View
+    private val statusBarHeight: Int get() = dp(AppStatusBar.HEIGHT_DP)
 
     init {
         view = buildRoot()
@@ -89,59 +95,77 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     }
 
     private fun buildRoot(): View {
+        statusBar = AppStatusBar(activity, kit.palette, agentProvider)
+        val statusBarHeight = dp(AppStatusBar.HEIGHT_DP)
         val mainContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(this@VoiceUi.background)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = kit.gradientBackground()
+            setPadding(dp(16), statusBarHeight + dp(4), dp(16), dp(10))
         }
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, 0, dp(9))
+            setPadding(dp(2), 0, 0, dp(6))
         }
         val brand = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(text("声谈", 24, primaryText, true))
+        val brandTitle = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brandTitle.addView(text("声谈", 24, primaryText, true))
+        modeBadge = text("本机测试模式", 11, warning, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(raised, 10, warning)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            visibility = View.GONE
+            tag = "test-mode-badge"
+        }
+        brandTitle.addView(modeBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(8)
+        })
+        brand.addView(brandTitle)
         brand.addView(text("离线语音  ·  确认后发送", 12, secondaryText).apply {
             setPadding(0, dp(3), 0, 0)
         })
         header.addView(brand, linear(0, LayoutParams.WRAP_CONTENT, 1f))
-        modeBadge = text("本机测试模式", 11, warning, true).apply {
+        header.addView(text("按键", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = rounded(raised, 12, warning)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            visibility = View.GONE
-        }
-        header.addView(modeBadge)
-        header.addView(text("按键", 12, accent, true).apply {
-            gravity = Gravity.CENTER
-            background = ripple(raised, accent, 12)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = ripple(surface, primaryText, 24)
+            elevation = dp(2).toFloat()
+            tag = "header-keys-button"
             setOnClickListener { listener.onShowKeyGuide() }
-        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(7) })
-        header.addView(text("设置", 12, accent, true).apply {
+        }, linear(dp(AppTokens.HEADER_ACTION_WIDTH_DP), dp(AppTokens.TOUCH_MIN_DP)).apply {
+            marginStart = dp(AppTokens.HEADER_ACTION_GAP_DP)
+        })
+        header.addView(text("设置", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, accent, 12)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = ripple(surface, primaryText, 24)
+            elevation = dp(2).toFloat()
+            tag = "header-settings-button"
             setOnClickListener { listener.onShowSettings() }
-        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) })
+        }, linear(dp(AppTokens.HEADER_ACTION_WIDTH_DP), dp(AppTokens.TOUCH_MIN_DP)).apply {
+            marginStart = dp(AppTokens.HEADER_ACTION_GAP_DP)
+        })
         mainContent.addView(header, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        val statusCard = LinearLayout(activity).apply {
+        statusCard = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, 17)
-            setPadding(dp(12), dp(7), dp(14), dp(7))
+            background = rounded(surface, 22)
+            elevation = dp(2).toFloat()
+            setPadding(dp(10), dp(4), dp(12), dp(4))
+            tag = "voice-status-card"
         }
         pulse = PulseView(activity, kit.palette)
-        statusCard.addView(pulse, LinearLayout.LayoutParams(dp(38), dp(38)))
+        statusCard.addView(pulse, LinearLayout.LayoutParams(dp(30), dp(30)))
         val statusCopy = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, 0, 0)
+            setPadding(dp(8), 0, 0, 0)
         }
-        statusTitle = text("正在准备", 16, primaryText, true)
-        statusDetail = text("首次启动需要加载离线模型", 12, secondaryText).apply {
-            setPadding(0, dp(3), 0, 0)
+        statusTitle = text("正在准备", 15, primaryText, true)
+        statusDetail = text("首次启动需要加载离线模型", 11, secondaryText).apply {
+            setPadding(0, dp(2), 0, 0)
         }
         statusCopy.addView(statusTitle)
         statusCopy.addView(statusDetail)
@@ -151,7 +175,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         scroll = ScrollView(activity).apply {
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            setPadding(0, dp(10), 0, dp(8))
+            setPadding(0, dp(8), 0, dp(6))
         }
         content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -161,18 +185,19 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        mainContent.addView(conversationActions, linear(LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(7) })
+        mainContent.addView(conversationActions, linear(LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(6) })
         mainContent.addView(buildComposer(), linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         startupOverlay = buildStartupOverlay()
         keyGuideOverlay = buildKeyGuideOverlay()
         recordingOverlay = buildRecordingOverlay()
         return FrameLayout(activity).apply {
-            setBackgroundColor(this@VoiceUi.background)
+            background = kit.gradientBackground()
             addView(mainContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(startupOverlay, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(keyGuideOverlay, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(recordingOverlay, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(statusBar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(AppStatusBar.HEIGHT_DP), Gravity.TOP))
         }
     }
 
@@ -180,9 +205,9 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         val overlay = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(this@VoiceUi.background)
-            setPadding(dp(28), dp(38), dp(28), dp(28))
-            visibility = View.VISIBLE
+            background = kit.gradientBackground()
+            setPadding(dp(28), statusBarHeight + dp(12), dp(28), dp(28))
+            visibility = View.GONE
             isClickable = true
             isFocusable = true
             tag = "startup-overlay"
@@ -217,7 +242,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
             leftMargin = dp(12)
             rightMargin = dp(12)
         })
-        startupStages = text("● 权限检查   ○ 中文识别   ○ 离线播报", 12, accent, true).apply {
+        startupStages = text("权限检查中 · 中文识别等待 · 离线播报等待", 12, accent, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(15), 0, 0)
         }
@@ -231,23 +256,34 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     }
 
     private fun buildKeyGuideOverlay(): View {
-        val overlay = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(this@VoiceUi.background)
-            setPadding(dp(24), dp(26), dp(24), dp(22))
+        val page = AppPage(
+            activity = activity,
+            kit = kit,
+            title = "按键说明",
+            onBack = { listener.onDismissKeyGuide() },
+            agentProvider = agentProvider,
+        )
+        val overlay = page.root.apply {
             visibility = View.GONE
             isClickable = true
             isFocusable = true
             tag = "key-guide-overlay"
             setOnTouchListener { _, _ -> true }
         }
-        overlay.addView(text("快速上手  ·  按屏幕朝向拿稳设备", 12, accent, true))
-        overlay.addView(text("先找到这六个键", 26, primaryText, true).apply { setPadding(0, dp(8), 0, 0) })
-        overlay.addView(text("编号对应机身位置；语音先进入草稿，确认后才发送。", 14, secondaryText).apply {
+        val scroll = ScrollView(activity).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            tag = "key-guide-scroll"
+            setPadding(dp(AppTokens.PAGE_PADDING_H_DP), dp(4), dp(AppTokens.PAGE_PADDING_H_DP), dp(AppTokens.PAGE_PADDING_BOTTOM_DP))
+        }
+        val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(text("按屏幕朝向拿稳设备", 12, accent, true))
+        body.addView(text("先找到这六个键", 25, primaryText, true).apply { setPadding(0, dp(7), 0, 0) })
+        body.addView(text("编号对应机身位置；语音先进入草稿，确认后才发送。", 14, secondaryText).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(6), 0, 0)
         })
-        overlay.addView(KeyGuideView(activity, kit.palette), linear(LayoutParams.MATCH_PARENT, dp(270)).apply { topMargin = dp(6) })
+        body.addView(KeyGuideView(activity, kit.palette), linear(LayoutParams.MATCH_PARENT, dp(246)).apply { topMargin = dp(4) })
 
         val guideCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -262,21 +298,18 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(0, dp(13), 0, 0)
         })
-        overlay.addView(guideCard, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        body.addView(guideCard, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
 
-        overlay.addView(text("识别结果可修改、删除或撤销，不会直接发送。", 13, accent).apply {
+        body.addView(text("识别结果可修改、删除或撤销，不会直接发送。", 13, accent).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
+            setPadding(0, dp(12), 0, dp(4))
         })
-        overlay.addView(text("知道了，开始使用", 16, kit.palette.onAccent, true).apply {
+        body.addView(text("以后可点右上角“按键”再次查看", 12, secondaryText).apply {
             gravity = Gravity.CENTER
-            background = ripple(accent, Color.WHITE, 16)
-            setOnClickListener { listener.onDismissKeyGuide() }
-        }, linear(LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(18) })
-        overlay.addView(text("以后可点右上角“按键”再次查看", 12, secondaryText).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(2), 0, dp(4))
         })
+        scroll.addView(body, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        overlay.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         return overlay
     }
 
@@ -284,7 +317,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         val overlay = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(this@VoiceUi.background)
-            setPadding(dp(22), dp(22), dp(22), dp(18))
+            setPadding(dp(22), statusBarHeight + dp(6), dp(22), dp(18))
             visibility = View.GONE
             isClickable = true
             isFocusable = true
@@ -295,7 +328,10 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topLine.addView(text("●  离线识别", 13, accent, true), linear(0, LayoutParams.WRAP_CONTENT, 1f))
+        topLine.addView(kit.icon(IconFont.RECORD_DOT, 9, accent), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(6)
+        })
+        topLine.addView(text("离线识别", 13, accent, true), linear(0, LayoutParams.WRAP_CONTENT, 1f))
         topLine.addView(text("语音不出本机", 11, secondaryText))
         overlay.addView(topLine, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -327,8 +363,14 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
         recordingPartial = text("正在等待声音…", 22, secondaryText).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            gravity = Gravity.START or Gravity.TOP
             setLineSpacing(dp(5).toFloat(), 1f)
+            setSingleLine(false)
+            setHorizontallyScrolling(false)
+            maxLines = Int.MAX_VALUE
+            breakStrategy = android.os.Build.VERSION.SDK_INT.let { if (it >= 23) android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY else 0 }
+            hyphenationFrequency = if (android.os.Build.VERSION.SDK_INT >= 23) android.text.Layout.HYPHENATION_FREQUENCY_NONE else 0
+            tag = "recording-partial-text"
         }
         recordingPartialScroll.addView(recordingPartial, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         transcriptCard.addView(recordingPartialScroll, linear(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
@@ -348,15 +390,18 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     }
 
     private fun buildComposer(): View {
-        val card = card(surface, 20).apply { setPadding(dp(12), dp(10), dp(12), dp(11)) }
+        val card = card(surface, 26).apply {
+            setPadding(dp(12), dp(7), dp(12), dp(8))
+            tag = "composer-card"
+        }
         val caption = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         caption.addView(text("草稿  ·  A 删除  ·  B 发送", 12, secondaryText, true), linear(0, LayoutParams.WRAP_CONTENT, 1f))
-        undoButton = text("撤销", 13, accent, true).apply {
+        undoButton = text("撤销", 13, primaryText, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(5), dp(4), dp(5))
+            setPadding(dp(12), dp(3), dp(4), dp(3))
             visibility = View.GONE
             setOnClickListener { listener.onUndo() }
         }
@@ -364,16 +409,16 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         card.addView(caption)
 
         composer = EditText(activity).apply {
-            textSize = 18f
+            textSize = 17f
             setTextColor(primaryText)
             setHintTextColor(secondaryText)
             hint = "按住左侧 PTT 说话"
             gravity = Gravity.TOP or Gravity.START
-            minHeight = dp(82)
-            maxHeight = dp(142)
-            minLines = 3
-            maxLines = 5
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minHeight = dp(44)
+            maxHeight = dp(124)
+            minLines = 1
+            maxLines = 4
+            setPadding(dp(11), dp(8), dp(11), dp(8))
             background = rounded(this@VoiceUi.background, 13)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             showSoftInputOnFocus = false
@@ -384,7 +429,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
                 override fun afterTextChanged(value: Editable?) = updateActionStates()
             })
         }
-        card.addView(composer, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) })
+        card.addView(composer, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
 
         return card
     }
@@ -402,6 +447,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         startupProgress.contentDescription = detail
         startupOverlay.visibility = View.VISIBLE
         startupOverlay.bringToFront()
+        statusBar.bringToFront()
         updateFullScreenFlags()
     }
 
@@ -415,6 +461,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         startupProgress.contentDescription = "$title：$detail"
         startupOverlay.visibility = View.VISIBLE
         startupOverlay.bringToFront()
+        statusBar.bringToFront()
         updateFullScreenFlags()
     }
 
@@ -455,6 +502,14 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         }
         statusTitle.setTextColor(if (tone == "error") error else primaryText)
         pulse.setState(color, animate)
+        // The ready state is already obvious from the enabled composer and Agent strip;
+        // keep the banner only for active work, warnings and recoverable errors.
+        statusCard.visibility = if (tone == "normal" && !animate && title == "可以说话") View.GONE else View.VISIBLE
+        refreshStatusBar()
+    }
+
+    fun refreshStatusBar() {
+        if (::statusBar.isInitialized) statusBar.refreshNow()
     }
 
     fun setTestMode(enabled: Boolean) {
@@ -483,6 +538,7 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         recordingWaveform.reset()
         recordingOverlay.visibility = View.VISIBLE
         recordingOverlay.bringToFront()
+        statusBar.bringToFront()
         updateFullScreenFlags()
     }
 
@@ -595,9 +651,9 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
     }
 
     private fun addConversationAction(value: String, action: () -> Unit) {
-        val button = text(value, 13, accent, true).apply {
+        val button = text(value, 13, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, accent, 13)
+            background = ripple(raised, primaryText, 14)
             setOnClickListener { action() }
         }
         conversationActions.addView(button, linear(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -652,10 +708,10 @@ class VoiceUi(private val activity: Activity, private val listener: Listener) {
         }, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
 
-    private fun addInlineAction(value: String, color: Int = accent, action: () -> Unit) {
+    private fun addInlineAction(value: String, color: Int = primaryText, action: () -> Unit) {
         content.addView(text(value, 14, color, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, color, 14)
+            background = ripple(raised, if (color == primaryText) primaryText else color, 14)
             setOnClickListener { action() }
         }, linear(LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(6) })
     }

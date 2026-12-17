@@ -32,6 +32,7 @@ class SpeechPlayer(
     private val executor = VoiceThreads.single("f300-speech-synthesis", Process.THREAD_PRIORITY_FOREGROUND)
     @Volatile private var stopped = true
     @Volatile private var track: AudioTrack? = null
+    @Volatile private var remote: TtsClient? = null
     private var generation = 0
 
     private data class PreparedAudio(
@@ -46,6 +47,47 @@ class SpeechPlayer(
 
     fun speak(tts: OfflineTts, text: String, onFinished: (Boolean) -> Unit, onError: (String) -> Unit) {
         submit(onFinished, onError) { isActive -> playMatcha(tts, text, isActive) }
+    }
+
+    /** Production path: synthesis lives in the independent :tts process, playback stays local. */
+    fun speak(client: TtsClient, text: String, onFinished: (Boolean) -> Unit, onError: (String) -> Unit) {
+        submit(onFinished, onError) { isActive -> playRemote(client, text, isActive) }
+    }
+
+    private fun playRemote(client: TtsClient, text: String, isActive: () -> Boolean) {
+        if (text.isBlank()) return
+        remote = client
+        val playback = ContinuousPlayback()
+        val sampleRate = client.sampleRate()
+        try {
+            var index = 0
+            var synthesisStartedAtMs = SystemClock.elapsedRealtime()
+            BoundedPipeline.run<IndexedAudio>(
+                capacity = 2,
+                isActive = isActive,
+                consumerStarter = { task ->
+                    VoiceThreads.thread("f300-audio-playback", Process.THREAD_PRIORITY_URGENT_AUDIO) { task.run() }
+                },
+                produce = { emit, active ->
+                    client.generate(text, 1.0f, active) { samples ->
+                        val synthesizedAtMs = SystemClock.elapsedRealtime()
+                        emit(IndexedAudio(index++, PreparedAudio(
+                            PcmPlayback.prepare(samples, sampleRate),
+                            sampleRate,
+                            text,
+                            synthesisStartedAtMs,
+                            synthesizedAtMs,
+                        )))
+                        synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                    }
+                },
+                consume = { indexed, active -> playback.write(indexed, active) },
+            )
+            Log.i("F300Audio", "Remote TTS reply finished, chunks=$index")
+        } finally {
+            if (remote === client) remote = null
+            playback.close(isActive())
+        }
     }
 
     private fun playMatcha(tts: OfflineTts, text: String, isActive: () -> Boolean) {
@@ -244,6 +286,7 @@ class SpeechPlayer(
     fun stop() {
         stopped = true
         generation++
+        remote?.cancelActive()
         try {
             track?.pause()
             track?.flush()

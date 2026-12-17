@@ -17,17 +17,18 @@
 
 - Android 7.0（API 24）或更高版本
 - `armeabi-v7a`
-- 建议至少 2 GB RAM；当前仅 Matcha 调试 APK 约 315 MB
+- 建议至少 2 GB RAM；0.3.x 集成 Piper 英文模型后的调试 APK 约 380 MB
 - JDK 17、Android SDK 35、Build Tools 35.0.0
 - Gradle 8.9（使用仓库内 wrapper）
 
-离线引擎使用 sherpa-onnx 2.0.4 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型；TTS 固定使用 Matcha 中英双语声学模型与 Vocos 声码器，中文、英文和混读不再切换引擎。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
+离线引擎使用 sherpa-onnx 2.0.4 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型。自 0.3.0 起 ASR、TTS 分别是 `:asr`、`:tts` 独立进程的前台服务，由开机广播启动预热，App 仅通过 AIDL/Binder 调用；播放仍在 UI 进程的低延迟音频线程。0.3.2 起中文由 Matcha + Vocos 合成，英文片段由 Piper `en_US-lessac-low` 合成；Piper 模型与紧凑英文词典在 `:tts` 服务中常驻内存。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
 
 ## 低性能设备调度
 
 - F300 是四核 Cortex-A7 同构 CPU，不使用大小核假设。ASR 与 TTS 固定使用四个推理线程，避免系统空闲热插拔时 `availableProcessors()` 误报单核；普通 interactive 调度下已验证，无需长期锁定性能模式。
-- 启动期使用独立线程并行装载 ASR 与 TTS，两者都就绪后才进入对话，避免首次播报再次等待模型加载；标点模型仍在独立后台预热。
-- 离线 Paraformer 的预览只解码最近 4 秒，松开 PTT 后始终对完整录音做最终识别。
+- App 启动不再等待模型：`:asr`、`:tts` 在后台预热，界面立即进入对话；服务未就绪时按 PTT 只显示非阻塞提示。标点模型在 ASR 服务中后台预热。
+- 离线 Paraformer 的实时预览覆盖从录音开始到当前的完整音频并自动换行滚动；松开 PTT 后仍对完整录音做最终识别。实时文字只在预览阶段计算，长录音的耗时会随音频长度增加。
+- 界面图标统一使用 Material Icons Round 字体图标；设置与按键说明共用 `AppPage` / `AppTokens` 页面框架，空闲就绪横幅不占空间。
 - Matcha 使用原生句批回调输出，容量为 2 的有界内存队列提供背压；每次回复共用一条 16 kHz AudioTrack，仅在最后排空一次。该机制是句级流水，不是帧级实时流式；长回复是否欠载以真机报告为准。
 - 录音和播放线程使用音频优先级，AI 网络与标点预加载使用后台优先级。最长 60 秒的 PCM 与模型保留在内存，冷对话记录仍使用现有文件存储，不把热点 PCM 或模型主动换出到闪存。
 

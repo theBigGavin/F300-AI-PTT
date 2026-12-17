@@ -11,6 +11,7 @@ internal enum class AppThemeMode(val id: String, val label: String) {
 
 internal data class ThemePalette(
     val background: Int,
+    val backgroundEnd: Int,
     val surface: Int,
     val raised: Int,
     val accent: Int,
@@ -26,33 +27,35 @@ internal data class ThemePalette(
 
 internal object ThemePalettes {
     val light = ThemePalette(
-        background = 0xFFF3F0E8.toInt(),
-        surface = 0xFFFFFCF6.toInt(),
-        raised = 0xFFE7E3DA.toInt(),
-        accent = 0xFF14745F.toInt(),
-        accentDark = 0xFFD7E9E1.toInt(),
+        background = 0xFFEAF4FF.toInt(),
+        backgroundEnd = 0xFFF0FBF4.toInt(),
+        surface = 0xFFFFFFFF.toInt(),
+        raised = 0xFFF0F5FB.toInt(),
+        accent = 0xFF1667D9.toInt(),
+        accentDark = 0xFFDDEBFF.toInt(),
         onAccent = 0xFFFFFFFF.toInt(),
-        primaryText = 0xFF18221F.toInt(),
-        secondaryText = 0xFF5B6964.toInt(),
-        warning = 0xFF8A5A12.toInt(),
-        error = 0xFFB63B35.toInt(),
-        outline = 0xFF82938C.toInt(),
-        divider = 0xFFCAD5CF.toInt(),
+        primaryText = 0xFF1F2A37.toInt(),
+        secondaryText = 0xFF68778A.toInt(),
+        warning = 0xFF9A5B13.toInt(),
+        error = 0xFFC0322B.toInt(),
+        outline = 0xFFA7B6C8.toInt(),
+        divider = 0xFFE3ECF6.toInt(),
     )
 
     val dark = ThemePalette(
-        background = 0xFF0B1211.toInt(),
-        surface = 0xFF141E1C.toInt(),
-        raised = 0xFF1B2926.toInt(),
-        accent = 0xFF70E1BC.toInt(),
-        accentDark = 0xFF173D34.toInt(),
-        onAccent = 0xFF0B1211.toInt(),
-        primaryText = 0xFFF2F7F5.toInt(),
-        secondaryText = 0xFF9BAFAA.toInt(),
-        warning = 0xFFF4C77A.toInt(),
-        error = 0xFFFF8E86.toInt(),
-        outline = 0xFF506760.toInt(),
-        divider = 0xFF29433B.toInt(),
+        background = 0xFF0B1220.toInt(),
+        backgroundEnd = 0xFF0E1B24.toInt(),
+        surface = 0xFF141D2C.toInt(),
+        raised = 0xFF1E2A3D.toInt(),
+        accent = 0xFF8FC1FF.toInt(),
+        accentDark = 0xFF1B3A63.toInt(),
+        onAccent = 0xFF061A33.toInt(),
+        primaryText = 0xFFF2F7FF.toInt(),
+        secondaryText = 0xFFA7B7CC.toInt(),
+        warning = 0xFFF6C177.toInt(),
+        error = 0xFFFF9B92.toInt(),
+        outline = 0xFF63768F.toInt(),
+        divider = 0xFF243247.toInt(),
     )
 
     fun of(mode: AppThemeMode): ThemePalette = if (mode == AppThemeMode.LIGHT) light else dark

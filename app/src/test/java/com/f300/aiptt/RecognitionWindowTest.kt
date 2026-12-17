@@ -13,9 +13,9 @@ class RecognitionWindowTest {
     }
 
     @Test
-    fun longPreviewUsesOnlyTheMostRecentFourSeconds() {
+    fun longPreviewIncludesEverySampleFromTheBeginning() {
         assertEquals(
-            RecognitionWindow.Range(96_000, 160_000),
+            RecognitionWindow.Range(0, 160_000),
             RecognitionWindow.resolve(160_000, 16_000, final = false)
         )
     }

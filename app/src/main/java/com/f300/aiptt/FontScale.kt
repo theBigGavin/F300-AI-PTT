@@ -9,6 +9,7 @@ import android.widget.TextView
 internal object FontScale {
     fun apply(view: View, scale: Float) {
         if (view is TextView) {
+            if (view.getTag(R.id.icon_glyph) == true) return
             val base = view.getTag(R.id.base_text_size) as? Float ?: view.textSize.also {
                 view.setTag(R.id.base_text_size, it)
             }

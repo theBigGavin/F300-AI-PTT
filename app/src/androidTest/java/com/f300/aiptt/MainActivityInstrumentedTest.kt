@@ -45,7 +45,7 @@ class MainActivityInstrumentedTest {
                 screenshot(scenario, "00-startup.png")
             }
             waitForOverlay(scenario, "startup-overlay", false, 90_000)
-            waitForText(scenario, "可以说话", 15_000)
+            waitForOverlay(scenario, "voice-status-card", false, 15_000)
 
             // First ready state teaches physical key location and the confirm-before-send model.
             waitForOverlay(scenario, "key-guide-overlay", true)
@@ -53,7 +53,7 @@ class MainActivityInstrumentedTest {
             waitForText(scenario, "A  删除选中文字；无选区时逐字删除")
             waitForText(scenario, "B  发送当前草稿")
             screenshot(scenario, "00-key-guide.png")
-            click(scenario, "知道了，开始使用")
+            clickByDescription(scenario, "返回")
             waitForOverlay(scenario, "key-guide-overlay", false)
 
             // The permanent header action reopens help; BACK dismisses it without leaving the app.
@@ -78,7 +78,7 @@ class MainActivityInstrumentedTest {
             Thread.sleep(400)
             waitForSettings(instrumentation)
             pressKey(instrumentation, KeyEvent.KEYCODE_BACK)
-            waitForText(scenario, "可以说话")
+            waitForOverlay(scenario, "voice-status-card", false)
             assertTrue(composerText(scenario).isEmpty())
             scenario.onActivity {
                 assertSame(originalActivity, it)
@@ -91,7 +91,7 @@ class MainActivityInstrumentedTest {
             Thread.sleep(400)
             waitForSettings(instrumentation)
             pressKey(instrumentation, KeyEvent.KEYCODE_BACK)
-            waitForText(scenario, "可以说话")
+            waitForOverlay(scenario, "voice-status-card", false)
             scenario.onActivity {
                 assertEquals(ThemePalettes.dark.background, it.window.navigationBarColor)
             }
@@ -118,7 +118,7 @@ class MainActivityInstrumentedTest {
             // text, but it must remain an unsent draft. Reset only the fixture afterwards.
             instrumentation.sendKeySync(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_F9))
             waitForRecordingOverlay(scenario, false)
-            waitForText(scenario, "可以说话", 30_000)
+            waitForOverlay(scenario, "voice-status-card", false, 30_000)
             assertFalse(hasText(scenario, "本机测试回复，不是 AI 内容。"))
             scenario.onActivity { composer(it).setText("") }
 
@@ -168,7 +168,7 @@ class MainActivityInstrumentedTest {
             screenshot(scenario, "03-im-conversation.png")
             // Short test replies may finish speaking before this assertion; stop only if still playing.
             if (hasText(scenario, "停止播报")) click(scenario, "停止播报")
-            waitForText(scenario, "可以说话", 15_000)
+            waitForOverlay(scenario, "voice-status-card", false, 15_000)
 
             // New chat is an explicit, reversible touch action outside the main PTT flow.
             click(scenario, "新建对话")
@@ -231,6 +231,25 @@ class MainActivityInstrumentedTest {
             if (target != null && target.isEnabled) clicked = target.performClick()
         }
         assertTrue("Enabled UI action not found: $value", clicked)
+    }
+
+    private fun clickByDescription(scenario: ActivityScenario<MainActivity>, value: String) {
+        Thread.sleep(400)
+        var clicked = false
+        scenario.onActivity {
+            val target = findActionByDescription(it.window.decorView, value)
+            if (target != null && target.isEnabled) clicked = target.performClick()
+        }
+        assertTrue("Enabled icon action not found: $value", clicked)
+    }
+
+    private fun findActionByDescription(view: View, value: String): TextView? {
+        if (view.visibility != View.VISIBLE) return null
+        if (view is TextView && view.contentDescription?.toString() == value && view.isClickable) return view
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) findActionByDescription(view.getChildAt(index), value)?.let { return it }
+        }
+        return null
     }
 
     private fun findText(view: View, value: String): TextView? {

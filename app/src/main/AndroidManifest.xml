@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
@@ -32,6 +33,16 @@
             android:name=".VoiceResidentService"
             android:exported="false"
             android:stopWithTask="false" />
+        <service
+            android:name=".AsrEngineService"
+            android:exported="false"
+            android:process=":asr"
+            android:stopWithTask="false" />
+        <service
+            android:name=".TtsEngineService"
+            android:exported="false"
+            android:process=":tts"
+            android:stopWithTask="false" />
         <receiver
             android:name=".KioskBootReceiver"
             android:enabled="true"
@@ -51,5 +62,10 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

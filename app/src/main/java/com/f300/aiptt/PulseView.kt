@@ -11,6 +11,7 @@ import kotlin.math.min
 
 internal class PulseView(context: Context, palette: ThemePalette) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iconTypeface = IconFont.typeface(context)
     private var color = palette.accent
     private var active = false
     private var phase = 0f
@@ -70,14 +71,10 @@ internal class PulseView(context: Context, palette: ThemePalette) : View(context
 
         paint.style = Paint.Style.FILL
         paint.alpha = 255
-        val mic = RectF(cx - size * 0.09f, cy - size * 0.17f, cx + size * 0.09f, cy + size * 0.055f)
-        canvas.drawRoundRect(mic, size * 0.09f, size * 0.09f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = size * 0.04f
-        paint.strokeCap = Paint.Cap.ROUND
-        val cradle = RectF(cx - size * 0.15f, cy - size * 0.04f, cx + size * 0.15f, cy + size * 0.15f)
-        canvas.drawArc(cradle, 0f, 180f, false, paint)
-        canvas.drawLine(cx, cy + size * 0.15f, cx, cy + size * 0.22f, paint)
-        canvas.drawLine(cx - size * 0.08f, cy + size * 0.22f, cx + size * 0.08f, cy + size * 0.22f, paint)
+        paint.typeface = iconTypeface
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = size * 0.40f
+        val metrics = paint.fontMetrics
+        canvas.drawText(IconFont.MIC, cx, cy - (metrics.ascent + metrics.descent) / 2f, paint)
     }
 }

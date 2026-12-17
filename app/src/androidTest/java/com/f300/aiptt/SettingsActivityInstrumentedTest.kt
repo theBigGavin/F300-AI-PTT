@@ -53,7 +53,7 @@ class SettingsActivityInstrumentedTest {
         ActivityScenario.launch<SettingsActivity>(Intent(target, SettingsActivity::class.java)).use { scenario ->
             waitForText(scenario, "外观配色")
             click(scenario, "瓷韵白")
-            waitForText(scenario, "✓  瓷韵白")
+            waitForText(scenario, "已选 · 瓷韵白")
             assertEquals(AppThemeMode.LIGHT, AppPreferences.theme(target))
             scenario.onActivity {
                 val background = findTag(it.window.decorView, "settings-root")?.background as? ColorDrawable
@@ -61,7 +61,7 @@ class SettingsActivityInstrumentedTest {
             }
             screenshot(scenario, "settings-theme-porcelain.png")
             click(scenario, "星夜黑")
-            waitForText(scenario, "✓  星夜黑")
+            waitForText(scenario, "已选 · 星夜黑")
             assertEquals(AppThemeMode.DARK, AppPreferences.theme(target))
             screenshot(scenario, "settings-theme-star-night.png")
         }

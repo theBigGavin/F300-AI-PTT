@@ -9,7 +9,7 @@ class KioskBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         AppPreferences.provisionDedicatedKiosk(context)
-        if (!AppPreferences.kioskEnabled(context)) return
-        VoiceResidentService.startAfterBoot(context)
+        EngineLauncher.startAll(context)
+        if (AppPreferences.kioskEnabled(context)) VoiceResidentService.startAfterBoot(context)
     }
 }

@@ -11,6 +11,7 @@ data class AppConfig(
     val model: String = "",
     val systemPrompt: String = "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。",
     val testMode: Boolean = false,
+    val updateUrl: String = "",
     val pttKey: Int = KeyEvent.KEYCODE_F9,
     val confirmKey: Int = KeyEvent.KEYCODE_F10,
     val editKey: Int = KeyEvent.KEYCODE_F11,
@@ -35,6 +36,7 @@ data class AppConfig(
                         "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。"
                     ),
                     testMode = root.optBoolean("testMode", false),
+                    updateUrl = root.optString("updateUrl", "").trim(),
                     pttKey = keys.optInt("ptt", KeyEvent.KEYCODE_F9),
                     confirmKey = keys.optInt("confirm", KeyEvent.KEYCODE_F10),
                     editKey = keys.optInt("edit", KeyEvent.KEYCODE_F11),

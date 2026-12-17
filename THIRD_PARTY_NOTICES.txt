@@ -24,10 +24,22 @@ Offline TTS models: Matcha acoustic model and Vocos vocoder
 - The full-precision acoustic model and vocoder are bundled; experimental INT8 models are not.
 - No Android/Pico TTS engine is used by the production playback path.
 
+Dedicated English TTS voice (Piper)
+- Model: vits-piper-en_US-lessac-low (en_US-lessac-low.onnx, tokens.txt, MODEL_CARD).
+- Upstream: https://github.com/rhasspy/piper and sherpa-onnx VITS/Piper model releases.
+- Used only for English segments; Chinese remains on Matcha. English phonemes are
+  produced offline from the bundled English lexicon and mapped to Piper's token table.
+
 Offline punctuation model
 - Distributed with the sherpa-onnx Paraformer small model archive.
 - Upstream model: https://www.modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/summary
 - Files used: model.int8.onnx and its upstream README.md.
+
+UI icon font
+- Material Icons Round, from https://github.com/google/material-design-icons
+- Bundled as app_icons.otf and used for every UI icon (back, microphone, status indicators).
+- Licensed under Apache License 2.0; the upstream license is included as
+  THIRD_PARTY_MATERIAL_ICONS_LICENSE.txt.
 
 Test-only dependencies and the official ASR test WAV are not included in the application APK.
 Model redistribution permissions were not independently established by this notice. Review the upstream model and dataset terms before public or commercial redistribution.

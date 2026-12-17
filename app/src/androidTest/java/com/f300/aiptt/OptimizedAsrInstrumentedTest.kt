@@ -54,7 +54,7 @@ class OptimizedAsrInstrumentedTest {
             val memory = Debug.MemoryInfo()
             Debug.getMemoryInfo(memory)
             report.put("durationSec", pcm.size.toDouble() / PttRecorder.SAMPLE_RATE)
-                .put("previewWindowSec", RecognitionWindow.PREVIEW_SECONDS)
+                .put("previewWindowSec", previewSamples.toDouble() / PttRecorder.SAMPLE_RATE)
                 .put("previewMs", previewMs)
                 .put("finalMs", finalMs)
                 .put("pssKb", memory.totalPss)

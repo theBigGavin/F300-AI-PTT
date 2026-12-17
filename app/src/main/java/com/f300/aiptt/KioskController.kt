@@ -87,6 +87,20 @@ internal object KioskController {
 
     fun isDeviceOwner(context: Context): Boolean = policy(context).isDeviceOwnerApp(context.packageName)
 
+    /**
+     * The managed kiosk allows the trusted system PackageInstaller so a verified in-app update
+     * can be confirmed. Android 7 stores the unknown-source switch as a secure setting.
+     */
+    fun allowSystemInstaller(context: Context) {
+        if (!isDeviceOwner(context)) return
+        try {
+            @Suppress("DEPRECATION")
+            policy(context).setSecureSetting(admin(context), "install_non_market_apps", "1")
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to enable the system installer for self-update", error)
+        }
+    }
+
     private fun policy(context: Context): DevicePolicyManager =
         context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
 

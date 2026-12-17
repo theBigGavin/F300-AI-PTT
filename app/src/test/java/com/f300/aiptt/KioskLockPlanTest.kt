@@ -8,9 +8,9 @@ import org.junit.Test
 
 class KioskLockPlanTest {
     @Test
-    fun ownerWhitelistContainsOnlyShengTanAndSettings() {
+    fun ownerWhitelistContainsOnlyShengTanSettingsAndTrustedPackageInstaller() {
         assertArrayEquals(
-            arrayOf("com.f300.aiptt", "com.android.settings"),
+            arrayOf("com.f300.aiptt", "com.android.settings", "com.android.packageinstaller"),
             KioskLockPlan.allowedPackages("com.f300.aiptt"),
         )
     }

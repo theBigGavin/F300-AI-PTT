@@ -1,9 +1,11 @@
 package com.f300.aiptt
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +18,8 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.util.Locale
 
 class SettingsActivity : Activity() {
     private lateinit var kit: UiKit
@@ -30,10 +34,19 @@ class SettingsActivity : Activity() {
     private lateinit var kioskStatus: TextView
     private lateinit var kioskDetail: TextView
     private lateinit var kioskButton: TextView
+    private lateinit var updateTitle: TextView
+    private lateinit var updateDetail: TextView
+    private lateinit var updateButton: TextView
+    private lateinit var appUpdater: AppUpdater
+    private lateinit var statusBar: AppStatusBar
+    private var statusConfig = AppConfig()
+    private var availableManifest: UpdateManifest? = null
+    private var downloadedUpdate: File? = null
+    private var updateState = UpdateUiState.IDLE
+    private enum class UpdateUiState { IDLE, CHECKING, LATEST, AVAILABLE, DOWNLOADING, READY, ERROR_CHECK, ERROR_DOWNLOAD }
     private val handler = Handler(Looper.getMainLooper())
     private val previewPlayer = SpeechPlayer()
-    private val previewExecutor = VoiceThreads.single("f300-voice-preview", Process.THREAD_PRIORITY_FOREGROUND)
-    private var previewEngine: VoiceEngine? = null
+    private lateinit var previewTtsClient: TtsClient
     private var previewBusy = false
     private var previewGeneration = 0
     private val kioskStateRefresh = object : Runnable {
@@ -50,22 +63,31 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         AppPreferences.provisionDedicatedKiosk(this)
         VoiceResidentService.sync(this)
+        statusConfig = AppConfig.load(this)
+        AgentLinkTracker.syncConfig(statusConfig)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         kit = UiKit(this)
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(kit.background)
-            setPadding(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(12))
-            tag = "settings-root"
-        }
-        root.addView(buildHeader())
+        appUpdater = AppUpdater(applicationContext, updateListener)
+        previewTtsClient = TtsClient(applicationContext)
+        val page = AppPage(
+            activity = this,
+            kit = kit,
+            title = "设置",
+            trailingText = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            onBack = { finish() },
+            agentProvider = { connected -> AgentLinkTracker.resolve(statusConfig, connected) },
+        )
+        statusBar = page.statusBar
+        root = page.root.apply { tag = "settings-root" }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setPadding(kit.dp(AppTokens.PAGE_PADDING_H_DP), kit.dp(4), kit.dp(AppTokens.PAGE_PADDING_H_DP), kit.dp(AppTokens.PAGE_PADDING_BOTTOM_DP))
         }
         sections = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(sections, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, kit.linear(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        buildUpdateSection()
         buildThemeSection()
         buildNetworkSection()
         buildKioskSection()
@@ -82,9 +104,12 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        statusConfig = AppConfig.load(this)
+        AgentLinkTracker.syncConfig(statusConfig)
         if (::root.isInitialized) {
             updateNetworkStatus()
             renderKioskState()
+            statusBar.refreshNow()
             FontScale.apply(root, AppPreferences.font(this).scale)
         }
         if (AppPreferences.kioskEnabled(this)) {
@@ -98,27 +123,32 @@ class SettingsActivity : Activity() {
         if (hasFocus) KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
     }
 
-    private fun buildHeader(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, 0, 0, kit.dp(12))
-        addView(kit.text("‹  返回", 16, kit.accent, true).apply {
-            gravity = Gravity.CENTER
-            background = kit.ripple(kit.raised, kit.accent, 13)
-            setOnClickListener { finish() }
-        }, kit.linear(kit.dp(86), kit.dp(48)))
-        addView(kit.text("设置", 25, kit.primaryText, true).apply {
-            setPadding(kit.dp(17), 0, 0, 0)
-        }, kit.linear(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(kit.text("声谈", 12, kit.secondaryText))
-    }
-
     private fun buildThemeSection() {
         val card = section("外观配色", "暖白瓷韵 / 深黑星夜，全界面同步切换", "settings-theme")
         themeOptions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(themeOptions, kit.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(10) })
         sections.addView(card, sectionParams())
         renderThemeOptions()
+    }
+
+    private fun buildUpdateSection() {
+        val card = section(
+            "软件更新",
+            "当前版本 v${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）",
+            "settings-update",
+        )
+        updateTitle = kit.text("检查新版本", 18, kit.primaryText, true).apply {
+            setPadding(0, kit.dp(12), 0, 0)
+        }
+        updateDetail = kit.text("更新源由本机 config.json 的 updateUrl 配置。下载后校验 SHA-256 和安装包版本。", 13, kit.secondaryText).apply {
+            setLineSpacing(kit.dp(3).toFloat(), 1f)
+            setPadding(0, kit.dp(8), 0, kit.dp(12))
+        }
+        updateButton = kit.action("检查更新") { onUpdateButton() }
+        card.addView(updateTitle)
+        card.addView(updateDetail)
+        card.addView(updateButton, kit.linear(ViewGroup.LayoutParams.MATCH_PARENT, kit.dp(48)))
+        sections.addView(card, sectionParams())
     }
 
     private fun buildNetworkSection() {
@@ -145,7 +175,7 @@ class SettingsActivity : Activity() {
         card.addView(kioskStatus)
         card.addView(kioskDetail)
         card.addView(kioskButton, kit.linear(ViewGroup.LayoutParams.MATCH_PARENT, kit.dp(48)))
-        card.addView(kit.text("恢复方法：设置 → Kiosk 模式 → 退出 Kiosk。", 12, kit.accent).apply {
+        card.addView(kit.text("恢复方法：设置 > Kiosk 模式 > 退出 Kiosk。", 12, kit.accent).apply {
             gravity = Gravity.CENTER
             setPadding(0, kit.dp(10), 0, 0)
         })
@@ -215,7 +245,7 @@ class SettingsActivity : Activity() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             rowChoices.forEach { choice ->
                 row.addView(kit.action(
-                    if (choice.selected) "✓  ${choice.label}" else choice.label,
+                    if (choice.selected) "已选 · ${choice.label}" else choice.label,
                     selected = choice.selected,
                 ) { choice.action() }, kit.linear(0, kit.dp(48), 1f).apply {
                     marginEnd = kit.dp(8)
@@ -275,7 +305,7 @@ class SettingsActivity : Activity() {
             else -> "未授予设备管理员时，使用 Android 原生屏幕固定；不会因此清除设备数据。"
         }
         kioskButton.text = if (enabled) "退出 Kiosk" else "开启 Kiosk"
-        kioskButton.setTextColor(if (enabled) kit.warning else kit.accent)
+        kioskButton.setTextColor(if (enabled) kit.error else kit.primaryText)
     }
 
     private fun updateNetworkStatus() {
@@ -313,20 +343,12 @@ class SettingsActivity : Activity() {
         previewBusy = true
         previewButton.text = "停止试听"
         previewStatus.text = "正在准备 Matcha 离线播报…"
-        previewExecutor.execute {
-            try {
-                val engine = previewEngine ?: VoiceEngine(applicationContext).also { previewEngine = it }
-                if (ticket != previewGeneration || isDestroyed) return@execute
-                previewPlayer.speak(
-                    engine.ensureTts(),
-                    "你好，我是声谈。This is Matcha natural offline speech.",
-                    { _ -> handler.post { finishPreview(ticket, "试听完成。中英混读由同一离线引擎生成。") } },
-                    { message -> handler.post { finishPreview(ticket, "试听失败：$message", true) } },
-                )
-            } catch (error: Throwable) {
-                handler.post { finishPreview(ticket, "试听失败：${error.message ?: "无法加载播报模型"}", true) }
-            }
-        }
+        previewPlayer.speak(
+            previewTtsClient,
+            "你好，我是声谈。This is Matcha natural offline speech.",
+            { _ -> handler.post { finishPreview(ticket, "试听完成。中英混读由同一离线引擎生成。") } },
+            { message -> handler.post { finishPreview(ticket, "试听失败：$message", true) } },
+        )
     }
 
     private fun finishPreview(ticket: Int, message: String, failed: Boolean = false) {
@@ -348,11 +370,198 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private val updateListener = object : AppUpdater.Listener {
+        override fun onUpdateChecking() {
+            if (isDestroyed || !::updateTitle.isInitialized) return
+            updateState = UpdateUiState.CHECKING
+            updateTitle.text = "正在检查更新…"
+            updateTitle.setTextColor(kit.primaryText)
+            updateDetail.text = "正在读取更新清单，请稍候。"
+            updateDetail.setTextColor(kit.secondaryText)
+            setUpdateButton("取消检查", kit.warning)
+        }
+
+        override fun onUpdateLatest(versionName: String, versionCode: Int) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.LATEST
+            availableManifest = null
+            updateTitle.text = "已是最新版本"
+            updateTitle.setTextColor(kit.accent)
+            updateDetail.text = "当前 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）已是更新源的最新版本（v$versionName / $versionCode）。"
+            updateDetail.setTextColor(kit.secondaryText)
+            setUpdateButton("重新检查", kit.accent)
+        }
+
+        override fun onUpdateAvailable(manifest: UpdateManifest) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.AVAILABLE
+            availableManifest = manifest
+            downloadedUpdate = null
+            updateTitle.text = "发现新版本 v${manifest.versionName}"
+            updateTitle.setTextColor(kit.accent)
+            updateDetail.text = buildString {
+                if (manifest.notes.isNotBlank()) append(manifest.notes).append('\n')
+                append("版本代码 ${manifest.versionCode} · 安装包 ${megabytes(manifest.size)} MB\n点下方按钮下载并安装，本机数据会保留。")
+            }
+            updateDetail.setTextColor(kit.secondaryText)
+            setUpdateButton("下载并安装更新", kit.accent)
+        }
+
+        override fun onUpdateProgress(percent: Int?, downloadedBytes: Long, totalBytes: Long) {
+            if (isDestroyed || updateState != UpdateUiState.DOWNLOADING) return
+            updateTitle.text = "正在下载 v${availableManifest?.versionName.orEmpty()}"
+            updateTitle.setTextColor(kit.primaryText)
+            val total = if (totalBytes > 0L) totalBytes else availableManifest?.size ?: 0L
+            updateDetail.text = if (total > 0L) {
+                val value = percent ?: ((downloadedBytes * 100L) / total).toInt().coerceIn(0, 100)
+                "已下载 ${megabytes(downloadedBytes)} / ${megabytes(total)} MB（$value%）\n下载完成后自动校验完整性与版本，请保持网络畅通。"
+            } else {
+                "已下载 ${megabytes(downloadedBytes)} MB\n下载完成后自动校验完整性与版本，请保持网络畅通。"
+            }
+            updateDetail.setTextColor(kit.secondaryText)
+            setUpdateButton("取消下载", kit.warning)
+        }
+
+        override fun onUpdateDownloaded(file: File) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.READY
+            downloadedUpdate = file
+            updateTitle.text = "更新包已下载并校验"
+            updateTitle.setTextColor(kit.accent)
+            updateDetail.text = "SHA-256 与安装包版本校验通过，正在打开系统安装界面。\n请确认安装；完成后重新打开声谈，本机数据会保留。"
+            updateDetail.setTextColor(kit.secondaryText)
+            setUpdateButton("再次打开安装", kit.accent)
+            openSystemInstaller(file)
+        }
+
+        override fun onUpdateCheckFailed(message: String) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.ERROR_CHECK
+            updateTitle.text = "暂时无法检查更新"
+            updateTitle.setTextColor(kit.warning)
+            updateDetail.text = message
+            updateDetail.setTextColor(kit.warning)
+            setUpdateButton("重新检查", kit.accent)
+        }
+
+        override fun onUpdateDownloadFailed(message: String) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.ERROR_DOWNLOAD
+            updateTitle.text = "更新下载未完成"
+            updateTitle.setTextColor(kit.error)
+            updateDetail.text = message
+            updateDetail.setTextColor(kit.error)
+            setUpdateButton("重试下载", kit.accent)
+        }
+    }
+
+    private fun onUpdateButton() {
+        when (updateState) {
+            UpdateUiState.CHECKING -> {
+                appUpdater.cancel()
+                updateState = UpdateUiState.IDLE
+                updateTitle.text = "已取消检查"
+                updateDetail.text = "尚未获取新版本信息。"
+                updateDetail.setTextColor(kit.secondaryText)
+                setUpdateButton("检查更新", kit.accent)
+            }
+            UpdateUiState.DOWNLOADING -> {
+                appUpdater.cancel()
+                updateState = UpdateUiState.AVAILABLE
+                updateTitle.text = "已取消下载"
+                updateDetail.text = "更新包尚未安装，可以重新下载。"
+                updateDetail.setTextColor(kit.secondaryText)
+                setUpdateButton("重新下载", kit.accent)
+            }
+            UpdateUiState.AVAILABLE -> {
+                val manifest = availableManifest ?: return
+                updateState = UpdateUiState.DOWNLOADING
+                updateTitle.text = "正在下载 v${manifest.versionName}"
+                updateTitle.setTextColor(kit.primaryText)
+                updateDetail.text = "正在连接更新源…"
+                updateDetail.setTextColor(kit.secondaryText)
+                setUpdateButton("取消下载", kit.warning)
+                appUpdater.download()
+            }
+            UpdateUiState.ERROR_DOWNLOAD -> {
+                updateState = UpdateUiState.DOWNLOADING
+                updateTitle.text = "正在重新下载"
+                updateTitle.setTextColor(kit.primaryText)
+                updateDetail.text = "正在重新连接更新源…"
+                updateDetail.setTextColor(kit.secondaryText)
+                setUpdateButton("取消下载", kit.warning)
+                appUpdater.download()
+            }
+            UpdateUiState.READY -> {
+                val file = downloadedUpdate
+                if (file != null && file.isFile) {
+                    openSystemInstaller(file)
+                } else {
+                    startUpdateCheck()
+                }
+            }
+            else -> startUpdateCheck()
+        }
+    }
+
+    private fun startUpdateCheck() {
+        val latest = AppConfig.load(this)
+        statusConfig = latest
+        AgentLinkTracker.syncConfig(latest)
+        availableManifest = null
+        downloadedUpdate = null
+        updateState = UpdateUiState.CHECKING
+        updateTitle.text = "正在检查更新…"
+        updateTitle.setTextColor(kit.primaryText)
+        updateDetail.text = if (latest.updateUrl.isBlank()) "正在读取配置…" else "正在连接更新源：${latest.updateUrl}"
+        updateDetail.setTextColor(kit.secondaryText)
+        setUpdateButton("取消检查", kit.warning)
+        appUpdater.check(latest.updateUrl, BuildConfig.VERSION_CODE)
+    }
+
+    private fun setUpdateButton(label: String, color: Int) {
+        val primary = label in PRIMARY_UPDATE_ACTIONS
+        updateButton.text = label
+        updateButton.setTextColor(if (primary) kit.onAccent else color)
+        updateButton.background = kit.ripple(
+            if (primary) kit.accent else kit.raised,
+            if (primary) kit.onAccent else kit.primaryText,
+            14,
+        )
+        updateButton.isEnabled = true
+        updateButton.alpha = 1f
+    }
+
+    companion object {
+        private val PRIMARY_UPDATE_ACTIONS = setOf("检查更新", "重新检查", "下载并安装更新", "再次打开安装", "重试下载", "重新下载")
+    }
+
+    private fun openSystemInstaller(file: File) {
+        try {
+            if (!file.isFile) throw IllegalStateException("更新包已不存在")
+            KioskController.allowSystemInstaller(this)
+            val uri = UpdateFileProvider.uri(packageName)
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, UpdateFileProvider.APK_MIME).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "声谈更新包", uri)
+            }
+            startActivity(intent)
+        } catch (error: Exception) {
+            updateState = UpdateUiState.READY
+            updateTitle.text = "更新包已就绪"
+            updateDetail.text = "无法自动打开系统安装界面：${error.message ?: error.javaClass.simpleName}\n可点下方按钮重试。"
+            updateDetail.setTextColor(kit.error)
+            setUpdateButton("再次打开安装", kit.accent)
+        }
+    }
+
+    private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1048576.0)
+
     override fun onDestroy() {
         previewGeneration++
+        appUpdater.release()
         previewPlayer.release()
-        previewExecutor.execute { previewEngine?.release() }
-        previewExecutor.shutdown()
+        previewTtsClient.close()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

@@ -5,9 +5,10 @@ import android.app.ActivityManager
 /** Pure lock-task decisions shared by activities and verified without a device. */
 internal object KioskLockPlan {
     const val SETTINGS_PACKAGE = "com.android.settings"
+    const val PACKAGE_INSTALLER = "com.android.packageinstaller"
 
     fun allowedPackages(applicationPackage: String): Array<String> =
-        arrayOf(applicationPackage, SETTINGS_PACKAGE)
+        arrayOf(applicationPackage, SETTINGS_PACKAGE, PACKAGE_INSTALLER)
 
     fun shouldStart(currentMode: Int, deviceOwner: Boolean): Boolean = when (currentMode) {
         ActivityManager.LOCK_TASK_MODE_NONE -> true
