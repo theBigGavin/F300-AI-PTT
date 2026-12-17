@@ -17,7 +17,7 @@
 
 - Android 7.0（API 24）或更高版本
 - `armeabi-v7a`
-- 建议至少 2 GB RAM；当前仅 Matcha 调试 APK 约 348 MB
+- 建议至少 2 GB RAM；当前仅 Matcha 调试 APK 约 315 MB
 - JDK 17、Android SDK 35、Build Tools 35.0.0
 - Gradle 8.9（使用仓库内 wrapper）
 
@@ -33,7 +33,9 @@
 
 Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。报告记录首音时间、逐句合成耗时和 AudioTrack 欠载，不把测试完成等同于零停顿，也不代表主观听感验收。
 
-本机实测未采用 XNNPACK 或动态 INT8：前者在这台 ARMv7 设备上更慢，后者初始化略快但推理更慢。C++ 词典预分配候选也没有缩短启动，已拒绝合入；正式版继续使用四线程 CPU 和已验证的 ARMv7 运行库。
+本机实测未采用 XNNPACK 或动态 INT8：前者在这台 ARMv7 设备上更慢，后者初始化略快但推理更慢。C++ 词典预分配候选没有缩短启动，同样已拒绝；正式版继续使用四线程 CPU。
+
+0.2.2 采纳了 NEON/FFT 运行库候选：ONNX Runtime 1.28.2 换为本机裁剪源码构建（合入 MLAS `sgemm_3x16` NEON 内核补丁，仅提供 CPU 执行，Nnapi/WebGpu/Xnnpack 符号存在但无实际功能），kaldi-native-fbank 的 rfft 改为初始化时一次性创建 FFT plan。相同条件（4 线程 CPU、noiseScale=0、交替各 2 轮×3 重复）的真机基准中，Matcha 波形哈希逐位一致，分项合计中位数从 6301 ms 降至 5471 ms（−13.2%）：声学模型 3932→3544 ms（−9.9%）、Vocos 声码器 2244→1871 ms（−16.6%）、ISTFT 后处理 111→42 ms（−62%）。数据与产物指纹见 `verification/device-candidates/matcha-neon-1.28.2-final-comparison.json`。构建源码与复现脚本见 `tools/native/`。
 
 ## 构建
 
@@ -48,6 +50,8 @@ gradlew.bat testDebugUnitTest assembleDebug
 ```
 
 调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。调试应用 ID 为 `com.f300.aiptt.candidate`，测试应用 ID 为 `com.f300.aiptt.candidate.test`，均不会覆盖正式包 `com.f300.aiptt`。
+
+普通版刷机包使用 `./gradlew assembleStandalone` 生成的全包名、非 Kiosk 调试签名 APK（`app/build/outputs/apk/standalone/app-standalone.apk`，应用 ID `com.f300.aiptt`）；专用 Kiosk 刷机包使用 `./gradlew assembleKiosk` 生成的 `app/build/outputs/apk/kiosk/app-kiosk.apk`（同样为 `com.f300.aiptt`，默认开启 Kiosk）。
 
 ## 配置 AI 接口
 

@@ -18,13 +18,13 @@ RESEARCH = WORKSPACE / "F300-research"
 DIST = ROOT / "dist"
 KIT_NAME = "F300-ShengTan-flash-kit"
 KIT = DIST / KIT_NAME
-ARCHIVE = DIST / "F300-ShengTan-flash-kit-20261216.zip"
+ARCHIVE = DIST / "F300-ShengTan-flash-kit-20261217.zip"
 EXPECTED_SYSTEM_SIZE = 1_675_624_448
 EXPECTED_BOOT_SIZE = 36_700_160
-APP_APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+APP_APK = ROOT / "app/build/outputs/apk/standalone/app-standalone.apk"
 TEMPLATE = ROOT / "flash-kit"
 PACKAGE_TITLE = "声谈 F300 开发恢复包"
-PACKAGE_VERSION = "2026.12.16-dev"
+PACKAGE_VERSION = "2026.12.17-dev"
 
 
 def sha256(path: Path) -> str:
@@ -150,11 +150,11 @@ def main() -> None:
     if arguments.kiosk:
         KIT_NAME = "F300-ShengTan-kiosk-kit"
         KIT = DIST / KIT_NAME
-        ARCHIVE = DIST / "F300-ShengTan-kiosk-kit-20261216.zip"
+        ARCHIVE = DIST / "F300-ShengTan-kiosk-kit-20261217.zip"
         APP_APK = ROOT / "app/build/outputs/apk/kiosk/app-kiosk.apk"
         TEMPLATE = ROOT / "flash-kit-kiosk"
         PACKAGE_TITLE = "声谈 F300 专用 Kiosk 包"
-        PACKAGE_VERSION = "2026.12.16-kiosk"
+        PACKAGE_VERSION = "2026.12.17-kiosk"
 
     DIST.mkdir(parents=True, exist_ok=True)
     if KIT.exists():

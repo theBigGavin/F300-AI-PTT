@@ -12,7 +12,9 @@ DIST = ROOT / "dist"
 GRADLE_DISTRIBUTION_SHA256 = "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab"
 EXCLUDED_DIRS = {
     ".toolchain", ".dependency-cache", ".gradle", ".gradle-home",
-    ".android-build", ".git", "build", "dist",
+    ".android-build", ".git", "build", "dist", ".cache", ".vscode",
+    "verification", "model-downloads", "store-work", "test-evidence",
+    "device-backup", ".reference",
 }
 EXCLUDED_FILES = {"local.properties", "config.json"}
 
@@ -62,8 +64,10 @@ def main() -> None:
             raise SystemExit("Local configuration or secret leaked into source archive")
         if not any(name.endswith("/models/asr/model.int8.onnx") for name in names):
             raise SystemExit("ASR model missing from source archive")
-        if not any(name.endswith("/models/tts/model.onnx") for name in names):
-            raise SystemExit("TTS model missing from source archive")
+        if not any(name.endswith("/models/tts-matcha/model-steps-3.onnx") for name in names):
+            raise SystemExit("Matcha TTS acoustic model missing from source archive")
+        if not any(name.endswith("/models/tts-matcha/vocos-16khz-univ.onnx") for name in names):
+            raise SystemExit("Matcha TTS vocoder missing from source archive")
 
     for path in (apk_output, source_output):
         print(f"ARTIFACT {path} bytes={path.stat().st_size} sha256={sha256(path)}")

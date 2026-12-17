@@ -16,8 +16,8 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        versionCode 3
-        versionName '0.2.1'
+        versionCode 4
+        versionName '0.2.2'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         ndk { abiFilters 'armeabi-v7a' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -26,6 +26,11 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix '.candidate'
+        }
+        standalone {
+            initWith debug
+            applicationIdSuffix ''
+            buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         }
         release {
             minifyEnabled false
