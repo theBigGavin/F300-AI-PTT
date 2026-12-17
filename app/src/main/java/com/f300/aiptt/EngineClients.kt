@@ -125,6 +125,9 @@ class TtsClient(context: Context) : ServiceConnection {
     fun isConnected(): Boolean = service != null
 
     fun sampleRate(): Int = await()?.sampleRate ?: 16_000
+    fun configureForBenchmark(maxCallbackSamples: Int, maxChars: Int) {
+        await()?.configureForBenchmark(maxCallbackSamples, maxChars)
+    }
 
     /** Blocks the synthesis worker while chunks arrive, mirroring the native callback contract. */
     fun generate(text: String, speed: Float, isActive: () -> Boolean, onChunk: (FloatArray) -> Unit) {

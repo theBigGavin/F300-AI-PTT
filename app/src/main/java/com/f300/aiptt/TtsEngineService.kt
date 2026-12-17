@@ -21,6 +21,8 @@ class TtsEngineService : Service() {
     private val englishFrontend: PiperEnglishFrontend by lazy { PiperEnglishFrontend(applicationContext) }
     @Volatile private var activeToken = 0
     @Volatile private var cancelledToken = -1
+    @Volatile private var callbackLimit = MAX_CALLBACK_SAMPLES
+    @Volatile private var englishMaxChars = DEFAULT_ENGLISH_MAX_CHARS
 
     private val binder = object : ITtsService.Stub() {
         override fun getStatus(): String = state
@@ -36,7 +38,7 @@ class TtsEngineService : Service() {
                     for (segment in LanguageSegments.split(text)) {
                         if (token != activeToken || cancelledToken == token) return@execute
                         if (segment.english) {
-                            for (utterance in LanguageSegments.splitEnglish(segment.text)) {
+                            for (utterance in LanguageSegments.splitEnglish(segment.text, englishMaxChars)) {
                                 if (token != activeToken || cancelledToken == token) return@execute
                                 val tokens = englishFrontend.tokenize(utterance)
                                 if (tokens.isNotEmpty()) {
@@ -67,6 +69,11 @@ class TtsEngineService : Service() {
         override fun cancel(token: Int) {
             if (token == activeToken) cancelledToken = token
         }
+
+        override fun configureForBenchmark(maxCallbackSamples: Int, maxChars: Int) {
+            callbackLimit = maxCallbackSamples.coerceIn(1024, 65_536)
+            englishMaxChars = maxChars.coerceIn(24, 2000)
+        }
     }
 
     private fun generateMatcha(tts: OfflineTts, token: Int, text: String, speed: Float, callback: ITtsCallback): Boolean {
@@ -86,7 +93,7 @@ class TtsEngineService : Service() {
         var offset = 0
         while (offset < samples.size) {
             if (token != activeToken || cancelledToken == token) return false
-            val count = minOf(MAX_CALLBACK_SAMPLES, samples.size - offset)
+            val count = minOf(callbackLimit, samples.size - offset)
             val piece = if (offset == 0 && count == samples.size) samples else samples.copyOfRange(offset, offset + count)
             try {
                 callback.onChunk(piece)
@@ -183,5 +190,6 @@ class TtsEngineService : Service() {
         private const val NOTIFICATION_ID = 3102
         // 16,384 float samples = 64 KiB PCM float, about 1.02 s at 16 kHz: safely below Binder's 1 MiB limit.
         private const val MAX_CALLBACK_SAMPLES = 16_384
+        private const val DEFAULT_ENGLISH_MAX_CHARS = 160
     }
 }

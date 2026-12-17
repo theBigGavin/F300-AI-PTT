@@ -7,4 +7,5 @@ interface ITtsService {
     int getSampleRate();
     void generate(int token, String text, float speed, ITtsCallback callback);
     void cancel(int token);
+    void configureForBenchmark(int maxCallbackSamples, int maxChars);
 }
