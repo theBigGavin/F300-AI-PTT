@@ -12,7 +12,8 @@ import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
 
 /** Standalone TTS host. Runs in :tts, preloads at boot and streams float chunks over local Binder. */
 class TtsEngineService : Service() {
-    private val lock = Any()
+    private val engineLock = Any()
+    private val piperLock = Any()
     private val executor = VoiceThreads.single("f300-tts-service", Process.THREAD_PRIORITY_FOREGROUND)
     @Volatile private var state = "正在启动 TTS"
     private var engine: VoiceEngine? = null
@@ -24,13 +25,13 @@ class TtsEngineService : Service() {
     private val binder = object : ITtsService.Stub() {
         override fun getStatus(): String = state
 
-        override fun getSampleRate(): Int = synchronized(lock) { ensureEngine().ensureTts().sampleRate() }
+        override fun getSampleRate(): Int = synchronized(engineLock) { ensureEngine().ensureTts().sampleRate() }
 
         override fun generate(token: Int, text: String, speed: Float, callback: ITtsCallback) {
             activeToken = token
             executor.execute {
                 try {
-                    val tts = synchronized(lock) { ensureEngine().ensureTts() }
+                    val tts = synchronized(engineLock) { ensureEngine().ensureTts() }
                     if (token != activeToken || cancelledToken == token) return@execute
                     for (segment in LanguageSegments.split(text)) {
                         if (token != activeToken || cancelledToken == token) return@execute
@@ -39,7 +40,7 @@ class TtsEngineService : Service() {
                                 if (token != activeToken || cancelledToken == token) return@execute
                                 val tokens = englishFrontend.tokenize(utterance)
                                 if (tokens.isNotEmpty()) {
-                                    val audio = synchronized(lock) { ensurePiper() }.generateWithConfig(
+                                    val audio = synchronized(piperLock) { ensurePiper() }.generateWithConfig(
                                         "",
                                         GenerationConfig(sid = 0, speed = speed, tokens = arrayOf(tokens.toTypedArray())),
                                     )
@@ -121,17 +122,23 @@ class TtsEngineService : Service() {
         EngineNotifications.start(this, NOTIFICATION_ID, CHANNEL_ID, "声谈 TTS 服务", "离线播报模型预热中")
         VoiceThreads.thread("f300-tts-service-load", Process.THREAD_PRIORITY_FOREGROUND) {
             try {
-                synchronized(lock) { ensureEngine().ensureTts() }
+                synchronized(engineLock) { ensureEngine().ensureTts() }
                 Log.i(TAG, "TTS service model ready")
-                // Memory is available on F300: keep the English voice and lexicon warm in RAM.
-                val warmStarted = android.os.SystemClock.elapsedRealtime()
-                val entries = englishFrontend.warmUp()
-                Log.i(TAG, "English lexicon resident entries=$entries in ${android.os.SystemClock.elapsedRealtime() - warmStarted} ms")
-                synchronized(lock) { ensurePiper() }
-                Log.i(TAG, "English voice resident in ${android.os.SystemClock.elapsedRealtime() - warmStarted} ms")
             } catch (error: Throwable) {
                 state = "TTS 加载失败：${error.message ?: error.javaClass.simpleName}"
                 Log.e(TAG, "TTS service failed to load", error)
+            }
+        }.start()
+        // Start English warm-up at the same moment as Matcha; do not wait for Matcha to finish.
+        VoiceThreads.thread("f300-english-warm", Process.THREAD_PRIORITY_FOREGROUND) {
+            try {
+                val warmStarted = android.os.SystemClock.elapsedRealtime()
+                val entries = englishFrontend.warmUp()
+                Log.i(TAG, "English lexicon resident entries=$entries in ${android.os.SystemClock.elapsedRealtime() - warmStarted} ms")
+                synchronized(piperLock) { ensurePiper() }
+                Log.i(TAG, "English voice resident in ${android.os.SystemClock.elapsedRealtime() - warmStarted} ms")
+            } catch (error: Throwable) {
+                Log.e(TAG, "English voice warm-up failed; will retry on first English request", error)
             }
         }.start()
     }
@@ -158,13 +165,15 @@ class TtsEngineService : Service() {
 
     override fun onDestroy() {
         executor.shutdownNow()
-        synchronized(lock) {
+        synchronized(engineLock) {
             engine?.release()
             engine = null
+        }
+        synchronized(piperLock) {
             piper?.release()
             piper = null
-            state = "TTS 服务已停止"
         }
+        state = "TTS 服务已停止"
         super.onDestroy()
     }
 
