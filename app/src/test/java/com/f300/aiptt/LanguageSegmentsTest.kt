@@ -19,4 +19,19 @@ class LanguageSegmentsTest {
         assertTrue(segments[0].english)
         assertEquals("Hello F300, this is an offline English test.", segments[0].text)
     }
+
+    @Test
+    fun englishParagraphSplitsIntoSentencesForStreaming() {
+        val chunks = LanguageSegments.splitEnglish("Hello there. This is a second sentence! And a third?")
+        assertEquals(listOf("Hello there.", "This is a second sentence!", "And a third?"), chunks)
+    }
+
+    @Test
+    fun overlongEnglishUtteranceIsBoundedAtWordBoundary() {
+        val text = List(50) { "word$it" }.joinToString(" ")
+        val chunks = LanguageSegments.splitEnglish(text, maxChars = 60)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 60 })
+        assertEquals(text.split(" ").filter { it.isNotEmpty() }, chunks.flatMap { it.split(" ") })
+    }
 }

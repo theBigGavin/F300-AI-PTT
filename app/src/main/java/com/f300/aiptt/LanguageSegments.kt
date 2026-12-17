@@ -32,6 +32,43 @@ internal object LanguageSegments {
         return result
     }
 
+    /**
+     * English TTS is generated per short utterance so the first sentence can start playing while
+     * later sentences are still synthesized. Long unpunctuated text is bounded by maxChars.
+     */
+    fun splitEnglish(text: String, maxChars: Int = 160): List<String> {
+        require(maxChars >= 24)
+        val sentences = mutableListOf<String>()
+        val current = StringBuilder()
+        fun flush() {
+            val value = current.toString().trim()
+            if (value.isNotEmpty()) sentences.add(value)
+            current.clear()
+        }
+        for ((index, character) in text.withIndex()) {
+            current.append(character)
+            if (character in ".!?;") {
+                val next = text.getOrNull(index + 1)
+                if (next == null || next.isWhitespace() || next == '"' || next == '\'') flush()
+            }
+        }
+        flush()
+        val bounded = mutableListOf<String>()
+        for (sentence in sentences) {
+            var remaining = sentence
+            while (remaining.length > maxChars) {
+                var cut = remaining.lastIndexOf(' ', maxChars)
+                if (cut < maxChars / 2) cut = remaining.lastIndexOf(',', maxChars)
+                if (cut < maxChars / 2) cut = maxChars
+                val piece = remaining.substring(0, cut).trim()
+                if (piece.isNotEmpty()) bounded.add(piece)
+                remaining = remaining.substring(cut).trim()
+            }
+            if (remaining.isNotEmpty()) bounded.add(remaining)
+        }
+        return bounded
+    }
+
     private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 }
 

@@ -35,16 +35,18 @@ class TtsEngineService : Service() {
                     for (segment in LanguageSegments.split(text)) {
                         if (token != activeToken || cancelledToken == token) return@execute
                         if (segment.english) {
-                            val tokens = englishFrontend.tokenize(segment.text)
-                            if (tokens.isNotEmpty()) {
-                                val audio = synchronized(lock) { ensurePiper() }.generateWithConfig(
-                                    "",
-                                    GenerationConfig(sid = 0, speed = speed, tokens = arrayOf(tokens.toTypedArray())),
-                                )
-                                if (audio.samples.isNotEmpty() && !sendChunk(token, callback, audio.samples)) return@execute
-                            } else {
-                                // No lexicon entry at all: Matcha can still attempt the raw text.
-                                if (!generateMatcha(tts, token, segment.text, speed, callback)) return@execute
+                            for (utterance in LanguageSegments.splitEnglish(segment.text)) {
+                                if (token != activeToken || cancelledToken == token) return@execute
+                                val tokens = englishFrontend.tokenize(utterance)
+                                if (tokens.isNotEmpty()) {
+                                    val audio = synchronized(lock) { ensurePiper() }.generateWithConfig(
+                                        "",
+                                        GenerationConfig(sid = 0, speed = speed, tokens = arrayOf(tokens.toTypedArray())),
+                                    )
+                                    if (audio.samples.isNotEmpty() && !sendChunk(token, callback, audio.samples)) return@execute
+                                } else if (!generateMatcha(tts, token, utterance, speed, callback)) {
+                                    return@execute
+                                }
                             }
                         } else if (!generateMatcha(tts, token, segment.text, speed, callback)) {
                             return@execute
@@ -80,17 +82,23 @@ class TtsEngineService : Service() {
     }
 
     private fun sendChunk(token: Int, callback: ITtsCallback, samples: FloatArray): Boolean {
-        if (token != activeToken || cancelledToken == token) return false
-        return try {
-            callback.onChunk(samples)
-            true
-        } catch (_: RemoteException) {
-            cancelledToken = token
-            false
-        } catch (_: Throwable) {
-            cancelledToken = token
-            false
+        var offset = 0
+        while (offset < samples.size) {
+            if (token != activeToken || cancelledToken == token) return false
+            val count = minOf(MAX_CALLBACK_SAMPLES, samples.size - offset)
+            val piece = if (offset == 0 && count == samples.size) samples else samples.copyOfRange(offset, offset + count)
+            try {
+                callback.onChunk(piece)
+            } catch (_: RemoteException) {
+                cancelledToken = token
+                return false
+            } catch (_: Throwable) {
+                cancelledToken = token
+                return false
+            }
+            offset += count
         }
+        return true
     }
 
     private fun ensurePiper(): OfflineTts {
@@ -164,5 +172,7 @@ class TtsEngineService : Service() {
         private const val TAG = "F300TtsService"
         private const val CHANNEL_ID = "tts_engine"
         private const val NOTIFICATION_ID = 3102
+        // 16,384 float samples = 64 KiB PCM float, about 1.02 s at 16 kHz: safely below Binder's 1 MiB limit.
+        private const val MAX_CALLBACK_SAMPLES = 16_384
     }
 }
