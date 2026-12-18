@@ -52,6 +52,10 @@ button { font-family: inherit; color: inherit; border: 0; }
 .chline { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 10px; font-weight: 650; letter-spacing: .7px; color: #60645A; }
 .chline .ch { font-family: "Consolas", monospace; font-size: 10px; font-weight: 700; background: #252824; color: #F5F2E9; border-radius: 5px; padding: 3px 6px; letter-spacing: .5px; }
 .chline .rule { flex: 1; height: 1px; background: repeating-linear-gradient(90deg,#9B9A8F 0 3px,transparent 3px 7px); }
+.agentchip { height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border-radius: 6px; background: linear-gradient(180deg,#FBF9F0,#ECE8D9); color: #2D322C; font-size: 11px; font-weight: 700; letter-spacing: .1px; cursor: pointer; box-shadow: 0 2px 0 #B8B6AA, 0 3px 7px rgba(62,64,53,.10), inset 0 1px 0 #FFFFFF; }
+.agentchip:active { transform: translateY(1px); box-shadow: 0 1px 0 #B8B6AA, inset 0 1px 0 #FFFFFF; }
+.agentchip .aid { font-family: "Consolas", monospace; font-size: 8px; font-weight: 700; color: #6A6E63; letter-spacing: .1px; }
+.agentchip .caret-down { width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 5px solid #55594F; display: inline-block; margin-left: 1px; }
 .userline { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 12px; }
 .tiny { font-family: "Consolas", monospace; font-size: 9px; font-weight: 700; letter-spacing: .6px; line-height: 1; color: #666A60; margin-bottom: 5px; }
 .userbubble { background: linear-gradient(180deg,#2A2D28 0%,#20231F 100%); color: #F8F5EC; font-size: 22px; font-weight: 550; line-height: 1.5; padding: 9px 15px 10px; border-radius: 8px; box-shadow: 0 8px 18px rgba(32,35,31,.20), inset 0 1px 0 rgba(255,255,255,.08); }
