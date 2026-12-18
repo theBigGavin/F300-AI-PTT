@@ -9,6 +9,9 @@ import android.util.Log
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 
 /** Standalone TTS host. Runs in :tts, preloads at boot and streams float chunks over local Binder. */
 class TtsEngineService : Service() {
@@ -21,6 +24,7 @@ class TtsEngineService : Service() {
     private val englishFrontend: PiperEnglishFrontend by lazy { PiperEnglishFrontend(applicationContext) }
     @Volatile private var activeToken = 0
     @Volatile private var cancelledToken = -1
+    @Volatile private var failedToken = -1
     @Volatile private var callbackLimit = MAX_CALLBACK_SAMPLES
     @Volatile private var englishMaxChars = DEFAULT_ENGLISH_MAX_CHARS
 
@@ -33,29 +37,8 @@ class TtsEngineService : Service() {
             activeToken = token
             executor.execute {
                 try {
-                    val tts = synchronized(engineLock) { ensureEngine().ensureTts() }
-                    if (token != activeToken || cancelledToken == token) return@execute
-                    for (segment in LanguageSegments.split(text)) {
-                        if (token != activeToken || cancelledToken == token) return@execute
-                        if (segment.english) {
-                            for (utterance in LanguageSegments.splitEnglish(segment.text, englishMaxChars)) {
-                                if (token != activeToken || cancelledToken == token) return@execute
-                                val tokens = englishFrontend.tokenize(utterance)
-                                if (tokens.isNotEmpty()) {
-                                    val audio = synchronized(piperLock) { ensurePiper() }.generateWithConfig(
-                                        "",
-                                        GenerationConfig(sid = 0, speed = speed, tokens = arrayOf(tokens.toTypedArray())),
-                                    )
-                                    if (audio.samples.isNotEmpty() && !sendChunk(token, callback, audio.samples)) return@execute
-                                } else if (!generateMatcha(tts, token, utterance, speed, callback)) {
-                                    return@execute
-                                }
-                            }
-                        } else if (!generateMatcha(tts, token, segment.text, speed, callback)) {
-                            return@execute
-                        }
-                    }
-                    if (token == activeToken && cancelledToken != token) {
+                    runOrderedPipeline(token, text, speed, callback)
+                    if (isActive(token)) {
                         try { callback.onDone() } catch (_: Throwable) {}
                     }
                 } catch (error: Throwable) {
@@ -76,17 +59,125 @@ class TtsEngineService : Service() {
         }
     }
 
-    private fun generateMatcha(tts: OfflineTts, token: Int, text: String, speed: Float, callback: ITtsCallback): Boolean {
+    private data class Utterance(val english: Boolean, val text: String)
+    private sealed class Piece {
+        class Chunk(val samples: FloatArray) : Piece()
+        class Failure(val message: String) : Piece()
+        object Done : Piece()
+    }
+
+    private fun isActive(token: Int): Boolean =
+        token == activeToken && cancelledToken != token && failedToken != token
+
+    /** Heterogeneous Matcha/Piper workers with ordered bounded prefetch. */
+    private fun runOrderedPipeline(token: Int, text: String, speed: Float, callback: ITtsCallback) {
+        val items = ArrayList<Utterance>()
+        for (segment in LanguageSegments.split(text)) {
+            if (segment.english) {
+                for (utterance in LanguageSegments.splitEnglish(segment.text, englishMaxChars)) {
+                    items.add(Utterance(true, utterance))
+                }
+            } else items.add(Utterance(false, segment.text))
+        }
+        if (items.isEmpty() || !isActive(token)) return
+        val slots = Array(items.size) { LinkedBlockingQueue<Piece>() }
+        val permits = Semaphore(PREFETCH_WINDOW)
+        val chinese = items.indices.filter { !items[it].english }
+        val english = items.indices.filter { items[it].english }
+
+        fun launch(name: String, isEnglish: Boolean, indices: List<Int>) {
+            if (indices.isEmpty()) return
+            VoiceThreads.thread(name, Process.THREAD_PRIORITY_FOREGROUND) {
+                var acquired = false
+                var current = -1
+                try {
+                    val tts = if (isEnglish) null else synchronized(engineLock) { ensureEngine().ensureTts() }
+                    for (index in indices) {
+                        if (!isActive(token)) return@thread
+                        while (!permits.tryAcquire(50, TimeUnit.MILLISECONDS)) {
+                            if (!isActive(token)) return@thread
+                        }
+                        acquired = true
+                        current = index
+                        val utterance = items[index].text
+                        if (isEnglish) {
+                            val tokens = englishFrontend.tokenize(utterance)
+                            if (tokens.isNotEmpty()) {
+                                val audio = synchronized(piperLock) { ensurePiper() }.generateWithConfig(
+                                    "",
+                                    GenerationConfig(sid = 0, speed = speed, tokens = arrayOf(tokens.toTypedArray())),
+                                )
+                                if (!isActive(token)) return@thread
+                                if (audio.samples.isNotEmpty()) slots[index].put(Piece.Chunk(audio.samples.copyOf()))
+                            } else {
+                                emitNativePieces(synchronized(engineLock) { ensureEngine().ensureTts() }, token, utterance, speed, slots[index])
+                            }
+                        } else {
+                            emitNativePieces(tts!!, token, utterance, speed, slots[index])
+                        }
+                        if (!isActive(token)) return@thread
+                        slots[index].put(Piece.Done)
+                        acquired = false
+                    }
+                } catch (error: Throwable) {
+                    if (current >= 0 && acquired) {
+                        failedToken = token
+                        slots[current].offer(Piece.Failure(error.message ?: error.javaClass.simpleName))
+                        acquired = false
+                    }
+                } finally {
+                    if (acquired) permits.release()
+                }
+            }.start()
+        }
+        launch("f300-tts-matcha-worker", false, chinese)
+        launch("f300-tts-piper-worker", true, english)
+
+        for (index in items.indices) {
+            while (true) {
+                val piece = slots[index].take()
+                when (piece) {
+                    is Piece.Chunk -> if (!sendChunk(token, callback, piece.samples)) {
+                        permits.release()
+                        return
+                    }
+                    is Piece.Failure -> {
+                        permits.release()
+                        throw IllegalStateException(piece.message)
+                    }
+                    Piece.Done -> {
+                        permits.release()
+                        break
+                    }
+                }
+            }
+            if (!isActive(token)) return
+        }
+    }
+
+    private fun emitNativePieces(
+        tts: OfflineTts,
+        token: Int,
+        text: String,
+        speed: Float,
+        slot: LinkedBlockingQueue<Piece>,
+    ) {
         var active = true
         tts.generateWithConfigAndCallback(text, GenerationConfig(sid = 0, speed = speed)) { samples ->
-            if (!active || token != activeToken || cancelledToken == token) {
+            if (!active || !isActive(token)) {
                 0
             } else {
-                active = sendChunk(token, callback, samples)
-                if (active) 1 else 0
+                try {
+                    slot.put(Piece.Chunk(samples.copyOf()))
+                    1
+                } catch (_: Throwable) {
+                    active = false
+                    failedToken = token
+                    slot.offer(Piece.Failure("PCM 入队失败"))
+                    0
+                }
             }
         }
-        return active && token == activeToken && cancelledToken != token
     }
 
     private fun sendChunk(token: Int, callback: ITtsCallback, samples: FloatArray): Boolean {
@@ -116,7 +207,8 @@ class TtsEngineService : Service() {
             config = getOfflineTtsConfig(
                 modelDir = "models/tts-piper-en",
                 modelName = "en_US-lessac-low.onnx",
-                numThreads = 4,
+                // Leave CPU headroom for the concurrent Matcha worker on the four-core A7.
+                numThreads = 2,
             ),
         )
         piper = created
@@ -191,5 +283,6 @@ class TtsEngineService : Service() {
         // 16,384 float samples = 64 KiB PCM float, about 1.02 s at 16 kHz: safely below Binder's 1 MiB limit.
         private const val MAX_CALLBACK_SAMPLES = 16_384
         private const val DEFAULT_ENGLISH_MAX_CHARS = 80
+        private const val PREFETCH_WINDOW = 4
     }
 }
