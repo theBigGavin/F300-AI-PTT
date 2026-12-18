@@ -78,7 +78,7 @@ Root 设备通过 Magisk 模块安装，不写原厂系统分区：将 `system-c
 ./gradlew testDebugUnitTest assembleDebugAndroidTest
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -r com.f300.aiptt.candidate.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -r com.f300.aiptt.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 当前普通版与 Kiosk 版各有 56 项桌面单测通过；设备回归包括官方中文音频识别、Matcha 离线合成、连续中文与中英混读、播放取消和 IM 输入框编辑。F9／F10／F11 已通过系统按键注入回归，实体键和真实麦克风已完成初步手工验证。真实 AI 服务需在用户提供有效接口配置后验证；连续播报与英文音色仍建议由使用者做最终听感验收。
