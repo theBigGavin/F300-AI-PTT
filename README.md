@@ -50,7 +50,7 @@ Windows 可使用：
 gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。调试应用 ID 为 `com.f300.aiptt.candidate`，测试应用 ID 为 `com.f300.aiptt.candidate.test`，均不会覆盖正式包 `com.f300.aiptt`。
+调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。为消除测试包与正式包的设备所有者/Kiosk 调度差异，0.3.16 起调试包、Kiosk 包和仪器测试目标统一使用正式应用 ID `com.f300.aiptt`；仪器测试包为 `com.f300.aiptt.test`。测试机只需保留这一套包，不再安装 `.candidate` 候选包。
 
 普通版刷机包使用 `./gradlew assembleStandalone` 生成的全包名、非 Kiosk 调试签名 APK（`app/build/outputs/apk/standalone/app-standalone.apk`，应用 ID `com.f300.aiptt`）；专用 Kiosk 刷机包使用 `./gradlew assembleKiosk` 生成的 `app/build/outputs/apk/kiosk/app-kiosk.apk`（同样为 `com.f300.aiptt`，默认开启 Kiosk）。
 
