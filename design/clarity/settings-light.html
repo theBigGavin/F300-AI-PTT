@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>清听 · 设置页</title><link rel="stylesheet" href="clarity.css"></head><body>
+<svg style="display:none">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></symbol>
+  <symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 22h4v-8H2v8Zm7 0h4V8H9v14Zm7 0h4V4h-4v18Z"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+</svg>
+<section class="phone light settings">
+  <div class="status"><span class="row" style="gap:6px"><i class="dot" style="background:#0B8A6E"></i>声谈 · 本机</span><span class="right"><svg><use href="#i-wifi"/></svg><svg><use href="#i-signal"/></svg><svg><use href="#i-battery"/></svg><span>84%</span></span></div>
+  <header class="topbar"><div class="back"><svg><use href="#i-back"/></svg></div><div class="page-title">设置</div><div class="version">v0.3.20 (31)</div></header>
+  <main class="content grow">
+    <div class="section">
+      <div class="section-head"><div class="section-index">01</div><div class="col"><h2>外观配色</h2><div class="desc">晨雾白 / 深潜黑，全界面同步切换</div></div></div>
+      <div class="options">
+        <div class="option selected"><i class="swatch" style="background:#DFE7E0;border-color:#14201C"></i>晨雾白 · 已选</div>
+        <div class="option darkopt"><i class="swatch" style="background:#14201C;border-color:#8FE3C8"></i>深潜黑</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="section-head"><div class="section-index">02</div><div class="col"><h2>离线播报</h2><div class="desc">Matcha 中文 · Piper 英文 · 固定自然音色</div></div></div>
+      <div class="btn primary"><svg><use href="#i-play"/></svg>试听中英混读</div>
+      <div class="statusline"><span>服务就绪后可直接试听</span><b><i class="dot"></i>中英文自动切换</b></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><div class="section-index">03</div><div class="col"><h2>网络连接</h2><div class="desc">对话请求需要网络；语音识别与播报不联网。</div></div></div>
+      <div class="statusline"><span>当前网络</span><b><i class="dot"></i>WiFi 已连接</b></div>
+      <div class="btn secondary">配置 WiFi</div>
+    </div>
+    <div class="footnote">设置项按使用频率排序 · 更改即时生效</div>
+  </main>
+</section>
+</body></html>
