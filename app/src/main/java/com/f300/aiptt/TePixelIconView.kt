@@ -43,11 +43,14 @@ class TePixelIconView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val cell = minOf(width, height).toFloat() / TeIcons.SIZE
+        // Honour padding: native buttons are 44–46dp but the design's pixel glyph is only 20–24dp.
+        val availableWidth = width - paddingLeft - paddingRight
+        val availableHeight = height - paddingTop - paddingBottom
+        val cell = minOf(availableWidth, availableHeight).toFloat() / TeIcons.SIZE
         if (cell <= 0f) return
         paint.color = tint
-        val offsetX = (width - cell * TeIcons.SIZE) / 2f
-        val offsetY = (height - cell * TeIcons.SIZE) / 2f
+        val offsetX = paddingLeft + (availableWidth - cell * TeIcons.SIZE) / 2f
+        val offsetY = paddingTop + (availableHeight - cell * TeIcons.SIZE) / 2f
         // Integer pixel snapping keeps hairline runs crisp on F300's 1.275 density.
         val step: Float = if (cell >= 3f) cell.toInt().coerceAtLeast(1).toFloat() else cell
         for (y in rows.indices) {
