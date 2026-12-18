@@ -130,7 +130,7 @@ class VoiceUi(
         header.addView(text("按键", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
             background = ripple(surface, primaryText, 24)
-            elevation = dp(2).toFloat()
+            elevation = dp(1).toFloat()
             tag = "header-keys-button"
             setOnClickListener { listener.onShowKeyGuide() }
         }, linear(dp(AppTokens.HEADER_ACTION_WIDTH_DP), dp(AppTokens.TOUCH_MIN_DP)).apply {
@@ -139,7 +139,7 @@ class VoiceUi(
         header.addView(text("设置", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
             background = ripple(surface, primaryText, 24)
-            elevation = dp(2).toFloat()
+            elevation = dp(1).toFloat()
             tag = "header-settings-button"
             setOnClickListener { listener.onShowSettings() }
         }, linear(dp(AppTokens.HEADER_ACTION_WIDTH_DP), dp(AppTokens.TOUCH_MIN_DP)).apply {
@@ -151,7 +151,7 @@ class VoiceUi(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(surface, 22)
-            elevation = dp(2).toFloat()
+            elevation = dp(1).toFloat()
             setPadding(dp(10), dp(4), dp(12), dp(4))
             tag = "voice-status-card"
         }

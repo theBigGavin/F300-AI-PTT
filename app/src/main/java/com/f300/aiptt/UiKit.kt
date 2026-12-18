@@ -61,7 +61,7 @@ internal class UiKit(private val activity: Activity) {
         orientation = LinearLayout.VERTICAL
         background = rounded(color, radius)
         setPadding(dp(15), dp(13), dp(15), dp(13))
-        elevation = dp(2).toFloat()
+        elevation = dp(1).toFloat()
     }
 
     fun rounded(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
