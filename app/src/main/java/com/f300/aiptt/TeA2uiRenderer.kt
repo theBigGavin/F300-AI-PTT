@@ -1,0 +1,185 @@
+package com.f300.aiptt
+
+import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+
+/**
+ * Native renderer for the ShengTan Voice Surface Catalog.
+ * A2UI decides which catalog component and text to draw; this class only maps validated components
+ * to native Android views. No HTML/WebView/script from an Agent is executed.
+ */
+internal class TeA2uiRenderer(
+    private val activity: Activity,
+    private val store: A2uiStore,
+    private val onAction: (surfaceId: String, event: A2uiEvent) -> Unit,
+) {
+    fun render(surfaceId: String): View? {
+        val surface = store.surface(surfaceId) ?: return null
+        val root = surface.components["root"] ?: return null
+        return component(surfaceId, root)
+    }
+
+    private fun component(surfaceId: String, c: JSONObject): View {
+        return when (c.optString("component")) {
+            "VoiceReply" -> voiceReply(surfaceId, c)
+            "DraftProposal" -> draftProposal(surfaceId, c)
+            "Button" -> button(surfaceId, c)
+            "Row" -> container(surfaceId, c, LinearLayout.HORIZONTAL)
+            "Column" -> container(surfaceId, c, LinearLayout.VERTICAL)
+            else -> txt(store.text(surfaceId, c), 15, TeTokens.INK_SOFT)
+        }
+    }
+
+    private fun container(surfaceId: String, c: JSONObject, orientation: Int): LinearLayout =
+        LinearLayout(activity).apply {
+            this.orientation = orientation
+            val ids = c.optJSONArray("children")
+            if (ids != null) for (i in 0 until ids.length()) {
+                val child = store.surface(surfaceId)?.components?.get(ids.optString(i)) ?: continue
+                addView(component(surfaceId, child))
+            }
+        }
+
+    private fun button(surfaceId: String, c: JSONObject): TextView {
+        val primary = c.optString("variant") == "primary"
+        val child = store.surface(surfaceId)?.components?.get(c.optString("child"))
+        val label = if (child != null) store.text(surfaceId, child) else ""
+        val event = store.event(surfaceId, c.optJSONObject("action"))
+        return txt(label, 15, if (primary) TeTokens.INK else TeTokens.INK, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            background = if (primary) pressed(TeTokens.ORANGE_HI, TeTokens.ORANGE, TeTokens.R_KEY) else pressed(TeTokens.CREAM_DIM, TeTokens.PUTTY, TeTokens.R_KEY)
+            setOnClickListener { if (event != null) onAction(surfaceId, event) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
+        }
+    }
+
+    private fun voiceReply(surfaceId: String, c: JSONObject): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM)
+            elevation = dp(3).toFloat()
+            setPadding(dp(14), dp(13), dp(14), dp(14))
+        }
+        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TePixelIconView(activity).apply {
+            setIcon("mic", TeTokens.INK); background = rounded(TeTokens.ORANGE, TeTokens.R_KEY)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+        })
+        head.addView(txt(store.text(surfaceId, c, "label").ifBlank { "声谈" }, 20, TeTokens.INK, true).apply {
+            setPadding(dp(9), 0, dp(8), 0)
+        })
+        val meta = store.text(surfaceId, c, "meta").ifBlank { "本机 · 离线回复" }
+        head.addView(txt(meta, 9, TeTokens.MUTED, true).apply {
+            setPadding(dp(6), dp(4), dp(6), dp(4)); background = rounded(TeTokens.CREAM_DIM, TeTokens.R_TAG); typeface = Typeface.MONOSPACE
+        })
+        card.addView(head)
+        card.addView(txt(store.text(surfaceId, c), 22, TeTokens.INK).apply {
+            setLineSpacing(dp(3).toFloat(), 1f); setPadding(0, dp(10), 0, 0)
+        })
+        val play = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(TeTokens.CREAM_DIM, TeTokens.R_CARD, TeTokens.CREAM)
+            setPadding(dp(6), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(10) }
+            setOnClickListener {
+                store.event(surfaceId, c.optJSONObject("playAction"))?.let { onAction(surfaceId, it) }
+            }
+        }
+        play.addView(TePixelIconView(activity).apply {
+            val playing = store.resolve(surfaceId, c.opt("playing")) == true
+            setIcon(if (playing) "pause" else "play", TeTokens.INK)
+            background = rounded(TeTokens.ORANGE, TeTokens.R_KEY); setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+        })
+        val wave = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(9); marginEnd = dp(8) }
+        }
+        val heights = intArrayOf(8, 18, 12, 24, 10, 20, 14, 26, 16, 10, 22, 14, 8, 18, 12, 24, 10, 16, 8, 12)
+        heights.forEachIndexed { i, h ->
+            wave.addView(View(activity).apply {
+                background = rounded(if (i % 4 == 1) TeTokens.ORANGE else if (i % 4 == 3) TeTokens.TEAL else TeTokens.INK, 1)
+                layoutParams = LinearLayout.LayoutParams(dp(3), dp(h)).apply { marginEnd = dp(2) }
+            })
+        }
+        play.addView(wave)
+        play.addView(txt(store.text(surfaceId, c, "duration").ifBlank { "0:00" }, 11, TeTokens.INK, true).apply { typeface = Typeface.MONOSPACE })
+        play.addView(txt(if (store.resolve(surfaceId, c.opt("playing")) == true) "SPEAKING" else store.text(surfaceId, c, "playLabel").ifBlank { "REPLAY" }, 9, TeTokens.INK, true).apply {
+            typeface = Typeface.MONOSPACE; setPadding(dp(7), 0, 0, 0)
+        })
+        card.addView(play)
+        val actions = c.optJSONArray("actions")
+        if (actions != null && actions.length() > 0) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            for (i in 0 until actions.length()) {
+                val child = store.surface(surfaceId)?.components?.get(actions.optString(i)) ?: continue
+                row.addView(component(surfaceId, child))
+            }
+            card.addView(row)
+        }
+        return card
+    }
+
+    private fun draftProposal(surfaceId: String, c: JSONObject): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFFFFF1E1.toInt(), TeTokens.R_CARD, 0xFFFFD9C1.toInt())
+            elevation = dp(3).toFloat(); setPadding(dp(14), dp(13), dp(14), dp(14))
+        }
+        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TePixelIconView(activity).apply {
+            setIcon("edit", TeTokens.INK); background = rounded(TeTokens.ORANGE, TeTokens.R_KEY)
+            setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+        })
+        val titles = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(9), 0, 0, 0) }
+        titles.addView(txt(store.text(surfaceId, c, "title").ifBlank { "草稿建议" }, 16, 0xFF5A2F1B.toInt(), true))
+        val note = store.text(surfaceId, c, "note")
+        if (note.isNotBlank()) titles.addView(txt(note, 11, 0xFF7B513C.toInt()).apply { setPadding(0, dp(3), 0, 0) })
+        head.addView(titles)
+        card.addView(head)
+        card.addView(txt(store.text(surfaceId, c), 22, 0xFF38271F.toInt()).apply {
+            background = rounded(TeTokens.CREAM, TeTokens.R_CARD); setPadding(dp(14), dp(11), dp(14), dp(12))
+            setLineSpacing(dp(3).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(11) }
+        })
+        val actions = c.optJSONArray("actions")
+        if (actions != null && actions.length() > 0) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            for (i in 0 until actions.length()) {
+                val child = store.surface(surfaceId)?.components?.get(actions.optString(i)) ?: continue
+                row.addView(component(surfaceId, child))
+            }
+            card.addView(row)
+        }
+        return card
+    }
+
+    private fun txt(value: String, sp: Int, color: Int, medium: Boolean = false): TextView = TextView(activity).apply {
+        text = value; textSize = sp.toFloat(); setTextColor(color)
+        typeface = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        setLineSpacing(0f, 1.15f)
+    }
+
+    private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE; setColor(color); cornerRadius = dp(radiusDp).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun pressed(normal: Int, pressed: Int, radiusDp: Int): android.graphics.drawable.StateListDrawable =
+        android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radiusDp))
+            addState(intArrayOf(), rounded(normal, radiusDp))
+        }
+
+    private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
+}
