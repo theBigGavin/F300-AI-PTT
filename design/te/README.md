@@ -68,7 +68,7 @@
 - `te-feedback.js`：按键音引擎
 - `main.html` / `recording.html`：480×800 可交互原型
 - `main.png` / `recording.png`：真机尺寸渲染稿
-- `icons.html` / `icons.png`：20 枚 12×12 1-bit 像素图标全集（麦克风、硬件按键组、设置、播放/暂停/停止、新增、发送、删除、关闭、Agent、本地芯片、绑定、扫码、锁、更新、扬声器、确认、返回、WiFi）
+- `icons.html` / `icons.png`：22 枚 12×12 1-bit 像素图标全集（麦克风、硬件按键组、设置、播放/暂停/停止、新增、发送、删除、关闭、Agent、本地芯片、绑定、扫码、锁、更新、扬声器、确认、返回、WiFi、蜂窝 4G 信号、电池）；状态栏的 WiFi、4G 信号、电池也全部使用这套像素图标，不再用 CSS 色块。
 - `splash.html` / `splash.png`：开屏页。墨石墨屏、橙色圆角品牌标、点阵大字「声谈」、启动声纹与 `POWER ON / AUDIO READY`，约 1.2s 自动进入。
 - `startup.html` / `startup.png`：启动自检页。仅首次启动、权限恢复或模型更新时出现；逐项显示麦克风、ASR、TTS、Agent、草稿保护状态，可随时跳过，不阻塞主界面。
 - `settings.html` / `settings.png`：设置页。01 外观配色、02 Agent 连接、03 离线播报、04 设备与系统（WiFi/Kiosk/更新）。
