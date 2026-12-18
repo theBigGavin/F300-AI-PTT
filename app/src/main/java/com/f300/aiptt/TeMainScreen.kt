@@ -118,18 +118,21 @@ internal class TeMainScreen(
     }
 
     private fun actions(): View = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(4), dp(18), dp(10))
-        addView(TePixelIconView(activity).apply {
-            setIcon("play", TeTokens.ORANGE); background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM); setPadding(dp(12), dp(10), dp(12), dp(10)); setOnClickListener { listener.onReplay() }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) })
-        addView(TePixelIconView(activity).apply {
-            setIcon("plus", TeTokens.TEAL); background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM); setPadding(dp(12), dp(10), dp(12), dp(10)); setOnClickListener { listener.onNewChat() }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(8))
+        addView(actionButton("play", TeTokens.ORANGE, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
+        addView(actionButton("plus", TeTokens.TEAL, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+    }
+
+    private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM)
+        addView(TePixelIconView(activity).apply { setIcon(iconName, color); layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)) })
+        addView(txt(label, 15, TeTokens.INK, true).apply { setPadding(dp(6), 0, 0, 0) })
+        setOnClickListener { click() }
     }
 
     private fun draftDock(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL; background = rounded(TeTokens.GRAPHITE_2, TeTokens.R_CARD, TeTokens.GRAPHITE)
-        setPadding(dp(13), dp(10), dp(13), dp(12))
+        setPadding(dp(13), dp(9), dp(13), dp(9))
         (layoutParams as? LinearLayout.LayoutParams)?.let { it.leftMargin = dp(12); it.rightMargin = dp(12); it.bottomMargin = dp(8) }
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -140,9 +143,9 @@ internal class TeMainScreen(
             textSize = 21f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setLineSpacing(dp(2).toFloat(), 1f)
             setBackground(rounded(TeTokens.GRAPHITE, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
             setOnClickListener { listener.onPttDown() }
-        }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply { topMargin = dp(8) }) }
+        }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(7) }) }
         addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(9), 0, 0)
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(7), 0, 0)
             addView(keycap("PTT", TeTokens.ORANGE_HI, TeTokens.INK) { listener.onPttDown() })
             addView(keycap("B", TeTokens.TEAL_HI, TeTokens.INK) { listener.onSend() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(7) })
             addView(keycap("A", TeTokens.YELLOW_HI, TeTokens.INK) { listener.onDelete() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(7) })
@@ -155,7 +158,7 @@ internal class TeMainScreen(
 
     private fun keycap(label: String, color: Int, tint: Int, click: () -> Unit): TextView = mono(label, 10, tint, true).apply {
         gravity = Gravity.CENTER; background = rounded(color, TeTokens.R_KEY, TeTokens.INK); setPadding(dp(10), 0, dp(10), 0)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(27)); setOnClickListener { click() }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(25)); setOnClickListener { click() }
     }
 
     private fun icon(name: String, sizeDp: Int, color: Int): TePixelIconView = TePixelIconView(activity).apply {
