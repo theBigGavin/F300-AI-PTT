@@ -5,6 +5,7 @@
   <symbol id="i-battery" viewBox="0 0 24 24"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></symbol>
 </svg>
 <section class="phone rec">
+  <canvas class="particles" id="voice-particles" width="480" height="800"></canvas>
   <div class="status"><span class="row" style="gap:6px"><i class="dot" style="background:#8FE3C8"></i>声谈 · 本机</span><span class="right"><svg><use href="#i-wifi"/></svg><svg><use href="#i-signal"/></svg><svg><use href="#i-battery"/></svg><span>84%</span></span></div>
   <div class="rec-top"><div class="live"><i class="dot"></i>正在聆听</div><div class="timer">00:06</div></div>
   <div class="hero">
@@ -13,7 +14,7 @@
     <div class="sub">松开左侧 PTT，文字先写入草稿</div>
   </div>
   <div class="wavebox">
-    <i style="height:9px"></i><i style="height:22px"></i><i class="alt" style="height:34px"></i><i style="height:16px"></i><i style="height:45px"></i><i style="height:26px"></i><i class="alt" style="height:57px"></i><i style="height:38px"></i><i style="height:18px"></i><i style="height:49px"></i><i class="alt" style="height:29px"></i><i style="height:13px"></i><i style="height:36px"></i><i style="height:52px"></i><i class="alt" style="height:23px"></i><i style="height:10px"></i><i style="height:31px"></i><i style="height:43px"></i><i class="alt" style="height:20px"></i><i style="height:12px"></i><i style="height:27px"></i><i style="height:40px"></i><i class="alt" style="height:18px"></i><i style="height:9px"></i>
+    <i style="height:9px"></i><i style="height:22px"></i><i class="alt" style="height:34px"></i><i style="height:16px"></i><i style="height:45px"></i><i style="height:26px"></i><i class="alt" style="height:57px"></i><i class="hot" style="height:38px"></i><i style="height:18px"></i><i style="height:49px"></i><i class="alt" style="height:29px"></i><i style="height:13px"></i><i style="height:36px"></i><i class="hot" style="height:52px"></i><i class="alt" style="height:23px"></i><i style="height:10px"></i><i style="height:31px"></i><i style="height:43px"></i><i class="alt" style="height:20px"></i><i style="height:12px"></i><i style="height:27px"></i><i style="height:40px"></i><i class="alt" style="height:18px"></i><i style="height:9px"></i>
   </div>
   <div class="transcript">
     <div class="transcript-head"><b><i class="dot"></i>实时文字</b><span>完整预览 · 自动跟随</span></div>
@@ -21,4 +22,55 @@
   </div>
   <div class="rec-foot"><div class="release"><span class="keycap">PTT</span>松开 · 写入草稿</div><div class="rec-note">不会直接发送 · 松开后仍可修改、删除或撤销</div></div>
 </section>
+<script>
+// Deterministic voice sparks: 32 low-cost circles, no blur/shadow, only while listening.
+(() => {
+  const canvas = document.getElementById('voice-particles');
+  const ctx = canvas.getContext('2d');
+  let seed = 20261218;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const colors = ['#FF9A62', '#FF9A62', '#FFB88F', '#8FE3C8', '#FFD0B5'];
+  const parts = Array.from({length: 32}, (_, i) => {
+    const fromWave = i < 25;
+    return {
+      x: fromWave ? 22 + rand() * 436 : 300 + rand() * 150,
+      base: fromWave ? 286 + rand() * 44 : 118 + rand() * 120,
+      rise: 34 + rand() * (fromWave ? 180 : 96),
+      size: 1.1 + rand() * 2.3,
+      phase: .12 + rand() * .72,
+      speed: .045 + rand() * .06,
+      drift: (rand() - .5) * 20,
+      color: colors[Math.floor(rand() * colors.length)],
+      diamond: i % 7 === 0,
+    };
+  });
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let started = performance.now();
+  function draw(now) {
+    ctx.clearRect(0, 0, 480, 800);
+    const t = reduced ? 0 : (now - started) / 1000;
+    for (const p of parts) {
+      const progress = (p.phase + t * p.speed) % 1;
+      const ease = 1 - Math.pow(1 - progress, 1.7);
+      const x = p.x + p.drift * ease + Math.sin(t * .9 + p.phase * 9) * 2.2;
+      const y = p.base - p.rise * ease;
+      const alpha = Math.sin(Math.PI * progress) * .82;
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.fillStyle = p.color;
+      if (p.diamond) {
+        const s = p.size * 1.45;
+        ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * .7, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * .7, y); ctx.closePath(); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(x, y, p.size, 0, Math.PI * 2); ctx.fill();
+      }
+      // Short fading trail below each spark suggests upward motion without blur filters.
+      ctx.globalAlpha = Math.max(0, alpha * .28);
+      ctx.fillRect(x - p.size * .28, y + p.size * 1.4, p.size * .56, p.size * 2.4);
+    }
+    ctx.globalAlpha = 1;
+    if (!reduced) requestAnimationFrame(draw);
+  }
+  draw(started);
+})();
+</script>
 </body></html>

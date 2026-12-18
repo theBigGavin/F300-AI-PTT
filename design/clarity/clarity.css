@@ -90,6 +90,10 @@ body { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; -webkit-font-
 
 /* ---------- RECORDING / 深潜聚焦 ---------- */
 .rec { background: #0B1714; color: #EFF6F1; }
+.rec .particles { position: absolute; inset: 0; width: 480px; height: 800px; z-index: 0; pointer-events: none; }
+.rec > *:not(.particles) { position: relative; z-index: 1; }
+.rec::before { content: ""; position: absolute; width: 300px; height: 300px; right: -150px; top: 95px; border-radius: 50%; background: rgba(255,154,98,.055); pointer-events: none; }
+.rec::after { content: ""; position: absolute; width: 260px; height: 260px; left: -150px; top: 280px; border-radius: 50%; background: rgba(143,227,200,.045); pointer-events: none; }
 .rec .status { color: #B8CCC0; }
 .rec .rec-top { display: flex; justify-content: space-between; align-items: center; padding: 13px 20px 0; }
 .rec .live { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; letter-spacing: 2px; color: #FF9A62; }
@@ -103,6 +107,7 @@ body { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; -webkit-font-
 .rec .wavebox { margin: 17px 20px 14px; height: 82px; border-top: 1.5px solid #345047; border-bottom: 1.5px solid #345047; display: flex; align-items: center; gap: 4px; padding: 0 2px; }
 .rec .wavebox i { display: block; flex: 1; border-radius: 2px; background: #FF9A62; opacity: .94; }
 .rec .wavebox i.alt { background: #8FE3C8; opacity: .88; }
+.rec .wavebox i.hot { background: #FFD0B5; opacity: 1; box-shadow: none; }
 .rec .transcript { flex: 1; margin: 0 16px; border-radius: 16px; background: #13251F; border: 1.5px solid #42675A; padding: 14px 17px 15px; display: flex; flex-direction: column; box-shadow: inset 0 1px 0 rgba(143,227,200,.07); }
 .rec .transcript-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
 .rec .transcript-head b { display: flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: 1.4px; color: #FFB18A; font-weight: 800; }
