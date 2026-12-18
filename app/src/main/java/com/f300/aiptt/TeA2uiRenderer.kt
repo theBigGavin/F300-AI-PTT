@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -32,8 +33,10 @@ internal class TeA2uiRenderer(
             "VoiceReply" -> voiceReply(surfaceId, c)
             "DraftProposal" -> draftProposal(surfaceId, c)
             "Button" -> button(surfaceId, c)
+            "ChoicePicker" -> choicePicker(surfaceId, c)
             "Row" -> container(surfaceId, c, LinearLayout.HORIZONTAL)
             "Column" -> container(surfaceId, c, LinearLayout.VERTICAL)
+            "List" -> container(surfaceId, c, if (c.optString("direction") == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL)
             else -> txt(store.text(surfaceId, c), 15, TeTokens.INK_SOFT)
         }
     }
@@ -60,6 +63,46 @@ internal class TeA2uiRenderer(
             setOnClickListener { if (event != null) onAction(surfaceId, event) }
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
         }
+    }
+
+    /** Lightweight native ChoicePicker: chips for mutually exclusive options, bound to the data model. */
+    private fun choicePicker(surfaceId: String, c: JSONObject): View {
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(2)) }
+        val options = c.optJSONArray("options") ?: return row
+        val valueProp = c.opt("value")
+        val boundPath = (valueProp as? JSONObject)?.optString("@path").orEmpty()
+        val multiple = c.optBoolean("multipleSelection", false)
+        val current = store.resolve(surfaceId, valueProp)
+        val selectedValues: Set<String> = when (current) {
+            is JSONArray -> (0 until current.length()).map { current.optString(it) }.toSet()
+            is String -> setOf(current)
+            else -> if (current != null) setOf(current.toString()) else emptySet()
+        }
+        for (i in 0 until options.length()) {
+            val option = options.opt(i)
+            val value = when (option) {
+                is JSONObject -> option.optString("value").ifBlank { option.optString("label") }
+                else -> option?.toString().orEmpty()
+            }
+            val label = if (option is JSONObject) option.optString("label").ifBlank { value } else value
+            val selected = value in selectedValues
+            row.addView(txt(label, 14, if (selected) TeTokens.INK else TeTokens.INK_SOFT, selected).apply {
+                gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
+                background = if (selected) rounded(TeTokens.ORANGE_HI, TeTokens.R_KEY, TeTokens.ORANGE_LO) else rounded(TeTokens.CREAM, TeTokens.R_KEY, TeTokens.CREAM_DIM)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    val next: Any = if (multiple) {
+                        JSONArray().apply {
+                            selectedValues.forEach { if (it != value) put(it) }
+                            if (!selected) put(value)
+                        }
+                    } else value
+                    if (boundPath.isNotBlank()) store.setData(surfaceId, boundPath, next)
+                    store.event(surfaceId, c.optJSONObject("action"))?.let { onAction(surfaceId, it) }
+                }
+            })
+        }
+        return row
     }
 
     private fun voiceReply(surfaceId: String, c: JSONObject): View {

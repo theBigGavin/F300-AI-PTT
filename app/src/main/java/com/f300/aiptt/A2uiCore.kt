@@ -68,6 +68,14 @@ internal class A2uiStore {
     fun text(surfaceId: String, component: JSONObject, property: String = "text"): String =
         resolve(surfaceId, component.opt(property))?.toString()?.takeUnless { it == "null" } ?: ""
 
+    /** Local two-way binding write used by ChoicePicker/TextField before an action is emitted. */
+    fun setData(surfaceId: String, path: String, value: Any?): Boolean {
+        val surface = surfaces[surfaceId] ?: return false
+        if (!path.startsWith("/")) return false
+        surface.data = setPath(surface.data, path, value)
+        return true
+    }
+
     /** Resolves a Button/VoiceReply action into an event, applying any @path context bindings. */
     fun event(surfaceId: String, action: JSONObject?): A2uiEvent? {
         val event = action?.optJSONObject("event") ?: return null
