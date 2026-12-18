@@ -61,6 +61,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
     ) {
         @Volatile var capturing = false
         val lastPartialDecodeAt = AtomicLong(0L)
+        val lastPartialDecodeMs = AtomicLong(0L)
     }
 
     private val stopLongRecording = Runnable {
@@ -224,11 +225,13 @@ class MainActivity : Activity(), VoiceUi.Listener {
                     if (activeCapture !== capture || isDestroyed) return@execute
                     asrClient.append(samples)
                     val now = SystemClock.elapsedRealtime()
-                    if (capture.capturing && now - capture.lastPartialDecodeAt.get() >= PARTIAL_DECODE_INTERVAL_MS) {
+                    if (capture.capturing && now - capture.lastPartialDecodeAt.get() >= AsrPreviewPacing.nextIdleMs(capture.lastPartialDecodeMs.get())) {
                         val partial = asrClient.decode(false)
                         // Throttle after completion, not before decoding. Otherwise a slow decode
                         // immediately triggers another full-audio decode from the queued chunks.
-                        capture.lastPartialDecodeAt.set(SystemClock.elapsedRealtime())
+                        val completedAt = SystemClock.elapsedRealtime()
+                        capture.lastPartialDecodeMs.set(completedAt - now)
+                        capture.lastPartialDecodeAt.set(completedAt)
                         handler.post {
                             if (!isDestroyed && recording && capture.capturing && activeCapture === capture) {
                                 ui.updatePartialText(partial)
@@ -657,6 +660,5 @@ class MainActivity : Activity(), VoiceUi.Listener {
 
     companion object {
         private const val REQUEST_MICROPHONE = 41
-        private const val PARTIAL_DECODE_INTERVAL_MS = 1600L
     }
 }
