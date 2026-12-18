@@ -61,4 +61,11 @@ class FrpPairingTest {
             ))
         }
     }
+
+    @Test
+    fun frpLogsRedactTokensAndSecrets() {
+        assertEquals("auth.token = [redacted]", EmbeddedFrp.redact("auth.token = super-secret"))
+        assertEquals("secretKey = [redacted]", EmbeddedFrp.redact("secretKey = abcdef0123456789"))
+        assertTrue(EmbeddedFrp.redact("login to server success").contains("login to server success"))
+    }
 }
