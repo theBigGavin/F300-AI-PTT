@@ -100,6 +100,8 @@ class TtsEngineService : Service() {
                         acquired = true
                         current = index
                         val utterance = items[index].text
+                        val utteranceStarted = android.os.SystemClock.elapsedRealtime()
+                        Log.i(TAG, "WORKER start index=$index english=$isEnglish text=$utterance")
                         if (isEnglish) {
                             val tokens = englishFrontend.tokenize(utterance)
                             if (tokens.isNotEmpty()) {
@@ -118,6 +120,7 @@ class TtsEngineService : Service() {
                         if (!isActive(token)) return@thread
                         slots[index].put(Piece.Done)
                         acquired = false
+                        Log.i(TAG, "WORKER done index=$index english=$isEnglish ms=${android.os.SystemClock.elapsedRealtime() - utteranceStarted}")
                     }
                 } catch (error: Throwable) {
                     if (current >= 0 && acquired) {
