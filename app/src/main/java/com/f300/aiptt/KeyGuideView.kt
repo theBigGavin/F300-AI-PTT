@@ -58,10 +58,10 @@ internal class KeyGuideView(context: Context, private val palette: ThemePalette)
 
         // F300 has a flat top and a generously rounded chin.
         fillPaint.color = palette.surface
-        canvas.drawRoundRect(phone, 25 * density, 25 * density, fillPaint)
+        canvas.drawRoundRect(phone, AppShape.EXTRA_LARGE * density, AppShape.EXTRA_LARGE * density, fillPaint)
         linePaint.color = palette.outline
         linePaint.strokeWidth = 1.2f * density
-        canvas.drawRoundRect(phone, 25 * density, 25 * density, linePaint)
+        canvas.drawRoundRect(phone, AppShape.EXTRA_LARGE * density, AppShape.EXTRA_LARGE * density, linePaint)
 
         val screen = RectF(
             phone.left + 7 * density,
@@ -70,7 +70,7 @@ internal class KeyGuideView(context: Context, private val palette: ThemePalette)
             phone.bottom - 31 * density,
         )
         fillPaint.color = palette.background
-        canvas.drawRoundRect(screen, 8 * density, 8 * density, fillPaint)
+        canvas.drawRoundRect(screen, AppShape.SMALL * density, AppShape.SMALL * density, fillPaint)
         linePaint.color = palette.divider
         canvas.drawLine(phone.left + 31 * density, phone.top + 10 * density, phone.right - 31 * density, phone.top + 10 * density, linePaint)
 
@@ -98,7 +98,7 @@ internal class KeyGuideView(context: Context, private val palette: ThemePalette)
             phone.top + 3 * density,
         )
         fillPaint.color = palette.outline
-        canvas.drawRoundRect(button, 3 * density, 3 * density, fillPaint)
+        canvas.drawRoundRect(button, AppShape.EXTRA_SMALL * density, AppShape.EXTRA_SMALL * density, fillPaint)
         drawCallout(canvas, key, button.centerX(), phone.top - 3 * density, centerX, 17 * density, true)
     }
 
@@ -121,7 +121,7 @@ internal class KeyGuideView(context: Context, private val palette: ThemePalette)
         )
         val active = key.label == "PTT" || key.label == "A" || key.label == "B"
         fillPaint.color = if (active) palette.accent else palette.outline
-        canvas.drawRoundRect(button, 2 * density, 2 * density, fillPaint)
+        canvas.drawRoundRect(button, AppShape.EXTRA_SMALL * density, AppShape.EXTRA_SMALL * density, fillPaint)
 
         val labelX = if (left) phone.left - 32 * density else phone.right + 32 * density
         val elbowX = if (left) phone.left - 24 * density else phone.right + 24 * density

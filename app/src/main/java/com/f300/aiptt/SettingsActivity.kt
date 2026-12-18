@@ -192,10 +192,10 @@ class SettingsActivity : Activity() {
     }
 
     private fun buildSpeechSection() {
-        val card = section("离线播报", "Matcha 中英同引擎 · 固定自然音色", "settings-voice")
+        val card = section("离线播报", "Matcha 中文 · Piper 英文 · 固定自然音色", "settings-voice")
         previewButton = kit.action("试听中英混读") { togglePreview() }
         card.addView(previewButton, kit.linear(ViewGroup.LayoutParams.MATCH_PARENT, kit.dp(48)).apply { topMargin = kit.dp(12) })
-        previewStatus = kit.text("首次试听需要加载播报模型，请稍候。", 12, kit.secondaryText).apply {
+        previewStatus = kit.text("服务就绪后可直接试听，中英文片段自动切换。", 12, kit.secondaryText).apply {
             gravity = Gravity.CENTER
             setLineSpacing(kit.dp(2).toFloat(), 1f)
             setPadding(0, kit.dp(10), 0, 0)
@@ -526,7 +526,7 @@ class SettingsActivity : Activity() {
         updateButton.background = kit.ripple(
             if (primary) kit.accent else kit.raised,
             if (primary) kit.onAccent else kit.primaryText,
-            14,
+            AppShape.CONTROL,
         )
         updateButton.isEnabled = true
         updateButton.alpha = 1f

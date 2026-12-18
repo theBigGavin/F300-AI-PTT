@@ -114,7 +114,7 @@ class VoiceUi(
         brandTitle.addView(text("声谈", 24, primaryText, true))
         modeBadge = text("本机测试模式", 11, warning, true).apply {
             gravity = Gravity.CENTER
-            background = rounded(raised, 10, warning)
+            background = rounded(raised, AppShape.BADGE, warning)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             visibility = View.GONE
             tag = "test-mode-badge"
@@ -129,7 +129,7 @@ class VoiceUi(
         header.addView(brand, linear(0, LayoutParams.WRAP_CONTENT, 1f))
         header.addView(text("按键", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(surface, primaryText, 24)
+            background = ripple(surface, primaryText, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             tag = "header-keys-button"
             setOnClickListener { listener.onShowKeyGuide() }
@@ -138,7 +138,7 @@ class VoiceUi(
         })
         header.addView(text("设置", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(surface, primaryText, 24)
+            background = ripple(surface, primaryText, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             tag = "header-settings-button"
             setOnClickListener { listener.onShowSettings() }
@@ -150,7 +150,7 @@ class VoiceUi(
         statusCard = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, 22)
+            background = rounded(surface, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             setPadding(dp(10), dp(4), dp(12), dp(4))
             tag = "voice-status-card"
@@ -286,7 +286,7 @@ class VoiceUi(
 
         val guideCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 18)
+            background = rounded(surface, AppShape.CARD)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         guideCard.addView(text("对话三键  ·  机身左侧", 11, accent, true))
@@ -353,7 +353,7 @@ class VoiceUi(
 
         val transcriptCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 20)
+            background = rounded(surface, AppShape.CARD)
             setPadding(dp(17), dp(15), dp(17), dp(15))
         }
         transcriptCard.addView(text("实时文字", 12, accent, true))
@@ -377,7 +377,7 @@ class VoiceUi(
 
         recordingSafety = text("仅预览，不会自动发送", 13, accent, true).apply {
             gravity = Gravity.CENTER
-            background = rounded(accentDark, 16)
+            background = rounded(accentDark, AppShape.LARGE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         overlay.addView(recordingSafety, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -389,7 +389,7 @@ class VoiceUi(
     }
 
     private fun buildComposer(): View {
-        val card = card(surface, 26).apply {
+        val card = card(surface, AppShape.CARD).apply {
             setPadding(dp(12), dp(7), dp(12), dp(8))
             tag = "composer-card"
         }
@@ -418,7 +418,7 @@ class VoiceUi(
             minLines = 1
             maxLines = 4
             setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rounded(this@VoiceUi.background, 13)
+            background = rounded(this@VoiceUi.background, AppShape.FIELD)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             showSoftInputOnFocus = false
             isCursorVisible = true
@@ -652,7 +652,7 @@ class VoiceUi(
     private fun addConversationAction(value: String, action: () -> Unit) {
         val button = text(value, 13, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, primaryText, 14)
+            background = ripple(raised, primaryText, AppShape.CONTROL)
             setOnClickListener { action() }
         }
         conversationActions.addView(button, linear(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -687,7 +687,7 @@ class VoiceUi(
         }
         val bubble = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(if (isUser) accentDark else raised, 18)
+            background = rounded(if (isUser) accentDark else raised, AppShape.BUBBLE)
             setPadding(dp(14), dp(10), dp(14), dp(11))
         }
         bubble.addView(text(if (isUser) "你" else "AI", 11, if (isUser) accent else secondaryText, true))
@@ -702,7 +702,7 @@ class VoiceUi(
 
     private fun addNotice(value: String, color: Int) {
         content.addView(text(value, 13, color, true).apply {
-            background = rounded(raised, 12, color)
+            background = rounded(raised, AppShape.NOTICE, color)
             setPadding(dp(12), dp(9), dp(12), dp(9))
         }, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
@@ -710,7 +710,7 @@ class VoiceUi(
     private fun addInlineAction(value: String, color: Int = primaryText, action: () -> Unit) {
         content.addView(text(value, 14, color, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, if (color == primaryText) primaryText else color, 14)
+            background = ripple(raised, if (color == primaryText) primaryText else color, AppShape.CONTROL)
             setOnClickListener { action() }
         }, linear(LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(6) })
     }

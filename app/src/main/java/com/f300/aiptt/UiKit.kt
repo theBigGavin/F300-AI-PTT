@@ -57,7 +57,7 @@ internal class UiKit(private val activity: Activity) {
 
     fun gradientBackground(): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(background, backgroundEnd))
 
-    fun card(color: Int = surface, radius: Int = 26): LinearLayout = LinearLayout(activity).apply {
+    fun card(color: Int = surface, radius: Int = AppShape.CARD): LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         background = rounded(color, radius)
         setPadding(dp(15), dp(13), dp(15), dp(13))
@@ -83,7 +83,7 @@ internal class UiKit(private val activity: Activity) {
     fun action(value: String, color: Int = primaryText, selected: Boolean = false, onClick: () -> Unit): TextView =
         text(value, 14, if (selected) palette.onAccent else color, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(if (selected) accent else raised, if (selected) palette.onAccent else color, 24)
+            background = ripple(if (selected) accent else raised, if (selected) palette.onAccent else color, AppShape.CONTROL)
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { onClick() }
         }

@@ -50,7 +50,7 @@ internal class AppPage(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(kit.dp(AppTokens.PAGE_PADDING_H_DP), 0, kit.dp(AppTokens.PAGE_PADDING_H_DP), 0)
             addView(kit.icon(IconFont.ARROW_BACK, AppTokens.BACK_ICON_DP, kit.primaryText, "返回").apply {
-                background = kit.ripple(kit.surface, kit.primaryText, 24)
+                background = kit.ripple(kit.surface, kit.primaryText, AppShape.CONTROL)
                 elevation = kit.dp(1).toFloat()
                 tag = "page-back"
                 setOnClickListener { onBack() }
