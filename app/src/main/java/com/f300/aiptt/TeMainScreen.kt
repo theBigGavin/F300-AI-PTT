@@ -144,12 +144,6 @@ internal class TeMainScreen(
             setBackground(rounded(TeTokens.GRAPHITE, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
             setOnClickListener { listener.onPttDown() }
         }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(7) }) }
-        addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(7), 0, 0)
-            addView(keycap("PTT", TeTokens.ORANGE_HI, TeTokens.INK) { listener.onPttDown() })
-            addView(keycap("B", TeTokens.TEAL_HI, TeTokens.INK) { listener.onSend() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(7) })
-            addView(keycap("A", TeTokens.YELLOW_HI, TeTokens.INK) { listener.onDelete() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(7) })
-        })
     }
 
     private fun hardKey(iconName: String, color: Int, tint: Int, click: () -> Unit): View = TePixelIconView(activity).apply {
