@@ -1,0 +1,13 @@
+# Agent 端示例：放到每个内网 Agent 主机，填入真实 frps 地址、token、localPort。
+serverAddr = "<FRPS_PUBLIC_HOST>"
+serverPort = 50193
+auth.method = "token"
+auth.token = "<FRPS_TOKEN>"
+transport.tls.enable = true
+
+[[proxies]]
+name = "agent-home-02"
+type = "stcp"
+secretKey = "<UNIQUE_AGENT_SECRET>"
+localIP = "127.0.0.1"
+localPort = 11434

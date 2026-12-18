@@ -1,0 +1,25 @@
+# F300 端示例：只做 visitor，不为每个 Agent 开放入站端口。
+serverAddr = "<FRPS_PUBLIC_HOST>"
+serverPort = 50193
+auth.method = "token"
+auth.token = "<FRPS_TOKEN>"
+transport.tls.enable = true
+loginFailExit = false
+log.to = "console"
+log.level = "info"
+
+[[visitors]]
+name = "f300-home-02"
+type = "stcp"
+secretKey = "<UNIQUE_AGENT_SECRET>"
+bindAddr = "127.0.0.1"
+bindPort = 18102
+serverName = "agent-home-02"
+
+[[visitors]]
+name = "f300-cloud-03"
+type = "stcp"
+secretKey = "<UNIQUE_AGENT_SECRET>"
+bindAddr = "127.0.0.1"
+bindPort = 18103
+serverName = "agent-cloud-03"
