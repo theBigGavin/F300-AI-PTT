@@ -16,8 +16,8 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        versionCode 27
-        versionName '0.3.16'
+        versionCode 28
+        versionName '0.3.17'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         ndk { abiFilters 'armeabi-v7a' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -27,6 +27,7 @@ android {
         debug {
             // Test devices use one package only: instrumentation target is the real app ID.
             applicationIdSuffix ''
+            buildConfigField 'boolean', 'KIOSK_DEFAULT', 'true'
         }
         standalone {
             initWith debug
