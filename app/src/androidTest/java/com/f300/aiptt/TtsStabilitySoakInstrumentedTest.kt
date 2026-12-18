@@ -6,6 +6,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.core.app.ActivityScenario
+import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -21,6 +23,8 @@ class TtsStabilitySoakInstrumentedTest {
     fun repeatedMixedRepliesDoNotLeakOrDeadlock() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val target = instrumentation.targetContext
+        // Keep a real visible Activity alive so :tts is bound under foreground/top-app scheduling.
+        ActivityScenario.launch<MainActivity>(Intent(target, MainActivity::class.java)).use {
         val iterations = InstrumentationRegistry.getArguments().getString("iterations")?.toIntOrNull()?.coerceIn(1, 100) ?: 20
         val client = TtsClient(target)
         try {
@@ -58,6 +62,7 @@ class TtsStabilitySoakInstrumentedTest {
             Log.i(TAG, "REPORT=${output.absolutePath} baselinePssKb=$baselinePss finalPssKb=${servicePssKb()}")
         } finally {
             client.close()
+        }
         }
     }
 
