@@ -5,6 +5,8 @@ import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
@@ -21,6 +23,20 @@ internal object KioskController {
             )
             // API 21+ Device Owner policy blocks expansion, not just the window's immersive flags.
             policy.setStatusBarDisabled(admin(activity), true)
+            // Dedicated devices must boot straight into ShengTan even if the ROM drops BOOT_COMPLETED.
+            try {
+                val home = IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                }
+                policy.addPersistentPreferredActivity(
+                    admin(activity),
+                    home,
+                    ComponentName(activity.packageName, MainActivity::class.java.name),
+                )
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to register ShengTan as persistent Home", error)
+            }
         }
 
         val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -56,6 +72,9 @@ internal object KioskController {
             }
             try { policy.setLockTaskPackages(admin(activity), emptyArray()) } catch (error: Exception) {
                 Log.w(TAG, "Unable to clear lock-task whitelist", error)
+            }
+            try { policy.clearPackagePersistentPreferredActivities(admin(activity), activity.packageName) } catch (error: Exception) {
+                Log.w(TAG, "Unable to restore system Home", error)
             }
         }
         applySystemUi(activity, false)
