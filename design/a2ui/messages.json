@@ -1,0 +1,106 @@
+{
+  "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+  "scenes": {
+    "conversation": [
+      {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "reply-1",
+          "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+          "components": [
+            {
+              "id": "root",
+              "component": "VoiceReply",
+              "label": "声谈",
+              "meta": "本机 · 离线回复",
+              "tone": "calm",
+              "text": "本机测试回复，不是 AI 内容。离线识别和播报流程已走到这里。你刚才说的是：你好，你好，测试一下。",
+              "duration": "0:08",
+              "playing": false,
+              "playLabel": "重播",
+              "playAction": {
+                "event": {
+                  "name": "replay_reply",
+                  "context": { "surfaceId": "reply-1" }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "draftProposal": [
+      {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "draft-1",
+          "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+          "components": [
+            {
+              "id": "root",
+              "component": "DraftProposal",
+              "title": "草稿建议",
+              "note": "我帮你拟了更礼貌的版本，确认后再写入草稿。",
+              "text": "王经理，您好！今天的会议我可能会晚到十分钟，非常抱歉，我会尽快赶到。",
+              "actions": ["write", "replace"]
+            },
+            {
+              "id": "write",
+              "component": "Button",
+              "child": "write_text",
+              "variant": "primary",
+              "action": {
+                "event": {
+                  "name": "insert_draft",
+                  "context": { "surfaceId": "draft-1", "mode": "append" }
+                }
+              }
+            },
+            { "id": "write_text", "component": "Text", "text": "写入草稿" },
+            {
+              "id": "replace",
+              "component": "Button",
+              "child": "replace_text",
+              "variant": "default",
+              "action": {
+                "event": {
+                  "name": "insert_draft",
+                  "context": { "surfaceId": "draft-1", "mode": "replace" }
+                }
+              }
+            },
+            { "id": "replace_text", "component": "Text", "text": "替换选区" }
+          ]
+        }
+      }
+    ],
+    "shortReply": [
+      {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "reply-2",
+          "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+          "components": [
+            {
+              "id": "root",
+              "component": "VoiceReply",
+              "label": "声谈",
+              "meta": "本机 · 离线回复",
+              "tone": "mint",
+              "text": "听见了。继续说，我在。",
+              "duration": "0:03",
+              "playing": false,
+              "playLabel": "重播",
+              "playAction": {
+                "event": {
+                  "name": "replay_reply",
+                  "context": { "surfaceId": "reply-2" }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
