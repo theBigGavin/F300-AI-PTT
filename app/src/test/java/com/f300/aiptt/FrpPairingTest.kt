@@ -15,6 +15,9 @@ class FrpPairingTest {
         bindPort = 18102,
         fingerprint = "7F3A 91C2 4D8E C9E1",
         expiresAt = 2_000_000_000L,
+        frpsAddr = "121.9.219.163",
+        frpsPort = 50193,
+        frpsToken = "frps-login-token-0123456789",
     )
 
     @Test
@@ -22,6 +25,10 @@ class FrpPairingTest {
         val raw = AgentInviteCodec.encode(invite)
         assertTrue(raw.startsWith("f300://pair?"))
         assertEquals(invite, AgentInviteCodec.decode(raw, 1_900_000_000L))
+        val decoded = AgentInviteCodec.decode(raw, 1_900_000_000L)
+        assertEquals("121.9.219.163", decoded.frpSettings().serverAddr)
+        assertEquals(18102, decoded.boundAgent().bindPort)
+        assertTrue(FrpConfigBuilder.build(decoded.frpSettings(), listOf(decoded.boundAgent())).contains("serverName = \"agent-home-02\""))
         assertThrows(IllegalArgumentException::class.java) { AgentInviteCodec.decode(raw, 2_000_000_001L) }
         assertThrows(IllegalArgumentException::class.java) { AgentInviteCodec.decode("https://evil", 1L) }
         assertThrows(IllegalArgumentException::class.java) {

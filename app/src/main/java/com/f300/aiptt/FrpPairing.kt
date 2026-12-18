@@ -14,7 +14,13 @@ internal data class AgentInvite(
     val fingerprint: String,
     val expiresAt: Long,
     val apiBasePath: String = "/v1",
-)
+    val frpsAddr: String = "",
+    val frpsPort: Int = 0,
+    val frpsToken: String = "",
+) {
+    fun frpSettings(): FrpClientSettings = FrpClientSettings(frpsAddr, frpsPort, frpsToken, true, "console")
+    fun boundAgent(): BoundFrpAgent = BoundFrpAgent(agentId, bindPort, serverName, secretKey)
+}
 
 internal object AgentInviteCodec {
     private const val PREFIX = "f300://pair?"
@@ -29,6 +35,9 @@ internal object AgentInviteCodec {
         "fingerprint" to invite.fingerprint,
         "expiresAt" to invite.expiresAt.toString(),
         "apiBasePath" to invite.apiBasePath,
+        "frpsAddr" to invite.frpsAddr,
+        "frpsPort" to invite.frpsPort.toString(),
+        "frpsToken" to invite.frpsToken,
     ).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
 
     fun decode(raw: String, nowSeconds: Long): AgentInvite {
@@ -53,7 +62,13 @@ internal object AgentInviteCodec {
         require(expires > nowSeconds) { "二维码已过期，请在 Agent 端刷新" }
         val path = values["apiBasePath"].orEmpty().ifBlank { "/v1" }
         require(path.startsWith("/")) { "API 路径无效" }
-        return AgentInvite(id, values["name"].orEmpty().ifBlank { id }, server, secret, port, fingerprint, expires, path)
+        val frpsAddr = values["frpsAddr"].orEmpty().trim()
+        val frpsPort = values["frpsPort"]?.toIntOrNull() ?: 0
+        val frpsToken = values["frpsToken"].orEmpty()
+        require(frpsAddr.matches(Regex("[A-Za-z0-9.:-]{3,255}"))) { "frps 地址无效" }
+        require(frpsPort in 1..65535) { "frps 端口无效" }
+        require(frpsToken.length >= 8) { "frps 登录凭据无效" }
+        return AgentInvite(id, values["name"].orEmpty().ifBlank { id }, server, secret, port, fingerprint, expires, path, frpsAddr, frpsPort, frpsToken)
     }
 }
 
