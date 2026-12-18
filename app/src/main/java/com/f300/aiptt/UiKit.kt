@@ -20,6 +20,7 @@ internal class UiKit(private val activity: Activity) {
     val backgroundEnd = palette.backgroundEnd
     val surface = palette.surface
     val raised = palette.raised
+    val floating = palette.floating
     val accent = palette.accent
     val accentDark = palette.accentDark
     val primaryText = palette.primaryText

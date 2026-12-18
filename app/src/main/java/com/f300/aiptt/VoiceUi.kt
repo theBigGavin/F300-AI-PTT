@@ -44,6 +44,7 @@ class VoiceUi(
     private val background = kit.background
     private val surface = kit.surface
     private val raised = kit.raised
+    private val floating = kit.floating
     private val accent = kit.accent
     private val accentDark = kit.accentDark
     private val primaryText = kit.primaryText
@@ -114,7 +115,7 @@ class VoiceUi(
         brandTitle.addView(text("声谈", 24, primaryText, true))
         modeBadge = text("本机测试模式", 11, warning, true).apply {
             gravity = Gravity.CENTER
-            background = rounded(raised, AppShape.BADGE, warning)
+            background = rounded(floating, AppShape.BADGE, warning)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             visibility = View.GONE
             tag = "test-mode-badge"
@@ -129,7 +130,7 @@ class VoiceUi(
         header.addView(brand, linear(0, LayoutParams.WRAP_CONTENT, 1f))
         header.addView(text("按键", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(surface, primaryText, AppShape.CONTROL)
+            background = ripple(floating, primaryText, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             tag = "header-keys-button"
             setOnClickListener { listener.onShowKeyGuide() }
@@ -138,7 +139,7 @@ class VoiceUi(
         })
         header.addView(text("设置", AppTokens.HEADER_ACTION_TEXT_SP, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(surface, primaryText, AppShape.CONTROL)
+            background = ripple(floating, primaryText, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             tag = "header-settings-button"
             setOnClickListener { listener.onShowSettings() }
@@ -150,7 +151,7 @@ class VoiceUi(
         statusCard = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, AppShape.CONTROL)
+            background = rounded(floating, AppShape.CONTROL)
             elevation = dp(1).toFloat()
             setPadding(dp(10), dp(4), dp(12), dp(4))
             tag = "voice-status-card"
@@ -375,7 +376,7 @@ class VoiceUi(
         transcriptCard.addView(recordingPartialScroll, linear(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
         overlay.addView(transcriptCard, linear(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        recordingSafety = text("仅预览，不会自动发送", 13, accent, true).apply {
+        recordingSafety = text("仅预览，不会自动发送", 13, primaryText, true).apply {
             gravity = Gravity.CENTER
             background = rounded(accentDark, AppShape.LARGE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -390,7 +391,8 @@ class VoiceUi(
 
     private fun buildComposer(): View {
         val card = card(surface, AppShape.CARD).apply {
-            setPadding(dp(12), dp(7), dp(12), dp(8))
+            // Extra top/side inset keeps the draft caption clear of the rounded corners.
+            setPadding(dp(14), dp(10), dp(14), dp(9))
             tag = "composer-card"
         }
         val caption = LinearLayout(activity).apply {
@@ -652,7 +654,7 @@ class VoiceUi(
     private fun addConversationAction(value: String, action: () -> Unit) {
         val button = text(value, 13, primaryText, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, primaryText, AppShape.CONTROL)
+            background = ripple(floating, primaryText, AppShape.CONTROL)
             setOnClickListener { action() }
         }
         conversationActions.addView(button, linear(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -687,7 +689,7 @@ class VoiceUi(
         }
         val bubble = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(if (isUser) accentDark else raised, AppShape.BUBBLE)
+            background = rounded(if (isUser) accentDark else floating, AppShape.BUBBLE)
             setPadding(dp(14), dp(10), dp(14), dp(11))
         }
         bubble.addView(text(if (isUser) "你" else "AI", 11, if (isUser) accent else secondaryText, true))
@@ -702,7 +704,7 @@ class VoiceUi(
 
     private fun addNotice(value: String, color: Int) {
         content.addView(text(value, 13, color, true).apply {
-            background = rounded(raised, AppShape.NOTICE, color)
+            background = rounded(floating, AppShape.NOTICE, color)
             setPadding(dp(12), dp(9), dp(12), dp(9))
         }, linear(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
@@ -710,7 +712,7 @@ class VoiceUi(
     private fun addInlineAction(value: String, color: Int = primaryText, action: () -> Unit) {
         content.addView(text(value, 14, color, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(raised, if (color == primaryText) primaryText else color, AppShape.CONTROL)
+            background = ripple(floating, if (color == primaryText) primaryText else color, AppShape.CONTROL)
             setOnClickListener { action() }
         }, linear(LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(6) })
     }

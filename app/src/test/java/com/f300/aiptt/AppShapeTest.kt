@@ -15,8 +15,9 @@ class AppShapeTest {
     }
 
     @Test
-    fun composerAndFieldAreConcentric() {
-        val composerPadding = 12
-        assertEquals(AppShape.FIELD, AppShape.CARD - composerPadding)
+    fun containersUseLargeStepAndFieldsUseMediumStep() {
+        assertEquals(AppShape.LARGE, AppShape.CARD)
+        assertEquals(AppShape.MEDIUM, AppShape.FIELD)
+        assertTrue(AppShape.CARD > AppShape.FIELD)
     }
 }

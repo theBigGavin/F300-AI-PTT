@@ -14,12 +14,12 @@ internal object AppShape {
     const val EXTRA_LARGE = 28
     const val FULL = 999
 
-    /** Large containers: settings sections, guide cards, transcript and composer. */
-    const val CARD = EXTRA_LARGE
+    /** Containers use the large 16dp step: settings sections, guide cards, transcript and composer. */
+    const val CARD = LARGE
     /** Message bubbles use the large shape step. */
     const val BUBBLE = LARGE
-    /** Input field inside the 28dp composer with 12dp padding: 28 - 12 = 16dp concentric. */
-    const val FIELD = LARGE
+    /** Input field inside the 16dp composer uses the medium 12dp step. */
+    const val FIELD = MEDIUM
     /** Inline banners and notices. */
     const val NOTICE = MEDIUM
     /** Buttons, chips and circular icon buttons use the full capsule shape. */
