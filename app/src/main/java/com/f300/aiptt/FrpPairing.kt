@@ -1,0 +1,113 @@
+package com.f300.aiptt
+
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+/** A one-time invite encoded in the QR displayed by an Agent. Secrets never go to logs/UI. */
+internal data class AgentInvite(
+    val agentId: String,
+    val name: String,
+    val serverName: String,
+    val secretKey: String,
+    val bindPort: Int,
+    val fingerprint: String,
+    val expiresAt: Long,
+    val apiBasePath: String = "/v1",
+)
+
+internal object AgentInviteCodec {
+    private const val PREFIX = "f300://pair?"
+
+    fun encode(invite: AgentInvite): String = PREFIX + listOf(
+        "v" to "1",
+        "agentId" to invite.agentId,
+        "name" to invite.name,
+        "serverName" to invite.serverName,
+        "secretKey" to invite.secretKey,
+        "bindPort" to invite.bindPort.toString(),
+        "fingerprint" to invite.fingerprint,
+        "expiresAt" to invite.expiresAt.toString(),
+        "apiBasePath" to invite.apiBasePath,
+    ).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
+
+    fun decode(raw: String, nowSeconds: Long): AgentInvite {
+        require(raw.startsWith(PREFIX)) { "不是声谈 Agent 配对二维码" }
+        val values = HashMap<String, String>()
+        for (part in raw.removePrefix(PREFIX).split('&')) {
+            val i = part.indexOf('=')
+            if (i > 0) values[part.substring(0, i)] = URLDecoder.decode(part.substring(i + 1), "UTF-8")
+        }
+        require(values["v"] == "1") { "不支持的配对二维码版本" }
+        val id = values["agentId"].orEmpty().trim()
+        val server = values["serverName"].orEmpty().trim()
+        val secret = values["secretKey"].orEmpty()
+        val fingerprint = values["fingerprint"].orEmpty().trim()
+        val port = values["bindPort"]?.toIntOrNull() ?: 0
+        val expires = values["expiresAt"]?.toLongOrNull() ?: 0L
+        require(id.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Agent 编号无效" }
+        require(server.matches(Regex("[A-Za-z0-9._-]{1,128}"))) { "frp serverName 无效" }
+        require(secret.length >= 16) { "Agent 配对密钥无效" }
+        require(port in 1024..65535) { "本地映射端口无效" }
+        require(fingerprint.matches(Regex("[0-9A-Fa-f :\\-]{16,128}"))) { "Agent 指纹无效" }
+        require(expires > nowSeconds) { "二维码已过期，请在 Agent 端刷新" }
+        val path = values["apiBasePath"].orEmpty().ifBlank { "/v1" }
+        require(path.startsWith("/")) { "API 路径无效" }
+        return AgentInvite(id, values["name"].orEmpty().ifBlank { id }, server, secret, port, fingerprint, expires, path)
+    }
+}
+
+internal data class FrpClientSettings(
+    val serverAddr: String,
+    val serverPort: Int,
+    val authToken: String,
+    val tls: Boolean = true,
+    val logPath: String = "console",
+)
+
+internal data class BoundFrpAgent(
+    val agentId: String,
+    val bindPort: Int,
+    val serverName: String,
+    val secretKey: String,
+)
+
+/** Generates one frpc config for all bound Agents. F300 is always a visitor, never an open proxy. */
+internal object FrpConfigBuilder {
+    fun build(settings: FrpClientSettings, agents: List<BoundFrpAgent>): String {
+        require(settings.serverAddr.matches(Regex("[A-Za-z0-9.:-]+"))) { "frps 地址无效" }
+        require(settings.serverPort in 1..65535) { "frps 端口无效" }
+        require(settings.authToken.isNotBlank()) { "缺少 frps 登录凭据" }
+        val ports = HashSet<Int>()
+        val names = HashSet<String>()
+        val visitors = agents.joinToString("\n\n") { a ->
+            require(a.agentId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Agent 编号无效" }
+            require(a.serverName.matches(Regex("[A-Za-z0-9._-]{1,128}"))) { "serverName 无效" }
+            require(a.secretKey.length >= 16) { "Agent 密钥无效" }
+            require(a.bindPort in 1024..65535 && ports.add(a.bindPort)) { "visitor 端口冲突" }
+            require(names.add(a.serverName)) { "重复的 Agent 隧道" }
+            """
+            [[visitors]]
+            name = "f300-${a.agentId}"
+            type = "stcp"
+            secretKey = "${toml(a.secretKey)}"
+            bindAddr = "127.0.0.1"
+            bindPort = ${a.bindPort}
+            serverName = "${toml(a.serverName)}"
+            """.trimIndent()
+        }
+        return buildString {
+            appendLine("serverAddr = \"${toml(settings.serverAddr)}\"")
+            appendLine("serverPort = ${settings.serverPort}")
+            appendLine("auth.method = \"token\"")
+            appendLine("auth.token = \"${toml(settings.authToken)}\"")
+            appendLine("transport.tls.enable = ${settings.tls}")
+            appendLine("loginFailExit = false")
+            appendLine("log.to = \"${toml(settings.logPath)}\"")
+            appendLine("log.level = \"info\"")
+            if (visitors.isNotBlank()) { appendLine(); appendLine(visitors) }
+        }
+    }
+
+    private fun toml(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
+}
