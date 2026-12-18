@@ -16,6 +16,7 @@ button { font-family: inherit; color: inherit; border: 0; }
 .te > * { position: relative; z-index: 1; }
 .status { height: 30px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 10px; font-weight: 650; letter-spacing: .8px; color: #4E5249; }
 .status .right { display: flex; align-items: center; gap: 7px; }
+.status .wifiicon { color: #343832; margin-right: -1px; }
 .status .bars { display: inline-flex; gap: 2px; align-items: flex-end; }
 .status .bars i { width: 4px; background: #343832; display: block; border-radius: 1px; }
 .status .bat { display: inline-flex; align-items: center; gap: 1px; }
@@ -93,6 +94,7 @@ button { font-family: inherit; color: inherit; border: 0; }
 .rec > * { position: relative; z-index: 1; }
 .rec .status { color: #B8BBAC; }
 .rec .status .bars i { background: #E9E6D9; }
+.rec .status .wifiicon { color: #E9E6D9; }
 .rec .status .bat b { border-color: #E9E6D9; }
 .rec .status .bat b i, .rec .status .bat em { background: #E9E6D9; }
 .rectop { display: flex; align-items: center; justify-content: space-between; padding: 11px 18px 0; }
