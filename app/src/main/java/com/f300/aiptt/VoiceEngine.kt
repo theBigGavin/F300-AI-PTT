@@ -134,6 +134,8 @@ class VoiceEngine(private val context: Context) {
         private var finalDecodedSize = -1
         private var lastText = ""
         private var finalText = ""
+        private var committedUntil = 0
+        private val committedText = StringBuilder()
 
         fun append(samples: ShortArray) = synchronized(this@VoiceEngine) {
             val converted = Pcm16.toFloats(samples)
@@ -150,26 +152,51 @@ class VoiceEngine(private val context: Context) {
             if (final && finalDecodedSize == size) return@synchronized finalText
             if (!final && previewedSize == size) return@synchronized lastText
             val engine = recognizer ?: throw IllegalStateException("离线识别模型尚未就绪")
-            val window = RecognitionWindow.resolve(size, PttRecorder.SAMPLE_RATE, final)
-            val stream = engine.createStream()
-            try {
-                val windowAudio = audio.copyOfRange(window.start, window.endExclusive)
-                val recognitionAudio = SilenceTrimmer.trim(windowAudio).samples
-                stream.acceptWaveform(recognitionAudio, PttRecorder.SAMPLE_RATE)
-                engine.decode(stream)
-                lastText = engine.getResult(stream).text.trim()
-                if (final) {
-                    // A preview is only a sliding hint; the accepted draft always uses full audio.
-                    finalDecodedSize = size
-                    previewedSize = size
-                    finalText = punctuate(lastText)
-                    finalText
-                } else {
-                    previewedSize = size
-                    lastText
+            fun decodeRange(start: Int, end: Int): String {
+                if (end - start < PttRecorder.SAMPLE_RATE / 5) return ""
+                val stream = engine.createStream()
+                try {
+                    val trimmed = SilenceTrimmer.trim(audio.copyOfRange(start, end)).samples
+                    if (trimmed.size < PttRecorder.SAMPLE_RATE / 5) return ""
+                    stream.acceptWaveform(trimmed, PttRecorder.SAMPLE_RATE)
+                    engine.decode(stream)
+                    return engine.getResult(stream).text.trim()
+                } finally {
+                    stream.release()
                 }
-            } finally {
-                stream.release()
+            }
+            fun join(left: String, right: String): String {
+                if (left.isEmpty()) return right
+                if (right.isEmpty()) return left
+                val needSpace = left.last().isAsciiWordChar() && right.first().isAsciiWordChar()
+                return if (needSpace) "$left $right" else left + right
+            }
+            val maxSegment = PttRecorder.SAMPLE_RATE * MAX_SEGMENT_SECONDS
+            val search = PttRecorder.SAMPLE_RATE * BOUNDARY_SEARCH_SECONDS
+            while (size - committedUntil > maxSegment + search) {
+                val upper = committedUntil + maxSegment
+                val boundary = AudioSegmentBoundary.choose(audio, upper - search, upper)
+                val part = decodeRange(committedUntil, boundary)
+                if (part.isNotEmpty()) {
+                    val merged = join(committedText.toString(), part)
+                    committedText.setLength(0); committedText.append(merged)
+                }
+                committedUntil = boundary
+            }
+            val tail = decodeRange(committedUntil, size)
+            val combined = join(committedText.toString(), tail)
+            if (final) {
+                committedUntil = size
+                committedText.setLength(0); committedText.append(combined)
+                finalDecodedSize = size
+                previewedSize = size
+                lastText = combined
+                finalText = punctuate(combined)
+                finalText
+            } else {
+                previewedSize = size
+                lastText = combined
+                combined
             }
         }
     }
@@ -210,5 +237,35 @@ class VoiceEngine(private val context: Context) {
         private const val ASR_THREADS = 4
         private const val PUNCTUATION_THREADS = 2
         private const val TTS_THREADS = 4
+        const val MAX_SEGMENT_SECONDS = 10
+        const val BOUNDARY_SEARCH_SECONDS = 1
     }
 }
+
+/** Chooses a low-energy frame boundary near a long-recording segment limit. */
+internal object AudioSegmentBoundary {
+    fun choose(samples: FloatArray, searchStart: Int, upperExclusive: Int): Int {
+        val frame = 320 // 20 ms at 16 kHz
+        val start = searchStart.coerceAtLeast(0)
+        val end = upperExclusive.coerceAtMost(samples.size)
+        if (end - start <= frame) return end.coerceAtLeast(start + 1)
+        var best = end
+        var bestEnergy = Double.MAX_VALUE
+        var index = start
+        while (index + frame <= end) {
+            var energy = 0.0
+            for (offset in 0 until frame) {
+                val value = samples[index + offset].toDouble()
+                energy += value * value
+            }
+            if (energy < bestEnergy) {
+                bestEnergy = energy
+                best = index + frame / 2
+            }
+            index += frame
+        }
+        return best.coerceIn(start + 1, end)
+    }
+}
+
+private fun Char.isAsciiWordChar(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
