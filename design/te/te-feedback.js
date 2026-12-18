@@ -29,20 +29,42 @@
     ERROR() { tone(155, 0, .12, 'sawtooth', .035); },
   };
   const held = new Set();
+  function service(name, active, text) {
+    const chip = document.getElementById('svc-' + name);
+    if (!chip) return;
+    chip.classList.toggle('active', !!active);
+    const label = chip.querySelector('.stext');
+    if (label && text) label.textContent = text;
+  }
+  function setTtsActive(text, fallbackMs) {
+    service('tts', true, text);
+    clearTimeout(window.__ttsStateTimer);
+    if (fallbackMs) window.__ttsStateTimer = setTimeout(() => service('tts', false, 'IDLE'), fallbackMs);
+  }
   function press(keyEl) {
     if (!keyEl || held.has(keyEl)) return;
     held.add(keyEl); keyEl.classList.add('pressed');
     const k = keyEl.dataset.key;
-    if (k === 'PTT') sounds.PTT_DOWN(); else if (k === 'A') sounds.A(); else if (k === 'B') sounds.B(); else sounds.SELECT();
+    if (k === 'PTT') { service('tts', false, 'IDLE'); service('asr', true, 'LISTEN'); sounds.PTT_DOWN(); }
+    else if (k === 'A') sounds.A(); else if (k === 'B') sounds.B(); else sounds.SELECT();
   }
   function release(keyEl) {
     if (!keyEl || !held.has(keyEl)) return;
     held.delete(keyEl); keyEl.classList.remove('pressed');
-    if (keyEl.dataset.key === 'PTT') sounds.PTT_UP();
+    if (keyEl.dataset.key === 'PTT') {
+      sounds.PTT_UP();
+      service('asr', true, 'DECODE');
+      clearTimeout(window.__asrStateTimer);
+      window.__asrStateTimer = setTimeout(() => service('asr', false, 'IDLE'), 650);
+    }
   }
   document.addEventListener('pointerdown', e => {
     const key = e.target.closest('[data-key]'); if (key) press(key);
-    const snd = e.target.closest('[data-sound]'); if (snd) { audio(); sounds[snd.dataset.sound]?.(); }
+    const snd = e.target.closest('[data-sound]');
+    if (snd) {
+      audio(); sounds[snd.dataset.sound]?.();
+      if (snd.dataset.sound === 'PLAY') setTtsActive('SPEAK', 1800);
+    }
   });
   document.addEventListener('pointerup', () => { [...held].forEach(release); });
   document.addEventListener('pointercancel', () => { [...held].forEach(release); });
