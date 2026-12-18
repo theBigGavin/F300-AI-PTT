@@ -1,20 +1,21 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>声谈 · TE 像素硬件风</title><link rel="stylesheet" href="te.css"></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>声谈 · TE Field Instrument</title><link rel="stylesheet" href="te.css"></head><body>
 <section class="phone te">
-  <div class="status"><span>F300 // 声谈 // SFX ON</span><span class="right"><span>WIFI</span><span class="bars"><i></i><i></i><i></i><i></i></span><span>4G</span><span class="bars"><i></i><i></i><i></i><i></i></span><span class="bat"><b><i></i><i></i><i></i><i></i></b><em></em></span><span>84%</span></span></div>
+  <div class="status"><span>F300 // 声谈 // SFX ON</span><span class="right"><span>WIFI</span><span class="bars"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span><span>4G</span><span class="bars"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span><span class="bat"><b><i></i><i></i><i></i><i></i></b><em></em></span><span>84%</span></span></div>
   <header class="top">
-    <div class="col grow"><div class="brand">声谈</div><div class="kicker">OFFLINE VOICE / F300 / REV 3.16</div></div>
-    <button class="sqbtn" data-sound="SELECT" aria-label="按键说明"><span class="px" data-icon="keys" data-size="24"></span></button>
-    <button class="sqbtn orange" data-sound="SELECT" aria-label="设置"><span class="px" data-icon="sliders" data-size="24"></span></button>
+    <span class="brandmark"><span class="px" data-icon="mic" data-size="24"></span></span>
+    <div class="col grow"><div class="brand">声谈</div><div class="kicker mono">OFFLINE VOICE / F300 / REV 3.16</div></div>
+    <button class="hardkey" data-sound="SELECT" aria-label="按键说明"><span class="px" data-icon="keys" data-size="24"></span></button>
+    <button class="hardkey accent" data-sound="SELECT" aria-label="设置"><span class="px" data-icon="sliders" data-size="24"></span></button>
   </header>
   <main class="thread grow">
     <div class="chline"><span class="ch">CH.01</span><span>当前对话</span><span class="rule"></span><span>LOCAL / 001</span></div>
     <div class="userline"><div class="tiny">YOU // MIC-01</div><div class="userbubble">你好，你好，测试一下。</div></div>
     <section class="reply">
-      <div class="reply-head"><span class="avatar"><span class="px" data-icon="mic" data-size="20"></span></span><span class="reply-name">声谈</span><span class="tag cyan">OFFLINE REPLY</span><span class="serial">#0001</span></div>
+      <div class="reply-head"><span class="avatar"><span class="px" data-icon="mic" data-size="20"></span></span><span class="reply-name">声谈</span><span class="tag">OFFLINE REPLY</span><span class="serial">#0001</span></div>
       <div class="reply-text">本机测试回复，不是 AI 内容。离线识别和播报流程已走到这里。你刚才说的是：你好，你好，测试一下。</div>
       <button class="playback" data-sound="PLAY" aria-label="重播离线回复"><span class="playbtn"><span class="px" data-icon="play" data-size="18"></span></span><span class="wave"><i style="height:8px"></i><i class="o" style="height:18px"></i><i style="height:12px"></i><i class="c" style="height:24px"></i><i style="height:10px"></i><i class="o" style="height:20px"></i><i style="height:14px"></i><i class="c" style="height:26px"></i><i style="height:16px"></i><i class="o" style="height:10px"></i><i style="height:22px"></i><i class="c" style="height:14px"></i><i style="height:8px"></i><i class="o" style="height:18px"></i><i style="height:12px"></i><i class="c" style="height:24px"></i><i style="height:10px"></i><i style="height:16px"></i><i class="o" style="height:8px"></i><i style="height:12px"></i></span><span class="playtime">00:08</span><span class="playlabel">REPLAY</span></button>
     </section>
-    <div class="actions"><button class="action" data-sound="PLAY"><span class="px" data-icon="play" data-size="18"></span>重播</button><button class="action" data-sound="SELECT">新建对话</button></div>
+    <div class="actions"><button class="action" data-sound="PLAY"><span class="px" data-icon="play" data-size="17"></span>重播</button><button class="action" data-sound="SELECT"><i class="dotc"></i>新建对话</button></div>
     <div class="telemetry"><span><i class="led"></i><b>LOCAL MODELS READY</b></span><span>MEM 483MB / TEMP 20°C</span></div>
   </main>
   <section class="dock">
@@ -22,7 +23,7 @@
     <div class="inputrow"><span class="micbox"><span class="px" data-icon="mic" data-size="22"></span></span><div class="placeholder"><span class="caret"></span>按住左侧 PTT 说话</div></div>
     <div class="keyrow"><button class="keycap ptt" data-key="PTT">PTT</button><span>按住说话</span><span class="sep"></span><button class="keycap" data-key="A">A</button><span>删除</span><button class="keycap b" data-key="B">B</button><span>发送</span><span class="hint">松开先入草稿</span></div>
   </section>
-  <div class="foot">PRESS SPACE = PTT　·　A = DELETE　·　B = SEND　·　SOUND ON</div>
+  <div class="foot mono">SPACE = PTT　·　A = DELETE　·　B = SEND　·　SOUND ON</div>
 </section>
 <script src="te-icons.js"></script><script src="te-feedback.js"></script><script>mountIcons();</script>
 </body></html>
