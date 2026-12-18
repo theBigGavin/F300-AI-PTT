@@ -126,10 +126,17 @@ internal class AppStatusBar(
         override fun onReceive(context: Context, intent: Intent) {
             interactive = intent.action == Intent.ACTION_SCREEN_ON
             if (interactive) {
+                registerBattery()
+                startTelephony()
                 refreshNow()
                 scheduleTicks()
             } else {
                 handler.removeCallbacks(tick)
+                stopTelephony()
+                if (batteryRegistered) {
+                    try { context.unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
+                    batteryRegistered = false
+                }
             }
         }
     }
