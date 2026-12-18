@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>声谈 · 扫码绑定 Agent</title><link rel="stylesheet" href="te.css"></head><body>
+<section class="phone te subpage pair">
+  <header class="pagebar"><button class="hardkey" data-sound="SELECT"><span class="px" data-icon="back" data-size="20"></span></button><div><div class="page-title">绑定 Agent</div><div class="page-sub mono">PAIRING / QR SCAN ONLY</div></div><span class="page-meta mono">STEP 2 / 3</span></header>
+  <main class="content">
+    <div class="steps"><span class="step done"><i>1</i>Agent 生成二维码</span><span class="step now"><i>2</i>扫描二维码</span><span class="step"><i>3</i>确认绑定</span></div>
+    <div class="lead"><h1>扫描 Agent 上的二维码</h1><p>在 Agent 端打开「绑定声谈」，将屏幕上的二维码对准 F300 摄像头；无需键盘，也无需手动输入地址。</p></div>
+    <section class="scanner">
+      <div class="camtop"><b><i></i>CAMERA 01 / SCANNING</b><span>QR ONLY</span></div>
+      <div class="scanframe"><i></i><i></i><i></i><i></i></div>
+      <div class="qrwrap"><canvas id="qr" width="150" height="150"></canvas></div>
+      <span class="qrlogo"><span class="px" data-icon="mic" data-size="16"></span></span>
+      <div class="scanline"></div>
+      <div class="camfoot"><span>HOLD STEADY · AUTO DETECT</span><span>ONE-TIME INVITE</span></div>
+    </section>
+    <section class="module candidate">
+      <div class="module-head"><span class="idx teal">FOUND</span><h2>已识别 1 个 Agent</h2><span class="found"><i class="led ok"></i>LAN · 18ms</span></div>
+      <div class="agent-preview"><span class="aicon"><span class="px" data-icon="chip" data-size="22"></span></span><div><div class="an">家中工作站</div><div class="am mono">AGT-02 / HOME-02 / 192.168.1.20</div></div></div>
+      <div class="fingerprint"><span>SAFETY FINGERPRINT</span><b>7F3A 91C2 4D8E C9E1</b></div>
+      <div class="caps"><span>CHAT</span><span>STREAM</span><span>HISTORY</span><span>LAN ONLY</span></div>
+    </section>
+    <div class="pair-actions"><button class="btn primary" data-sound="B"><span class="px" data-icon="link" data-size="17"></span>确认绑定</button><button class="btn soft" style="flex:0 0 118px" data-sound="SELECT">重新扫描</button></div>
+    <div class="alt"><span class="px" data-icon="scan" data-size="17"></span>二维码过期？在 Agent 端刷新后重新扫描</div>
+    <div class="safety"><span class="px" data-icon="lock" data-size="16"></span><span>请核对指纹与 Agent 端一致。绑定只保存地址和密钥，不会自动发送对话；可随时在 Agent 列表解绑。</span></div>
+  </main>
+</section>
+<script src="te-icons.js"></script><script src="te-feedback.js"></script><script>mountIcons();
+(() => {
+  const cv = document.getElementById('qr'); const ctx = cv.getContext('2d'); const N = 25, cell = cv.width / N;
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#171916';
+  const finder = (ox, oy) => { ctx.fillRect(ox*cell, oy*cell, 7*cell, 7*cell); ctx.fillStyle = '#FFFFFF'; ctx.fillRect((ox+1)*cell,(oy+1)*cell,5*cell,5*cell); ctx.fillStyle = '#171916'; ctx.fillRect((ox+2)*cell,(oy+2)*cell,3*cell,3*cell); };
+  finder(0,0); finder(N-7,0); finder(0,N-7);
+  let seed = 20261218; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const reserved = (x,y) => (x<8&&y<8)||(x>=N-8&&y<8)||(x<8&&y>=N-8)||(x>=10&&x<=14&&y>=10&&y<=14);
+  for (let y=0; y<N; y++) for (let x=0; x<N; x++) { if (reserved(x,y)) continue; if (rnd() > .52) ctx.fillRect(x*cell, y*cell, cell, cell); }
+})();
+</script></body></html>

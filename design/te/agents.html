@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>声谈 · Agent 列表</title><link rel="stylesheet" href="te.css"></head><body>
+<section class="phone te subpage agents">
+  <header class="pagebar"><button class="hardkey" data-sound="SELECT"><span class="px" data-icon="back" data-size="20"></span></button><div><div class="page-title">Agents</div><div class="page-sub mono">MULTI-AGENT / BOUND DEVICES</div></div><button class="hardkey accent" data-sound="SELECT" aria-label="绑定新 Agent"><span class="px" data-icon="plus" data-size="21"></span></button></header>
+  <main class="content">
+    <div class="summary"><span><b>3</b> 个已绑定 Agent　·　<b>2</b> 个在线</span><span class="mono">DEFAULT: LOCAL-01</span></div>
+    <section class="agent-card active" data-sound="SELECT">
+      <span class="aicon o"><span class="px" data-icon="mic" data-size="23"></span></span>
+      <div class="acopy"><div class="aname">本机测试 <span class="badge current">当前</span></div><div class="aid mono">AGT-01 / LOCAL-01 / BUILT-IN</div><div class="astat"><i class="led ok"></i>在线 · 离线内置 · 0ms</div></div>
+      <span class="chev"><span class="px" data-icon="back" data-size="16"></span></span>
+    </section>
+    <section class="agent-card" data-sound="SELECT">
+      <span class="aicon c"><span class="px" data-icon="chip" data-size="23"></span></span>
+      <div class="acopy"><div class="aname">家中工作站 <span class="badge">LAN</span></div><div class="aid mono">AGT-02 / HOME-02 / 192.168.1.20</div><div class="astat"><i class="led ok"></i>在线 · 18ms · 最近 12 秒前</div></div>
+      <span class="chev"><span class="px" data-icon="back" data-size="16"></span></span>
+    </section>
+    <section class="agent-card offline" data-sound="SELECT">
+      <span class="aicon y"><span class="px" data-icon="agent" data-size="23"></span></span>
+      <div class="acopy"><div class="aname">云端助手 <span class="badge off">OFFLINE</span></div><div class="aid mono">AGT-03 / CLOUD-03 / HTTPS</div><div class="astat"><i class="led off"></i>离线 · 上次在线 12 分钟前</div></div>
+      <span class="chev"><span class="px" data-icon="back" data-size="16"></span></span>
+    </section>
+    <button class="btn primary addbtn" data-sound="SELECT"><span class="px" data-icon="link" data-size="18"></span>绑定新 Agent</button>
+    <div class="hint">点按卡片切换当前 Agent · 长按可解绑或重命名</div>
+  </main>
+</section>
+<script src="te-icons.js"></script><script src="te-feedback.js"></script><script>mountIcons();</script></body></html>
