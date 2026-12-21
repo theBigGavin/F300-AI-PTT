@@ -43,6 +43,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private lateinit var ttsClient: TtsClient
 
     private var engineReady = false
+    private var asrReady = false
+    private var ttsReady = false
     private var waitingForUserUnlock = false
     private var unlockReceiver: BroadcastReceiver? = null
     private var currentTheme: AppThemeMode? = null
@@ -185,12 +187,21 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             try {
                 awaitService("ASR") { asrClient.status() }
                 Log.i("F300Startup", "ASR ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
+                // Voice input becomes usable as soon as ASR is ready; TTS may still be warming up
+                // in parallel. The TTS badge shows WARM and its first reply waits for the service.
+                handler.post {
+                    if (isDestroyed) return@post
+                    asrReady = true
+                    setIdleStatus()
+                    render()
+                }
                 loading = "离线播报"
                 awaitService("TTS") { ttsClient.status() }
                 Log.i("F300Startup", "TTS ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
                 handler.post {
                     if (isDestroyed) return@post
                     Log.i("F300Startup", "ASR and TTS ready in ${SystemClock.elapsedRealtime() - startupStartedAt} ms")
+                    ttsReady = true
                     engineReady = true
                     setIdleStatus()
                     render()
@@ -204,6 +215,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 handler.post {
                     if (isDestroyed) return@post
                     engineReady = false
+                    if (loading == "中文识别") asrReady = false else ttsReady = false
+                    setIdleStatus()
                     showError("${loading}准备失败：${readableError(error)}")
                 }
             }
@@ -376,11 +389,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onPttDown() {
         if (activeCapture != null || recording || recognizing || sending || newChatConfirming) return
-        if (!engineReady) {
+        if (!asrReady) {
             notice = when {
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "需要麦克风权限后才能录音。"
                 !asrClient.isReady() -> "离线识别服务正在预热，请稍候再按住 PTT。"
-                else -> "离线播报服务正在预热，请稍候再试。"
+                else -> "离线识别服务即将就绪，请稍候再按住 PTT。"
             }
             render()
             return
@@ -702,7 +715,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         speechTicket++
         player.stop()
         speaking = false
-        if (::screen.isInitialized) screen.setServiceState(if (recognizing) "DECODE" else if (recording) "LISTEN" else "IDLE", "IDLE")
+        setIdleStatus()
     }
 
     private fun setIdleStatus() {
@@ -710,9 +723,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val asr = when {
             recognizing -> "DECODE"
             recording -> "LISTEN"
+            !asrReady -> "WARM"
             else -> "IDLE"
         }
-        screen.setServiceState(asr, if (speaking) "SPEAK" else "IDLE")
+        val tts = when {
+            speaking -> "SPEAK"
+            !ttsReady -> "WARM"
+            else -> "IDLE"
+        }
+        screen.setServiceState(asr, tts)
         screen.refreshSystemStatus()
     }
 

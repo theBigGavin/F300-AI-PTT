@@ -43,7 +43,7 @@ Piper split-decoder streaming 候选仅存在于 debug 变体（`BuildConfig.PIP
 ## 低性能设备调度
 
 - F300 是四核 Cortex-A7 同构 CPU，不使用大小核假设。ASR 与 TTS 固定使用四个推理线程，避免系统空闲热插拔时 `availableProcessors()` 误报单核；普通 interactive 调度下已验证，无需长期锁定性能模式。
-- App 启动不再等待模型：`:asr`、`:tts` 在后台预热，界面立即进入对话；服务未就绪时按 PTT 只显示非阻塞提示。标点模型在 ASR 服务中后台预热。
+- App 启动不再等待模型：`:asr`、`:tts` 在后台预热，界面立即进入对话；预热期 ASR/TTS 徽标显示 `WARM`。ASR 一就绪（真机约 19 s）即可按住 PTT 录音，不必等 TTS（约 35 s）；TTS 未就绪时回复仍显示并等待其就绪后播报。ASR 未就绪时按 PTT 只显示非阻塞提示。标点模型在 ASR 服务中后台预热。
 - 离线 Paraformer 的实时预览覆盖从录音开始到当前的完整音频并自动换行滚动；松开 PTT 后仍对完整录音做最终识别。实时文字只在预览阶段计算，长录音的耗时会随音频长度增加。
 - 正式界面图标使用自绘 1-bit 像素图标（`TePixelIconView`/`TeIcons`）；旧 Material Icons Round 字体仅被旧 `VoiceUi`/`SettingsActivity` 遗留代码使用。设置与按键说明使用 TE 原生页面框架（`TeUiKit`/`TeKeyGuideActivity`）。
 - TE 圆角令牌：主卡片/气泡/输入区/录音文字卡 8dp，键帽/内部控件 6dp，极小标签 4dp；状态圆点保持圆形。旧 `AppShape`/`AppTheme` 的 Material 3 圆角与瓷韵白/星夜黑色板只属于旧 `VoiceUi` 遗留与历史测试，不再代表正式界面。
