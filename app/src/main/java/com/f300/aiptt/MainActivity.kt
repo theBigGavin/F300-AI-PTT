@@ -51,6 +51,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var recognizing = false
     private var sending = false
     private var speaking = false
+    private var lastSpeechText = ""
     private var newChatConfirming = false
     private var confirmDialog: AlertDialog? = null
     private var recordingStartedAt = 0L
@@ -475,6 +476,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     override fun onDelete() {
+        if (sending) {
+            notice = "正在等待回复，暂时不能修改草稿；回复到达后可继续编辑。"
+            render()
+            return
+        }
         if (!acceptAction()) return
         val before = screen.composerSnapshot()
         if (screen.deleteBackward()) {
@@ -486,6 +492,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     override fun onSend() {
+        if (sending) {
+            notice = "正在等待上一条回复，请稍候…"
+            render()
+            return
+        }
         if (!acceptAction()) return
         sendConfirmedDraft()
     }
@@ -521,6 +532,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     fun isEngineReadyForTest(): Boolean = engineReady
 
     fun isSpeakingForTest(): Boolean = speaking
+
+    fun speakForTest(text: String) { speak(text) }
+
+    fun lastRequestedSpeechForTest(): String = lastSpeechText
 
     fun isRecordingOverlayShowingForTest(): Boolean = ::recordingOverlay.isInitialized && recordingOverlay.isShowing()
 
@@ -583,6 +598,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         notice = ""
         if (agent == null && !config.testMode) AgentLinkTracker.markConnecting()
         else if (agent != null) AgentLinkTracker.markConnecting()
+        val targetName = agent?.name?.takeIf { it.isNotBlank() } ?: if (config.testMode) "本机测试" else "AI 接口"
+        notice = "正在发送给 $targetName，等待回复…"
         setIdleStatus()
         render()
         aiExecutor.execute {
@@ -635,7 +652,14 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     private fun speak(text: String) {
-        if (text.isBlank() || speaking) return
+        if (text.isBlank()) return
+        if (speaking) {
+            // A new reply arriving while the previous one is still playing replaces it instead of
+            // being silently dropped. Bump the ticket first so the old completion callback is ignored.
+            speechTicket++
+            player.stop()
+        }
+        lastSpeechText = text
         speaking = true
         val ticket = ++speechTicket
         setIdleStatus()

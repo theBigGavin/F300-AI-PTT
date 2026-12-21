@@ -20,6 +20,8 @@
 - **真实摄像头扫码 + 正式对话已通过**：用户用 F300 对准 DSH 弹窗二维码完成候选→指纹确认→绑定；`agents.xml`/`frpc.toml` mtime 18:17，DSH 新会话 18:17:58、18:18:24。随后在 release-signed 正式 App 中用语音提出两条真实问题（“你好”“你会什么技能”），DSH 返回 39 字/372 字真实回复；原生 A2UI 卡片渲染并自动播放，`Remote TTS reply finished`：短回复 chunks=6（约 10 s）、长回复 chunks=62（约 77 s，全程 18:17:59–18:19:41 约 102 s），TTS 回 IDLE。
 - **更新清单签名 + HTTPS（P1-2 安全）**：`UpdateSigning` 内置发布公钥（CN=F300 ShengTan Release，RSA-2048）；更新清单新增必需 `signature`（base64 RSA PKCS#1 v1.5 SHA-256），签名覆盖规范载荷 `f300-update-v1\nversionCode\nversionName\napkUrl\nsha256\nsize\nnotes`；未签名、错误密钥、任何字段篡改均拒绝。清单 URL 与解析后的 APK URL 必须 HTTPS，仅 `127.0.0.1`/`localhost`/`[::1]` 允许 HTTP。新增 `tools/release/sign_update_manifest.py`、README 与用真实发布密钥签名的示例 `deploy/update/update-manifest-0.4.0.example.json`；JVM 用内置生产公钥验证该示例。下载后的 size/sha256/包名/versionCode 校验保留。**未部署真实 HTTPS 更新源，OTA 端到端未测。**
 - **TTS 长回复超时策略**：`TtsTimeout.forText` 短回复保持 180 s 下限，按 `90 s + 350 ms/字符` 增长，上限 900 s（2038 字样本为 803 s，替代固定 180 s 截断）；`SpeechPlayer` 与 `TtsClient` 默认使用该策略。真实 372 字长回复约 102 s 完整播放结束。
+- **发送中反馈**：确认发送后立即在提示条显示“正在发送给 <Agent/本机测试>，等待回复…”，不再让用户面对最长 60 s 的无反馈等待；发送期间按 B/A 不再静默，而是提示“正在等待上一条回复，请稍候…”/“正在等待回复，暂时不能修改草稿…”。回复到达或失败后提示由正常渲染/错误提示替换。尚无“取消本次发送”按钮。
+- **播报中到达新回复不再丢语音**：`MainActivity.speak()` 原先在 `speaking==true` 时直接 return，导致上一条仍在朗读时新回复只显示不朗读。现检测到播报中则递增 `speechTicket` 并 `player.stop()` 取消旧播放，再以新 ticket 播报新回复；旧完成/错误回调因 ticket 不符被忽略。新增 release-signed 真机回归 `SpeechReplacementInstrumentedTest`（先播第一段，2.5 s 时注入第二段，断言 `lastRequestedSpeech` 被替换且新播报自然结束）**OK (1 test)**，89.49 s。
 - **历史集成入库**：TE 原生 UI、A2UI 渲染器、Camera1+ZXing、内嵌 ARMv7 frpc、DSH a2ui/1 Host 桥、Piper streaming 候选（默认 OFF）及证据已提交到 `origin/main`。
 
 ### 构建/发布
@@ -35,12 +37,12 @@
 
 | 产物 | 大小 | SHA-256 | 签名/调试 |
 |---|---:|---|---|
-| `F300-ShengTan-0.4.0-kiosk.apk` | 283.05 MB | `e354a8a911cd1cd1f7a5df0602b826056079e17a87ff66de709b2a4faacf1efc` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-standalone.apk` | 283.05 MB | `8e8fe601b59c97031b1b895c39e61d17e42d3790349fc225fa7d50542d40b316` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-release.apk` | 283.05 MB | `662c91999db9bfffb2b55a2bee3ed7b0ad295d46683ee654635c0ce1df2c6bba` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-debug.apk` | 426.73 MB | `1f729b2ab9501950dc6d64406a493068640179b0f305d0a9083b6dd97dc9afe5` | Android Debug / 可调试 |
-| `F300-ShengTan-0.4.0-debug-androidTest.apk` | 0.97 MB | `40c18666eb7638256895e88e8b73782ffb50fa70692e0975f7f5625e08fdd748` | Android Debug |
-| `F300-ShengTan-0.4.0-release-androidTest.apk` | 0.98 MB | `1abd9ecaeefe0e5b9f54456b2619a6a25aa811febaf6352ea27c56cfde5941dc` | Release（用于 release 目标 instrumentation） |
+| `F300-ShengTan-0.4.0-kiosk.apk` | 283.05 MB | `41f877d58768711f216aff837cfc6a79141649274fdbed4babbd7b4e9a39190e` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-standalone.apk` | 283.05 MB | `0e65d8693e37c9487f5264806f98c26476634e3a7cafcd839c7bf89371b5e808` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-release.apk` | 283.05 MB | `facbb61e481f8d5bc3698dd401433fe7bee93bbc52b2afa8e200292cb7260f49` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-debug.apk` | 426.73 MB | `e2fa2c224c5bd0fb8d07582cffda84db909ad634261023acc7269aa3098907bf` | Android Debug / 可调试 |
+| `F300-ShengTan-0.4.0-debug-androidTest.apk` | 0.97 MB | `8b9b508741020e4422189b537bda96a0d8e842f92fb48cae6f9dfe7b5794858f` | Android Debug |
+| `F300-ShengTan-0.4.0-release-androidTest.apk` | 0.99 MB | `d806ac3eb85e63ad4511a461d32d64d5b53c7b3ec3ec3d07a42569d5584e2276` | Release（用于 release 目标 instrumentation） |
 
 产物位于 `dist/F300-ShengTan-0.4.0/`（被 gitignore，本地分发目录），含 `SHA256SUMS.txt`。旧 `dist/` 0.2.x 包保留仅作历史，不是 0.4.0 交付物。
 
@@ -65,12 +67,13 @@
   - 注意：release 构建不可 `run-as`；以上 release 验证通过 release-signed instrumentation、UI 自动化、logcat、root 文件检查与 APK 哈希完成。Round 4 结束时设备安装的 release kiosk 哈希已核对为 `aec92d6d…b1c2c1fa`，与当时 dist kiosk 一致；Round 5 升级后的哈希见下条。
   - Round 5 更新（Keystore vault）：同一 release 密钥 `adb install -r` 原地升级（`lastUpdateTime=2026-12-21 17:31:34`），base.apk 拉回 SHA-256 `16fca7e5…e46a1f2` 与当前 dist kiosk 一致；Kiosk `LOCKED`、Device Owner、DSH-LOCAL 绑定、frpc visitor、三进程均保留；主界面仍显示真实 A2UI 回复卡。`agents.xml` 从 867 B `state_json` 迁移为 809 B `state_enc`，raw 文件中 frpsToken/secretKey/apiToken/bridge token 明文均为 `False`。`AgentVaultInstrumentedTest` 在 release-signed 目标 **OK (1 test)**，4.22 s（测试使用独立 `agents_vault_test` prefs 与测试别名，不触碰真实绑定；AES-GCM 往返、迁移、密文不含明文、密文 >80 字符均通过）。升级后 `TtsCancellationInstrumentedTest` / `TeAgentE2EInstrumentedTest` 未重复运行（改动仅在 Agent 持久化层；绑定恢复、frpc 连接、UI 卡与隧道运行已实测）。
   - Round 6–8 更新（updater 验签 / TTS 超时 / DSH 配对 UI / 扫码比例 / 真实扫码对话）：同一 release 密钥 `adb install -r` 升级至 `lastUpdateTime=2026-12-21 18:15:52`；设备 base.apk 拉回 SHA-256 `e354a8a9…4cf1efc` 与当前 dist kiosk 一致；Kiosk `LOCKED`、Device Owner、DSH-LOCAL 绑定（`agents.xml` 仍仅 `state_enc`）、三进程与 frpc visitor 保留。DSH 侧 `dsh-shengtan-a2ui-bridge` v1.1.0：bridge **12/12**、JVM **30/120**；DSH 模态实测居中、QR 图片加载成功、指纹 `3A19 AB44 D987 3BFD`、有效期约 6 天 23 小时。真实用户测试见上文本版内容；证据 `round8-main-dsh-reply.{xml,png}`、`.cache/conversation-r8.xml`（本地）。
+  - Round 9 更新（发送反馈 / 播报中替换）：同一 release 密钥 `adb install -r` 升级至 `lastUpdateTime=2026-12-21 18:31:38`；设备 base.apk 拉回 SHA-256 `41f877d5…a39190e` 与当前 dist kiosk 一致；Kiosk `LOCKED`、Device Owner、DSH-LOCAL 绑定、三进程与 frpc 恢复。`SpeechReplacementInstrumentedTest` 在 release-signed 目标 **OK (1 test)**，89.49 s；测试后恢复 `kiosk_enabled=true` 并确认 Kiosk LOCKED。发送中提示条逻辑随该构建上线；未单独做长延迟仪器断言（真实 DSH 回复期间会显示“正在发送给 DSH 桌面 Agent，等待回复…”）。
 
 ## 4. 仍未解决（不能称生产就绪）
 
 - **安全**：二维码仍携带长期共享 `frpsToken`+`secretKey` 与 `apiToken`（短 TTL 仅限制二维码，扫码后长期有效；无一次性兑换/nonce/签名/撤销）；frpc 仍仅 `transport.tls.enable=true`、无受信 CA/证书钉扎（实测公网 frps 使用自签且无 SAN 的随机证书，无法直接通过标准校验，需要 frps 侧换稳定证书/私有 CA）；`agents.xml` 已由 Keystore AES-GCM 加密，但运行中的 `no_backup/frp/frpc.toml` 仍为明文（0600，停止/重载时删除）、`conversation.xml` 与 DSH 会话日志仍明文；DSH 桥已支持可选 Bearer + Host/Origin 防护，但桥本身仍无 TLS；DSH 配对 UI 的 `pairingConfigPath` 仍需运维在 profile 中配置，尚无 DSH 内置的凭据输入/轮换向导；`config.json` 首次外部导入窗口仍在（导入后私有化）；Kiosk 退出无鉴权；生产签名密钥保管仍为本地文件；更新清单签名/HTTPS 已实现但无真实 HTTPS 更新源/OTA 端到端验证，旧版 App 不验签。
 - **Agent 链路**：真实摄像头扫码→确认→正式 App 对话→A2UI→自动 TTS 已通过（用户用 DSH 弹窗二维码实测；`chunks=62` 长回复完整播完）；staged 邀请→frpc→DSH→TTS→重播 E2E 仍保留为自动化回归。DSH 单轮、丢 systemPrompt、仅 `VoiceReply`；客户端 60s vs 桥 120s 超时错配仍存（本轮只把 TTS 自身超时改为按长度扩展）；A2UI 跨轮 update/delete、ChoicePicker/Button、`playing/duration` 写回仍待修；`apiToken` 当前是静态长期 token（需一次性/可撤销/轮换）。
-- **体验/可靠性**：TTS 180 s 截断已改为长度自适应（上限 900 s；真实 372 字 102 s 完成），但 >900 s 超长文本/卡死仍会超时；filler/pacing 仅纯中文且无开关/无测试；冷启动约 38 s 且预热期徽标 IDLE；触控目标/对比度/TalkBack/大字体/长草稿；发送中无反馈、播报中发送丢新回复语音；生产路径无热保护；能效/全应用长稳/目标 F300 品牌整机验证缺失；长回复（372 字）TTS 全程约 102 s，实时感仍需评估。
+- **体验/可靠性**：TTS 180 s 截断已改为长度自适应（上限 900 s；真实 372 字 102 s 完成），但 >900 s 超长文本/卡死仍会超时；filler/pacing 仅纯中文且无开关/无测试；冷启动约 38 s 且预热期徽标 IDLE；触控目标/对比度/TalkBack/大字体/长草稿；发送中已有提示条但**无取消发送/进度/预计等待**，播报中到达新回复已改为替换旧播报（仍无独立中断新回复播报的物理键，仅重播/操作会停止）；生产路径无热保护；能效/全应用长稳/目标 F300 品牌整机验证缺失；长回复（372 字）TTS 全程约 102 s，实时感仍需评估。
 - **工程**：release-signed kiosk 已通过 TTS 取消回归 2/2、AgentVault 1/1、Agent E2E 1/1 与真实扫码对话；`standalone`/`release` 尚未单独真机回归；ASR/实体麦克风、重启/长稳、Kiosk 退出/设置全路径未完整验收；旧 `MainActivityInstrumentedTest`/`KioskInstrumentedTest` 仍针对旧 UI；CI/干净克隆可复现构建仍缺；第三方许可/README 仍有历史残留待清理（qrcode-generator MIT 已 vendored 到插件并保留版权头）。
 
 ## 5. 升级/部署注意
