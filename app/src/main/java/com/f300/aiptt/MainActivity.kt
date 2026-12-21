@@ -329,13 +329,16 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
         if (speaking) stopSpeaking()
         newChatConfirming = true
-        confirmDialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("开始新对话？")
             .setMessage("现有对话记录与 A2UI 卡片会被清空，下方草稿也会一并放弃。语音模型不受影响。")
             .setPositiveButton("确认新建") { _, _ -> confirmNewChat() }
             .setNegativeButton("保留当前对话") { _, _ -> cancelNewChat() }
             .setOnCancelListener { cancelNewChat() }
-            .show()
+            .create()
+        confirmDialog = dialog
+        dialog.show()
+        TeDialogs.scale(dialog, this)
     }
 
     private fun confirmNewChat() {
