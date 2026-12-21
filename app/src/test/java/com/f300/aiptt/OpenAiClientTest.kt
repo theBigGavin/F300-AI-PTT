@@ -4,9 +4,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class OpenAiClientTest {
     @Test
@@ -103,6 +106,55 @@ class OpenAiClientTest {
                 assertTrue(error.message.orEmpty().contains("测试鉴权失败"))
             }
         } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun defaultReadTimeoutOutlastsBridgeBudget() {
+        // DSH bridge default timeoutMs is 120 s; the app must wait slightly longer to receive its
+        // structured 504 instead of disconnecting first at 60 s.
+        assertTrue(OpenAiClient.DEFAULT_READ_TIMEOUT_MS >= 120_000 + 10_000)
+        assertTrue(OpenAiClient.DEFAULT_READ_TIMEOUT_MS > 60_000)
+    }
+
+    @Test
+    fun cancelUnblocksSlowInFlightRequestAndPropagatesFailure() {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"content":"慢回答"}}]}""")
+                // Long enough to block a normal read, short enough that MockWebServer.shutdown()
+                // can reap its delayed response thread within its 5 s wait after the client cancels.
+                .setBodyDelay(3, TimeUnit.SECONDS),
+        )
+        server.start()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val config = AppConfig(
+                baseUrl = server.url("/v1").toString().trimEnd('/'),
+                apiKey = "test-secret",
+                model = "test-model",
+            )
+            val client = OpenAiClient(readTimeoutMs = 130_000)
+            val future = executor.submit<Throwable?> {
+                try {
+                    client.chat(config, emptyList(), "慢请求")
+                    null
+                } catch (error: Throwable) {
+                    error
+                }
+            }
+            assertNotNull("request should reach the server", server.takeRequest(3, TimeUnit.SECONDS))
+            Thread.sleep(150)
+            val started = System.nanoTime()
+            client.cancel()
+            val error = future.get(3, TimeUnit.SECONDS)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            assertNotNull("cancel must make the blocked chat() fail rather than return a reply", error)
+            assertTrue("cancel took ${elapsedMs}ms", elapsedMs < 2_000)
+        } finally {
+            executor.shutdownNow()
             server.shutdown()
         }
     }

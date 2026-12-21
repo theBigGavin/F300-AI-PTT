@@ -477,7 +477,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onDelete() {
         if (sending) {
-            notice = "正在等待回复，暂时不能修改草稿；回复到达后可继续编辑。"
+            notice = "正在等待回复，暂时不能修改草稿；可按 B 取消发送，或等回复到达后继续编辑。"
             render()
             return
         }
@@ -493,8 +493,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onSend() {
         if (sending) {
-            notice = "正在等待上一条回复，请稍候…"
-            render()
+            cancelPendingSend()
             return
         }
         if (!acceptAction()) return
@@ -582,6 +581,18 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     // ---------- sending / offline playback ----------
 
+    /** B during an in-flight AI turn cancels it; the draft was not cleared yet and is preserved. */
+    private fun cancelPendingSend() {
+        if (!sending) return
+        aiClient.cancel()
+        requestTicket++
+        sending = false
+        if (::config.isInitialized) AgentLinkTracker.markIdle()
+        notice = "已取消发送，草稿已保留；可修改后再按 B 发送。"
+        setIdleStatus()
+        render()
+    }
+
     private fun sendConfirmedDraft() {
         val text = screen.composerSnapshot().text.trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
@@ -599,7 +610,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (agent == null && !config.testMode) AgentLinkTracker.markConnecting()
         else if (agent != null) AgentLinkTracker.markConnecting()
         val targetName = agent?.name?.takeIf { it.isNotBlank() } ?: if (config.testMode) "本机测试" else "AI 接口"
-        notice = "正在发送给 $targetName，等待回复…"
+        notice = "正在发送给 $targetName，等待回复…（再按 B 取消）"
         setIdleStatus()
         render()
         aiExecutor.execute {

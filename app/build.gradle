@@ -139,6 +139,9 @@ android {
 
 dependencies {
     implementation 'com.google.zxing:core:3.5.3'
+    // Real cancellable HTTP for AI turns (HttpURLConnection.disconnect() does not reliably
+    // interrupt a blocked read). MockWebServer already uses the same OkHttp 4.12 line in tests.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'

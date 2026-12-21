@@ -1,16 +1,36 @@
 package com.f300.aiptt
 
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 
-class OpenAiClient {
-    @Volatile private var activeConnection: HttpURLConnection? = null
+/**
+ * OpenAI-compatible chat client for direct API mode and the bound DSH Agent. OkHttp is used so
+ * an in-flight turn can be really cancelled (closing the socket and unblocking the reader);
+ * HttpURLConnection.disconnect() alone does not reliably interrupt a blocked read.
+ */
+class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
+    @Volatile private var activeCall: Call? = null
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        // Must exceed the DSH bridge's default 120 s budget so a bridge-side 504/error reaches
+        // the app; the user can also cancel sooner with B (see MainActivity.cancelPendingSend).
+        .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
 
     fun cancel() {
-        activeConnection?.disconnect()
+        val call = activeCall
+        activeCall = null
+        try { call?.cancel() } catch (_: Throwable) {}
     }
 
     fun chat(config: AppConfig, history: List<ChatMessage>, userText: String): String {
@@ -38,33 +58,34 @@ class OpenAiClient {
             })
             .toString()
 
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
-        activeConnection = connection
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer ${config.apiKey}")
+            .post(body.toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+            .build()
+        val call = client.newCall(request)
+        activeCall = call
         try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 60_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                val detail = try {
-                    JSONObject(response).optJSONObject("error")?.optString("message").orEmpty()
-                } catch (_: Exception) { "" }
-                throw IOException("AI 接口返回 HTTP $code${if (detail.isBlank()) "" else "：$detail"}")
+            call.execute().use { response ->
+                val code = response.code
+                val responseText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val detail = try {
+                        JSONObject(responseText).optJSONObject("error")?.optString("message").orEmpty()
+                    } catch (_: Exception) { "" }
+                    throw IOException("AI 接口返回 HTTP $code${if (detail.isBlank()) "" else "：$detail"}")
+                }
+                return parseResponse(responseText)
             }
-            return parseResponse(response)
         } finally {
-            activeConnection = null
-            connection.disconnect()
+            if (activeCall === call) activeCall = null
         }
     }
 
     companion object {
+        const val DEFAULT_READ_TIMEOUT_MS = 130_000
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
         @JvmStatic
         fun parseResponse(response: String): String {
             val message = JSONObject(response)
