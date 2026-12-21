@@ -157,6 +157,7 @@ window.__ModuleLoader__.load({
       const [setupBusy, setSetupBusy] = useState(false);
       const [setupError, setSetupError] = useState('');
       const [showToken, setShowToken] = useState(false);
+      const [rotateToken, setRotateToken] = useState(false);
       const [setup, setSetup] = useState({
         agentId: 'DSH-LOCAL', name: 'DSH 桌面 Agent', serverName: '',
         frpsAddr: '', frpsPort: '7000', frpsToken: '', bindPort: '18102',
@@ -225,7 +226,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({
               agentId: setup.agentId.trim(), name: setup.name.trim(), serverName: setup.serverName.trim(),
               frpsAddr: setup.frpsAddr.trim(), frpsPort: Number(setup.frpsPort), frpsToken: setup.frpsToken,
-              bindPort: Number(setup.bindPort),
+              bindPort: Number(setup.bindPort), rotateApiToken: rotateToken,
             }),
           });
           let body = null;
@@ -237,6 +238,7 @@ window.__ModuleLoader__.load({
           }
           setSetupOpen(false);
           setShowToken(false);
+          setRotateToken(false);
           setSetup((previous) => ({ ...previous, frpsToken: '' }));
           await load();
         } catch (err) {
@@ -244,7 +246,7 @@ window.__ModuleLoader__.load({
         } finally {
           setSetupBusy(false);
         }
-      }, [setup, setupBusy, load]);
+      }, [setup, setupBusy, rotateToken, load]);
 
       const close = useCallback(() => {
         abortRef.current?.abort?.();
@@ -260,6 +262,7 @@ window.__ModuleLoader__.load({
           setSetupError('');
           setSetupOpen(false);
           setShowToken(false);
+          setRotateToken(false);
           load();
         } else {
           abortRef.current?.abort?.();
@@ -317,7 +320,19 @@ window.__ModuleLoader__.load({
 
       const remaining = data && data.expiresAt ? data.expiresAt - now : 0;
       const expired = data && data.expiresAt ? remaining <= 0 : false;
-      const showSetup = setupOpen && !data;
+      const showSetup = setupOpen;
+      const startReconfigure = () => {
+        if (data) {
+          setSetup({
+            agentId: data.agentId || '', name: data.name || '', serverName: data.serverName || '',
+            frpsAddr: data.frpsAddr || '', frpsPort: String(data.frpsPort != null ? data.frpsPort : 7000),
+            frpsToken: '', bindPort: String(data.bindPort != null ? data.bindPort : 18102),
+          });
+        }
+        setRotateToken(false);
+        setSetupError('');
+        setSetupOpen(true);
+      };
       const field = (id, label, key, options = {}) => h('label', { style: styles.field, htmlFor: `shengtan-setup-${id}` },
         h('span', { style: styles.fieldLabel }, label),
         h('input', {
@@ -350,7 +365,7 @@ window.__ModuleLoader__.load({
         h('div', null, error),
       ) : null,
       showSetup ? h('form', { style: styles.form, onSubmit: submitSetup, noValidate: true, 'data-testid': 'shengtan-pairing-setup-form' },
-        h('p', { style: { ...styles.sub, margin: '0' } }, '首次使用：填写本机 Agent 与 frps 连接信息，保存后自动生成配对二维码。'),
+        h('p', { style: { ...styles.sub, margin: '0' } }, data ? '修改本机配对信息：保存后会轮换 secretKey 并刷新二维码；已配对手机通常需重新扫码。' : '首次使用：填写本机 Agent 与 frps 连接信息，保存后自动生成配对二维码。'),
         field('name', 'Agent 名称 *', 'name', { required: true, placeholder: '例如：DSH 桌面 Agent' }),
         field('agent-id', 'Agent ID *', 'agentId', { required: true, placeholder: '例如：DSH-LOCAL', hint: '显示在声谈 Agents 页，仅字母、数字、点、短横线、下划线，最长 64 字符。' }),
         field('server-name', 'frpc 代理名（可选）', 'serverName', { placeholder: '默认同 Agent ID 小写', hint: '必须与 Agent 侧 frpc 配置中的代理名一致。' }),
@@ -376,17 +391,29 @@ window.__ModuleLoader__.load({
           h('span', { style: styles.fieldHint }, '仅保存在本机配对文件（0600）；默认隐藏输入内容。'),
         ),
         field('bind-port', '本机回连端口 *', 'bindPort', { required: true, inputMode: 'numeric', placeholder: '18102', hint: '声谈经隧道回连本机的端口，默认 18102。' }),
+        h('label', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '12px', lineHeight: 1.5, cursor: 'pointer' }, htmlFor: 'shengtan-setup-rotate' },
+          h('input', {
+            id: 'shengtan-setup-rotate', type: 'checkbox', checked: rotateToken,
+            onChange: (event) => setRotateToken(Boolean(event.target.checked)),
+            'data-testid': 'shengtan-setup-rotate', 'aria-describedby': 'shengtan-setup-rotate-hint',
+            style: { flex: '0 0 auto', width: '18px', height: '18px', marginTop: '1px', accentColor: C.accent },
+          }),
+          h('span', null,
+            h('span', { style: styles.fieldLabel }, '轮换 API token（撤销已配对设备）'),
+            h('span', { id: 'shengtan-setup-rotate-hint', style: styles.fieldHint }, '勾选后生成新 token：旧手机立即无法访问本桥，需重新扫码；不勾选则保留现有 token。'),
+          ),
+        ),
         setupError ? h('div', { style: styles.error, role: 'alert', 'data-testid': 'shengtan-pairing-setup-error' },
           h('div', { style: { fontWeight: 700, marginBottom: '4px' } }, '无法保存配对设置'),
           h('div', null, setupError),
         ) : null,
-        h('p', { style: styles.note }, '保存时 Host 会连接 frps 读取 TLS 证书指纹（约数秒），并写入本机配对文件（0600）。Agent 侧 frpc 仍需自行保持运行，代理名与上方一致并指向本机 DSH 桥；重新保存会轮换 secretKey，已配对设备需重新扫码（apiToken 保留）。'),
+        h('p', { style: styles.note }, '保存时 Host 会连接 frps 读取 TLS 证书指纹（约数秒），并写入本机配对文件（0600）。Agent 侧 frpc 仍需自行保持运行，代理名与上方一致并指向本机 DSH 桥；重新保存会轮换 secretKey；apiToken 默认保留，勾选「轮换 API token」会立即撤销旧 token。'),
         h('div', { style: { ...styles.actions, marginTop: '4px' } },
-          h('button', { type: 'button', style: styles.secondary, onClick: close, disabled: setupBusy }, '取消'),
+          h('button', { type: 'button', style: styles.secondary, onClick: () => { if (data) { setSetupOpen(false); setSetupError(''); } else { close(); } }, disabled: setupBusy }, data ? '返回二维码' : '取消'),
           h('button', { type: 'submit', style: styles.primary, disabled: setupBusy, 'data-testid': 'shengtan-pairing-setup-submit' }, setupBusy ? '保存并生成二维码…' : '保存并生成二维码'),
         ),
       ) : null,
-      data ? h(React.Fragment, null,
+      data && !showSetup ? h(React.Fragment, null,
         h('div', { style: styles.agentRow },
           h('span', { style: styles.agentName }, data.name || data.agentId),
           h('span', { style: styles.chip, 'data-testid': 'shengtan-pairing-agent' }, data.agentId),
@@ -408,7 +435,8 @@ window.__ModuleLoader__.load({
         h('p', { style: styles.note }, '二维码含本机配对凭据，仅用于本机声谈；请勿截图外传。二维码过期后点「刷新二维码」重新生成（frpc 与 DSH 桥需保持运行）。'),
       ) : null,
       !showSetup ? h('div', { style: { ...styles.actions, marginTop: data || error ? '12px' : '18px' } },
-        error && !data ? h('button', { type: 'button', style: styles.secondary, onClick: () => { setSetupError(''); setSetupOpen(true); }, 'data-testid': 'shengtan-pairing-reconfigure' }, '重新配置') : null,
+        error && !data ? h('button', { type: 'button', style: styles.secondary, onClick: startReconfigure, 'data-testid': 'shengtan-pairing-reconfigure' }, '重新配置') : null,
+        data ? h('button', { type: 'button', style: styles.secondary, onClick: startReconfigure, 'data-testid': 'shengtan-pairing-reconfigure' }, '重新配置 / 轮换') : null,
         h('button', { type: 'button', style: styles.secondary, onClick: load, disabled: loading }, loading ? '生成中…' : '刷新二维码'),
         h('button', { type: 'button', style: styles.primary, onClick: close }, '完成'),
       ) : null,

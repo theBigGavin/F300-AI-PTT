@@ -785,6 +785,102 @@ await test('pairing setup route writes credentials 0600-equivalent and generated
   return { setupAuth: 'required', evilOrigin: 403, invalid: 400, generatedTokenProtectsChat: true, apiTokenPreservedOnResave: true };
 });
 
+await test('pairing setup seeds authToken once and rotateApiToken revokes old Bearer clients', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-rotate-'));
+  const pairingPath = path.join(dir, 'pairing.json');
+  const oldToken = 'f300-existing-profile-token-0123456789abcdef';
+  const bridge = await startBridge({
+    webServer: true,
+    config: { authToken: oldToken, pairingConfigPath: pairingPath },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '轮换测试回复' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  let setupServer;
+  try {
+    const route = bridge.state.routes.get('/shengtan/pairing/setup');
+    setupServer = http.createServer((req, res) => route.handler(req, res));
+    await new Promise((resolve) => setupServer.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${setupServer.address().port}`;
+    const valid = {
+      agentId: 'rotate-agent', name: 'Rotate Agent', serverName: 'rotate-proxy',
+      frpsAddr: '127.0.0.1', frpsPort: '7000', frpsToken: 'unit-frps-token-123',
+      bindPort: '18124', fingerprint: 'CD'.repeat(32),
+    };
+    const setup = async (extra = {}) => {
+      const response = await fetch(`${base}/shengtan/pairing/setup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ ...valid, ...extra }),
+      });
+      const text = await response.text();
+      return { status: response.status, text, json: JSON.parse(text) };
+    };
+    const chat = async (token) => postChat(bridge.url, { messages: [{ role: 'user', content: 'hi' }] }, { headers: { Authorization: `Bearer ${token}` } });
+
+    // First save on an existing profile: pairing file is seeded with the same token, old phones keep working.
+    const seeded = await setup();
+    assert.equal(seeded.status, 200, seeded.text);
+    assert.equal(seeded.json.authMode, 'profile');
+    assert.equal(seeded.json.tokenRotated, false);
+    const record1 = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record1.apiToken, oldToken);
+    assert.ok((await (await fetch(`${bridge.url}/pairing/invite`)).json()).pairingUri.includes(`apiToken=${oldToken}`));
+    const beforeRotate = await chat(oldToken);
+    assert.equal(beforeRotate.status, 200, beforeRotate.text);
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'seeded token chat disposed');
+
+    // Explicit rotation immediately revokes the old profile token; the new one is only in the pairing file/QR.
+    const rotated = await setup({ rotateApiToken: true, name: 'Rotate Agent 2' });
+    assert.equal(rotated.status, 200, rotated.text);
+    assert.equal(rotated.json.authMode, 'pairing-file');
+    assert.equal(rotated.json.tokenRotated, true);
+    assert.ok(!rotated.text.includes('apiToken'));
+    const record2 = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record2.apiToken.length, 64);
+    assert.notEqual(record2.apiToken, oldToken);
+    assert.notEqual(record2.secretKey, record1.secretKey);
+    assert.equal(record2.name, 'Rotate Agent 2');
+    const invite2 = await (await fetch(`${bridge.url}/pairing/invite`)).json();
+    assert.ok(invite2.pairingUri.includes(`apiToken=${record2.apiToken}`));
+    assert.ok(!invite2.pairingUri.includes(oldToken));
+    const revoked = await chat(oldToken);
+    assert.equal(revoked.status, 401, revoked.text);
+    const rotatedOk = await chat(record2.apiToken);
+    assert.equal(rotatedOk.status, 200, rotatedOk.text);
+    await waitFor(() => bridge.state.disposedSessions.length === 2, 'rotated token chat disposed');
+
+    // Saving again without rotate keeps the rotated token; another rotate changes it again.
+    const again = await setup({ name: 'Rotate Agent 3' });
+    assert.equal(again.status, 200, again.text);
+    assert.equal(again.json.tokenRotated, false);
+    const record3 = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record3.apiToken, record2.apiToken);
+    const rotatedTwice = await setup({ rotateApiToken: true });
+    assert.equal(rotatedTwice.status, 200, rotatedTwice.text);
+    const record4 = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record4.apiToken.length, 64);
+    assert.notEqual(record4.apiToken, record2.apiToken);
+    assert.equal((await chat(record2.apiToken)).status, 401);
+  } finally {
+    if (setupServer) await new Promise((resolve) => setupServer.close(resolve));
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { seededOldToken: true, oldTokenAfterRotate: 401, newTokenAfterRotate: 200, rotateTwiceChangesToken: true };
+});
+
 // ---------------------------------------------------------------------------
 const passed = results.filter((result) => result.ok).length;
 const report = { schema: 'dsh-shengtan-a2ui-bridge/unit-evidence/1', testedAt: new Date().toISOString(), runtime: process.version, kind: 'in-process mock DSH services (no model calls)', total: results.length, passed, failed: results.length - passed, results };

@@ -706,10 +706,12 @@ export async function apply(ctx, rawConfig) {
   }
 
   function effectiveAuthToken() {
-    if (config.authToken !== '') return config.authToken;
+    // A token in the pairing file is the active credential. Setup seeds it from authToken on
+    // first run (so existing phones keep working) and can rotate it to revoke old pairings.
     const cfg = readPairingFileObject();
     const token = cfg && typeof cfg.apiToken === 'string' ? cfg.apiToken.trim() : '';
-    return token.length >= 24 ? token : '';
+    if (token.length >= 24) return token;
+    return config.authToken;
   }
 
   function requireBearer(req) {
@@ -787,7 +789,8 @@ export async function apply(ctx, rawConfig) {
     if (!apiBasePath.startsWith('/') || apiBasePath.length > 64) throw pairingError('pairing_config_invalid', '配对配置无效：apiBasePath');
     const ttlSeconds = requirePairingInt(cfg, 'ttlSeconds', 60, 604800, 900);
     const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
-    const apiToken = config.authToken !== '' ? config.authToken : (typeof cfg.apiToken === 'string' ? cfg.apiToken.trim() : '');
+    const fileToken = typeof cfg.apiToken === 'string' ? cfg.apiToken.trim() : '';
+    const apiToken = fileToken.length >= 24 ? fileToken : config.authToken;
     if (apiToken.length < 24 || apiToken.length > 256) {
       throw pairingError('pairing_config_invalid', '配对配置无效：缺少至少 24 位的 apiToken（或桥接 authToken）。');
     }
@@ -1027,16 +1030,20 @@ async function servePairingSetupRoute(req, res) {
 
     const pathToWrite = pairingFilePath();
     const existing = readPairingFileObject();
-    const apiToken = config.authToken !== ''
-      ? ''
-      : (existing && typeof existing.apiToken === 'string' && existing.apiToken.trim().length >= 24
-        ? existing.apiToken.trim()
-        : randomBytes(32).toString('hex'));
+    const rotateApiToken = body.rotateApiToken === true;
+    const existingToken = existing && typeof existing.apiToken === 'string' && existing.apiToken.trim().length >= 24
+      ? existing.apiToken.trim() : '';
+    // First save on an existing profile seeds the pairing file with authToken so already-paired
+    // phones keep working; an explicit rotate (or a fresh install with no authToken) generates a
+    // new 64-hex token, which immediately revokes old Bearer clients.
+    const apiToken = rotateApiToken
+      ? randomBytes(32).toString('hex')
+      : (existingToken !== '' ? existingToken : (config.authToken !== '' ? config.authToken : randomBytes(32).toString('hex')));
     const record = {
       v: 1, agentId, name, serverName,
       secretKey: randomBytes(32).toString('hex'),
       bindPort, frpsAddr, frpsPort, frpsToken, fingerprint, ttlSeconds,
-      ...(apiToken !== '' ? { apiToken } : {}),
+      apiToken,
     };
     try {
       mkdirSync(dirname(pathToWrite), { recursive: true, mode: 0o700 });
@@ -1049,10 +1056,11 @@ async function servePairingSetupRoute(req, res) {
       throw new BridgeError(500, 'pairing_setup_failed', '无法写入配对配置文件；请检查配置路径权限。', 'server_error');
     }
     const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
-    logInfo(`pairing setup saved agent=${agentId} frps=${frpsAddr}:${frpsPort} auth=${config.authToken !== '' ? 'profile' : 'pairing-file'}`);
+    logInfo(`pairing setup saved agent=${agentId} frps=${frpsAddr}:${frpsPort} auth=${config.authToken !== '' && !rotateApiToken ? 'profile' : 'pairing-file'} rotated=${rotateApiToken}`);
     sendJson(res, 200, {
       status: 'ok', agentId, name, serverName, bindPort, frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds,
-      authMode: config.authToken !== '' ? 'profile' : 'pairing-file',
+      authMode: config.authToken !== '' && !rotateApiToken ? 'profile' : 'pairing-file',
+      tokenRotated: rotateApiToken,
     }, { 'Cache-Control': 'no-store' });
   } catch (error) {
     const bridge = error instanceof BridgeError
