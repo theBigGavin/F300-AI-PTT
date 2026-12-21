@@ -190,3 +190,9 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - `build_release.ps1` 首次：`BUILD SUCCESSFUL in 2m40s`、bridge 16/16、gate 43/43；debug 旧增量 `e3816db9…`（448,073,686 B）经 `gradlew :app:packageDebug --rerun-tasks`（39 tasks，1m）归一为 `de521210…`（447,696,645 B）；测试 APK 保持 `3b8ccb87…`/`80de6750…`；再次刷新 `BUILD SUCCESSFUL in 4s`、gate 43/43。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 26s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=362.6s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据：`round47-clean-clone-pass.log`、`round47-clean-clone-build.log`、`round47-clean-clone-gate.json`、`round47-subpage-fontscale.json`。
 - 六项：kiosk `bf84dc30…`、standalone `56d6756c…`、release `a4dce101…`、debug `de521210…`、debugTest `3b8ccb87…`、release-signed test `80de6750…`；设备运行 kiosk `bf84dc30…`（04:32:52 安装，0.4.0/34）。
+
+### Round 48 验证（HEAD `85aaefd02608fff6ae3b9cfe21c3d03201009907`，官方 build 34，2026-12-22 05:35–06:10）
+
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 2m39s`、bridge 16/16、gate 43/43；debug 旧增量 `a80b9198…`（448,073,958 B）经 `gradlew :app:packageDebug --rerun-tasks`（39 tasks，1m1s）归一为 `fb3fce3d…`（447,696,645 B）；测试 APK 保持 `3b8ccb87…`/`80de6750…`；再次刷新 `BUILD SUCCESSFUL in 5s`、gate 43/43。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 21s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=357.7s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据：`round48-clean-clone-pass.log`、`round48-clean-clone-build.log`、`round48-clean-clone-gate.json`、`round48-scan-fontscale.json`。
+- 六项：kiosk `4a09d6c7…`、standalone `e61a65d7…`、release `2c81b739…`、debug `fb3fce3d…`、debugTest `3b8ccb87…`、release-signed test `80de6750…`；设备运行 kiosk `4a09d6c7…`（04:52:37 安装，0.4.0/34）。
