@@ -170,6 +170,7 @@ class TeAgentsActivity : Activity() {
             on -> "在线 · 本地隧道已打开"
             tunnelPhase == "RUNNING" -> "等待对端在线 · frpc 已登录"
             tunnelPhase == "STARTING" -> "连接中 · $tunnelDetail"
+            tunnelPhase == "RESTARTING" -> "重连中 · $tunnelDetail"
             tunnelPhase == "ERROR" -> "离线 · $tunnelDetail"
             else -> "离线 · 内置 frpc 尚未启动"
         }

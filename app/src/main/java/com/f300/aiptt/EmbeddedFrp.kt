@@ -7,6 +7,9 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -14,10 +17,15 @@ import java.util.concurrent.atomic.AtomicReference
  * supervised here. It is a visitor-only client: the app never exposes an inbound proxy.
  */
 internal class EmbeddedFrp(private val context: Context) {
-    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "f300-frp-control").apply { isDaemon = true } }
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "f300-frp-control").apply { isDaemon = true } }
     private val state = AtomicReference(FrpState())
     @Volatile private var process: Process? = null
     @Volatile private var stopping = false
+    @Volatile private var desiredSettings: FrpClientSettings? = null
+    @Volatile private var desiredAgents: List<BoundFrpAgent> = emptyList()
+    @Volatile private var runToken = 0L
+    @Volatile private var restartAttempt = 0
+    @Volatile private var pendingRestart: ScheduledFuture<*>? = null
 
     data class FrpState(
         val phase: String = "STOPPED",
@@ -33,31 +41,12 @@ internal class EmbeddedFrp(private val context: Context) {
     } == true
 
     fun start(settings: FrpClientSettings, agents: List<BoundFrpAgent>) {
+        desiredSettings = settings
+        desiredAgents = agents
+        restartAttempt = 0
         executor.execute {
-            try {
-                stopInternal()
-                state.set(FrpState("STARTING", "准备内置 frpc"))
-                val dir = File(context.noBackupFilesDir, "frp").apply { mkdirs() }
-                val binary = File(dir, "frpc")
-                installBinary(binary)
-                val config = File(dir, "frpc.toml")
-                config.writeText(FrpConfigBuilder.build(settings, agents), Charsets.UTF_8)
-                config.setReadable(false, false)
-                config.setReadable(true, true)
-                config.setWritable(false, false)
-                config.setWritable(true, true)
-                stopping = false
-                val started = ProcessBuilder(binary.absolutePath, "-c", config.absolutePath)
-                    .directory(dir)
-                    .redirectErrorStream(true)
-                    .start()
-                process = started
-                state.set(FrpState("STARTING", "连接 frps · ${agents.size} 个 visitor", pid = pidOf(started)))
-                Thread({ readLogs(started) }, "f300-frpc-log").apply { isDaemon = true }.start()
-            } catch (error: Throwable) {
-                deleteConfig()
-                state.set(FrpState("ERROR", "内置 frpc 启动失败：${error.message ?: error.javaClass.simpleName}"))
-            }
+            stopping = false
+            launch(settings, agents)
         }
     }
 
@@ -66,6 +55,9 @@ internal class EmbeddedFrp(private val context: Context) {
 
     fun stop() {
         stopping = true
+        desiredSettings = null
+        desiredAgents = emptyList()
+        pendingRestart?.cancel(false)
         executor.execute { stopInternal() }
     }
 
@@ -97,7 +89,70 @@ internal class EmbeddedFrp(private val context: Context) {
         target.setExecutable(true, true)
     }
 
-    private fun readLogs(started: Process) {
+    /** Starts one frpc attempt. Always called on the single control thread. */
+    private fun launch(settings: FrpClientSettings, agents: List<BoundFrpAgent>) {
+        try {
+            pendingRestart?.cancel(false)
+            pendingRestart = null
+            stopInternal()
+            stopping = false
+            val token = ++runToken
+            state.set(FrpState("STARTING", "准备内置 frpc"))
+            val dir = File(context.noBackupFilesDir, "frp").apply { mkdirs() }
+            val binary = File(dir, "frpc")
+            installBinary(binary)
+            val config = File(dir, "frpc.toml")
+            config.writeText(FrpConfigBuilder.build(settings, agents), Charsets.UTF_8)
+            config.setReadable(false, false)
+            config.setReadable(true, true)
+            config.setWritable(false, false)
+            config.setWritable(true, true)
+            val started = ProcessBuilder(binary.absolutePath, "-c", config.absolutePath)
+                .directory(dir)
+                .redirectErrorStream(true)
+                .start()
+            process = started
+            val retry = if (restartAttempt > 0) "（自动重连第 $restartAttempt 次）" else ""
+            state.set(FrpState("STARTING", "连接 frps · ${agents.size} 个 visitor$retry", pid = pidOf(started)))
+            Thread({ readLogs(started, token) }, "f300-frpc-log").apply { isDaemon = true }.start()
+        } catch (error: Throwable) {
+            deleteConfig()
+            if (stopping) {
+                state.set(FrpState("STOPPED", "已停止"))
+            } else {
+                scheduleRestart("内置 frpc 启动失败：${error.message ?: error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Unexpected exit (or spawn failure) is retried with bounded backoff while the app still wants
+     * the tunnel. Explicit stop()/reload() clear or replace the desired settings, so an old attempt
+     * can never revive a stopped tunnel.
+     */
+    private fun scheduleRestart(reason: String) {
+        if (stopping || desiredSettings == null) {
+            state.set(FrpState("ERROR", reason))
+            return
+        }
+        val attemptIndex = restartAttempt.coerceAtLeast(0)
+        val delayMs = FrpRestartPolicy.delayMs(attemptIndex)
+        restartAttempt = FrpRestartPolicy.nextAttempt(attemptIndex)
+        val token = runToken
+        val current = state.get()
+        val seconds = delayMs / 1000
+        state.set(current.copy(phase = "RESTARTING", detail = "$reason；${seconds} 秒后自动重连（第 ${restartAttempt} 次）"))
+        Log.i(TAG, "embedded frpc will restart in ${delayMs}ms attempt=${restartAttempt} reason=$reason")
+        pendingRestart?.cancel(false)
+        pendingRestart = executor.schedule({
+            if (!stopping && token == runToken) {
+                val settings = desiredSettings
+                if (settings != null) launch(settings, desiredAgents)
+            }
+        }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun readLogs(started: Process, token: Long) {
         val tail = ArrayDeque<String>()
         try {
             started.inputStream.bufferedReader().useLines { lines ->
@@ -107,23 +162,32 @@ internal class EmbeddedFrp(private val context: Context) {
                         tail.addLast(line)
                         while (tail.size > 24) tail.removeFirst()
                     }
-                    val phase = when {
-                        line.contains("login to server success") -> "RUNNING"
-                        line.contains("[E]") || line.contains("[W]") && line.contains("login") -> state.get().phase
-                        else -> state.get().phase
+                    if (token == runToken && process === started) {
+                        val current = state.get()
+                        if (line.contains("login to server success")) {
+                            restartAttempt = 0
+                            state.set(current.copy(phase = "RUNNING", detail = "已连接 frps", logTail = synchronized(tail) { tail.toList() }))
+                        } else {
+                            state.set(current.copy(logTail = synchronized(tail) { tail.toList() }))
+                        }
                     }
-                    val current = state.get()
-                    state.set(current.copy(phase = phase, detail = when (phase) { "RUNNING" -> "已连接 frps"; else -> current.detail }, logTail = synchronized(tail) { tail.toList() }))
                 }
             }
             val code = started.waitFor()
-            if (!stopping && process === started) state.set(state.get().copy(phase = "ERROR", detail = "frpc 已退出（code=$code）"))
+            if (!stopping && token == runToken && process === started) {
+                scheduleRestart("frpc 已退出（code=$code）")
+            }
         } catch (error: Throwable) {
-            if (!stopping) state.set(state.get().copy(phase = "ERROR", detail = "读取 frpc 日志失败：${error.message}"))
+            if (!stopping && token == runToken && process === started) {
+                scheduleRestart("读取 frpc 日志失败：${error.message}")
+            }
         }
     }
 
     private fun stopInternal() {
+        pendingRestart?.cancel(false)
+        pendingRestart = null
+        runToken++
         val current = process
         process = null
         if (current != null) {
