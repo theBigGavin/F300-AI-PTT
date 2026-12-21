@@ -17,6 +17,8 @@ internal data class AgentInvite(
     val frpsAddr: String = "",
     val frpsPort: Int = 0,
     val frpsToken: String = "",
+    /** Per-device Bearer credential for the Agent HTTP API (never logged or shown in UI). */
+    val apiToken: String = "",
 ) {
     fun frpSettings(): FrpClientSettings = FrpClientSettings(frpsAddr, frpsPort, frpsToken, true, "console")
     fun boundAgent(): BoundFrpAgent = BoundFrpAgent(agentId, bindPort, serverName, secretKey)
@@ -38,6 +40,7 @@ internal object AgentInviteCodec {
         "frpsAddr" to invite.frpsAddr,
         "frpsPort" to invite.frpsPort.toString(),
         "frpsToken" to invite.frpsToken,
+        "apiToken" to invite.apiToken,
     ).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
 
     fun decode(raw: String, nowSeconds: Long): AgentInvite {
@@ -65,10 +68,12 @@ internal object AgentInviteCodec {
         val frpsAddr = values["frpsAddr"].orEmpty().trim()
         val frpsPort = values["frpsPort"]?.toIntOrNull() ?: 0
         val frpsToken = values["frpsToken"].orEmpty()
+        val apiToken = values["apiToken"].orEmpty()
         require(frpsAddr.matches(Regex("[A-Za-z0-9.:-]{3,255}"))) { "frps 地址无效" }
         require(frpsPort in 1..65535) { "frps 端口无效" }
         require(frpsToken.length >= 8) { "frps 登录凭据无效" }
-        return AgentInvite(id, values["name"].orEmpty().ifBlank { id }, server, secret, port, fingerprint, expires, path, frpsAddr, frpsPort, frpsToken)
+        require(apiToken.length >= 24) { "Agent 访问令牌无效" }
+        return AgentInvite(id, values["name"].orEmpty().ifBlank { id }, server, secret, port, fingerprint, expires, path, frpsAddr, frpsPort, frpsToken, apiToken)
     }
 }
 

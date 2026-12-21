@@ -17,7 +17,7 @@
  */
 
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const PLUGIN_NAME = 'dsh-shengtan-a2ui-bridge';
@@ -41,6 +41,9 @@ const DEFAULTS = Object.freeze({
   maxBodyBytes: 262_144,
   maxConcurrent: 8,
   allowHostTools: false,
+  authToken: '',
+  allowedHosts: [],
+  allowedOrigins: [],
 });
 
 /** Cordis waits for required services before invoking apply. */
@@ -106,6 +109,9 @@ function normalizeConfig(raw) {
   const maxBodyBytes = value('maxBodyBytes');
   const maxConcurrent = value('maxConcurrent');
   const allowHostTools = value('allowHostTools');
+  const authToken = value('authToken');
+  const allowedHostsRaw = value('allowedHosts');
+  const allowedOriginsRaw = value('allowedOrigins');
 
   if (typeof host !== 'string' || host.trim() === '') {
     throw new TypeError(`${PLUGIN_NAME}: config.host must be a non-empty string`);
@@ -125,6 +131,41 @@ function normalizeConfig(raw) {
   if (typeof allowHostTools !== 'boolean') {
     throw new TypeError(`${PLUGIN_NAME}: config.allowHostTools must be a boolean`);
   }
+  if (typeof authToken !== 'string') {
+    throw new TypeError(`${PLUGIN_NAME}: config.authToken must be a string`);
+  }
+  if (authToken !== '' && authToken.length < 24) {
+    throw new TypeError(`${PLUGIN_NAME}: config.authToken must be empty or at least 24 characters`);
+  }
+  const normalizeList = (input, key, pattern, hint) => {
+    if (!Array.isArray(input)) throw new TypeError(`${PLUGIN_NAME}: config.${key} must be an array of strings`);
+    const out = [];
+    for (const item of input) {
+      if (typeof item !== 'string' || !pattern.test(item.trim())) {
+        throw new TypeError(`${PLUGIN_NAME}: config.${key} contains an invalid entry (${hint})`);
+      }
+      const normalized = item.trim().toLowerCase();
+      if (!out.includes(normalized)) out.push(normalized);
+    }
+    return Object.freeze(out);
+  };
+  const hostValue = host.trim().toLowerCase();
+  const loopbackHost = hostValue === '127.0.0.1' || hostValue === 'localhost' || hostValue === '::1';
+  // With the default loopback binding only the loopback Host names for this port are accepted.
+  // A non-loopback host is refused unless the operator explicitly lists allowed Host values.
+  const explicitAllowedHosts = allowedHostsRaw.length > 0 || !Array.isArray(allowedHostsRaw);
+  const allowedHosts = explicitAllowedHosts
+    ? normalizeList(allowedHostsRaw, 'allowedHosts', /^[A-Za-z0-9.\-\[\]:]{1,255}$/, 'host[:port]')
+    : Object.freeze([]);
+  // F300 reaches the bridge through a loopback visitor on an arbitrary bindPort, so its
+  // Host header is 127.0.0.1:<visitorPort> rather than the bridge's own port. When bound to
+  // loopback and no explicit allow-list is configured, accept any loopback Host name (any port);
+  // non-loopback hostnames remain rejected, which is what blocks DNS rebinding.
+  const allowLoopbackHosts = loopbackHost && !explicitAllowedHosts;
+  if (!loopbackHost && allowedHosts.length === 0) {
+    throw new TypeError(`${PLUGIN_NAME}: config.allowedHosts is required when host is not loopback`);
+  }
+  const allowedOrigins = normalizeList(allowedOriginsRaw, 'allowedOrigins', /^https?:\/\/[A-Za-z0-9.\-\[\]:]{1,255}$/, 'http(s)://origin[:port]');
 
   const provider = raw.provider;
   const model = raw.model;
@@ -148,6 +189,10 @@ function normalizeConfig(raw) {
     maxBodyBytes,
     maxConcurrent,
     allowHostTools,
+    authToken,
+    allowedHosts,
+    allowLoopbackHosts,
+    allowedOrigins,
     routeOverride: hasRouteOverride
       ? Object.freeze({
         provider: provider.trim(),
@@ -532,6 +577,42 @@ export async function apply(ctx, rawConfig) {
     });
   }
 
+  // DNS-rebinding / browser cross-origin guard. Native F300 requests carry Host
+  // 127.0.0.1:<port> and no Origin; a browser page on another origin always sends
+  // Origin and/or its own Host, so both are rejected before any body is parsed.
+  function guardRequest(req) {
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.trim().toLowerCase() : '';
+    const loopbackHostHeader = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(hostHeader);
+    if (hostHeader === ''
+      || !((config.allowLoopbackHosts && loopbackHostHeader) || config.allowedHosts.includes(hostHeader))) {
+      throw new BridgeError(403, 'forbidden_host', 'The Host header is not allowed for this bridge.', 'permission_error');
+    }
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      const normalized = typeof origin === 'string' ? origin.trim().toLowerCase() : '';
+      if (!config.allowedOrigins.includes(normalized)) {
+        throw new BridgeError(403, 'forbidden_origin', 'Cross-origin browser requests are not allowed.', 'permission_error');
+      }
+    }
+  }
+
+  // Optional per-device bearer credential. The token never appears in logs or responses.
+  // /health stays unauthenticated so the F300 can probe reachability; chat completions
+  // (which consume model quota and persist sessions) require it when configured.
+  function requireBearer(req) {
+    if (config.authToken === '') return;
+    const header = req.headers.authorization;
+    const prefix = 'Bearer ';
+    if (typeof header !== 'string' || !header.startsWith(prefix)) {
+      throw new BridgeError(401, 'invalid_api_key', 'A valid Bearer token is required.', 'authentication_error');
+    }
+    const provided = Buffer.from(header.slice(prefix.length), 'utf8');
+    const expected = Buffer.from(config.authToken, 'utf8');
+    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+      throw new BridgeError(401, 'invalid_api_key', 'A valid Bearer token is required.', 'authentication_error');
+    }
+  }
+
   async function runCompletion(prompt, entry, res) {
     const { selection } = resolveSelection();
     const sessionId = `session-${randomUUID()}`;
@@ -739,6 +820,7 @@ export async function apply(ctx, rawConfig) {
 
   async function handleRequest(req, res) {
     try {
+      guardRequest(req);
       let pathname;
       try {
         pathname = new URL(req.url ?? '/', 'http://a2ui-bridge.invalid').pathname;
@@ -789,6 +871,7 @@ export async function apply(ctx, rawConfig) {
           sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use POST for /v1/chat/completions.', 'invalid_request_error')), { Allow: 'POST' });
           return;
         }
+        requireBearer(req);
         await handleChat(req, res);
         return;
       }
@@ -798,6 +881,10 @@ export async function apply(ctx, rawConfig) {
       }
       sendJson(res, 404, openAIError(new BridgeError(404, 'not_found', 'No such bridge endpoint.', 'not_found_error')));
     } catch (error) {
+      if (error instanceof BridgeError) {
+        sendFailure(res, error);
+        return;
+      }
       logWarn(`unhandled request error (${safeErrorCode(error)})`);
       if (!res.headersSent) {
         sendJson(res, 500, openAIError(new BridgeError(500, 'internal_error', 'The bridge could not complete the request.', 'server_error')));

@@ -18,6 +18,7 @@ class FrpPairingTest {
         frpsAddr = "121.9.219.163",
         frpsPort = 50193,
         frpsToken = "frps-login-token-0123456789",
+        apiToken = "agent-api-token-0123456789abcdef",
     )
 
     @Test
@@ -28,11 +29,15 @@ class FrpPairingTest {
         val decoded = AgentInviteCodec.decode(raw, 1_900_000_000L)
         assertEquals("121.9.219.163", decoded.frpSettings().serverAddr)
         assertEquals(18102, decoded.boundAgent().bindPort)
+        assertEquals("agent-api-token-0123456789abcdef", decoded.apiToken)
         assertTrue(FrpConfigBuilder.build(decoded.frpSettings(), listOf(decoded.boundAgent())).contains("serverName = \"agent-home-02\""))
         assertThrows(IllegalArgumentException::class.java) { AgentInviteCodec.decode(raw, 2_000_000_001L) }
         assertThrows(IllegalArgumentException::class.java) { AgentInviteCodec.decode("https://evil", 1L) }
         assertThrows(IllegalArgumentException::class.java) {
             AgentInviteCodec.decode(raw.replace("secretKey=0123456789abcdef-secret", "secretKey=short"), 1_900_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentInviteCodec.decode(raw.replace("apiToken=agent-api-token-0123456789abcdef", "apiToken=short"), 1_900_000_000L)
         }
     }
 

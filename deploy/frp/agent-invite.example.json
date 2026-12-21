@@ -1,0 +1,15 @@
+{
+  "agentId": "DSH-01",
+  "name": "DSH 桌面 Agent",
+  "serverName": "f300-dsh-01",
+  "bindPort": 18102,
+  "apiBasePath": "/v1",
+  "frpsAddr": "frps.example.com",
+  "frpsPort": 7000,
+  "frpsToken": "<FRPS_LOGIN_TOKEN>",
+  "secretKey": "<STCP_SECRET_AT_LEAST_16_CHARS>",
+  "apiToken": "<PER_DEVICE_BRIDGE_BEARER_TOKEN_AT_LEAST_24_CHARS>",
+  "fingerprint": "3A19AB44D9873BFD31E10F831DCBAF4A63C78E97FFD0E0B413B912AF6246B0A8",
+  "ttlSeconds": 900,
+  "agentLocalPort": 11435
+}

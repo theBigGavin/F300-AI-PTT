@@ -505,21 +505,26 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     /** Single recognition entry shared by the real microphone flow and on-device verification. */
-    internal fun composerSnapshot(): ComposerState = screen.composerSnapshot()
+    // Public (not internal) so the release-signed instrumentation APK, compiled against the
+    // debug variant, resolves the same JVM names on a release target. These are in-process
+    // hooks only; they are not exported through any Binder/Intent surface.
+    fun composerSnapshot(): ComposerState = screen.composerSnapshot()
 
-    internal fun selectDraft(start: Int, end: Int) {
+    fun selectDraft(start: Int, end: Int) {
         screen.restoreComposer(screen.composerSnapshot().copy(selectionStart = start, selectionEnd = end))
     }
 
-    internal fun cancelSpeechForTest() {
+    fun cancelSpeechForTest() {
         stopSpeaking()
     }
 
-    internal fun isEngineReadyForTest(): Boolean = engineReady
+    fun isEngineReadyForTest(): Boolean = engineReady
 
-    internal fun isRecordingOverlayShowingForTest(): Boolean = ::recordingOverlay.isInitialized && recordingOverlay.isShowing()
+    fun isSpeakingForTest(): Boolean = speaking
 
-    internal fun acceptRecognizedText(
+    fun isRecordingOverlayShowingForTest(): Boolean = ::recordingOverlay.isInitialized && recordingOverlay.isShowing()
+
+    fun acceptRecognizedText(
         text: String,
         selection: ComposerSelection = screen.composerSnapshot().let { ComposerSelection(it.selectionStart, it.selectionEnd) },
     ) {
@@ -584,7 +589,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             try {
                 val reply = if (agent != null) {
                     val agentConfig = config.copy(
-                        baseUrl = agent.apiBaseUrl, apiKey = "f300-local-agent", model = agent.defaultModel.ifBlank { "dsh-a2ui" },
+                        baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken, model = agent.defaultModel.ifBlank { "dsh-a2ui" },
                         testMode = false, loadError = null,
                     )
                     aiClient.chat(agentConfig, history, text)

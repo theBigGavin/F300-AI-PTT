@@ -12,6 +12,7 @@ class TeQrDecoderTest {
     private val invite = AgentInvite(
         "HOME-02", "家中工作站", "agent-home-02", "secret-0123456789abcdef", 18102,
         "7F3A 91C2 4D8E C9E1", 2_000_000_000L, frpsAddr = "121.9.219.163", frpsPort = 50193, frpsToken = "frps-token-0123456789",
+        apiToken = "agent-api-token-0123456789abcdef",
     )
 
     @Test

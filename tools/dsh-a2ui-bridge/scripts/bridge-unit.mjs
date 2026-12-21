@@ -2,6 +2,7 @@
 // service. No model calls and no profile mutation. Complements bridge-smoke.mjs,
 // which exercises the installed plugin against the real running Host.
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -82,6 +83,25 @@ async function postChat(base, body, init = {}) {
   let json;
   try { json = JSON.parse(text); } catch { json = undefined; }
   return { status: response.status, headers: response.headers, text, json };
+}
+
+// Node fetch treats Host as a forbidden header and silently sends the real authority,
+// so a spoofed Host must be tested through the raw http client.
+function rawGet(port, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { text += chunk; });
+      res.on('end', () => {
+        let json;
+        try { json = JSON.parse(text); } catch { json = undefined; }
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 async function test(name, fn) {
@@ -423,6 +443,92 @@ await test('dispose with an in-flight request cancels agent, disposes handle, cl
     probe.listen(bridge.port, '127.0.0.1', () => probe.close(() => resolve()));
   });
   return { stopElapsedMs: stopElapsed, inFlightOutcome: 'response' in settled ? settled.response.status : 'socket-closed', cancelCause: { kind: 'hook', reason: 'a2ui-bridge disposed' }, portReleased: true };
+});
+
+await test('rejects forged Host and browser Origin before parsing body or creating an agent', async () => {
+  const bridge = await startBridge({
+    createAgent() { throw new Error('agent must not be created for a rejected request'); },
+  });
+  try {
+    const health = await fetch(`${bridge.url}/health`);
+    assert.equal(health.status, 200);
+    // F300 reaches the bridge through a loopback visitor on another port (e.g. 18102).
+    const visitorHost = await rawGet(bridge.port, '/health', { Host: '127.0.0.1:18102' });
+    assert.equal(visitorHost.status, 200);
+    const forgedHost = await rawGet(bridge.port, '/health', { Host: 'evil.example:11435' });
+    assert.equal(forgedHost.status, 403);
+    assert.equal(forgedHost.json.error.code, 'forbidden_host');
+
+    const originPost = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'cross origin' }] }),
+    });
+    assert.equal(originPost.status, 403);
+    assert.equal((await originPost.json()).error.code, 'forbidden_origin');
+
+    // A CORS "simple" text/plain POST has no preflight; it must still be refused.
+    const simplePost = await fetch(`${bridge.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Origin: 'http://127.0.0.1:9999' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'simple cross origin' }] }),
+    });
+    assert.equal(simplePost.status, 403);
+    assert.equal((await simplePost.json()).error.code, 'forbidden_origin');
+    assert.equal(bridge.state.creations.length, 0);
+  } finally { await bridge.stop(); }
+  return { health: 200, loopbackVisitorHost: 200, forgedHost: 403, originPost: 403, simpleCrossOriginPost: 403, agentsCreated: 0 };
+});
+
+await test('optional per-device Bearer token protects chat completions while health stays reachable', async () => {
+  const token = 'f300-test-device-token-0123456789abcdef';
+  const bridge = await startBridge({
+    config: { authToken: token },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: 'authorized reply' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const health = await fetch(`${bridge.url}/health`);
+    assert.equal(health.status, 200);
+    const missing = await postChat(bridge.url, { messages: [{ role: 'user', content: 'no token' }] });
+    assert.equal(missing.status, 401);
+    assert.equal(missing.json.error.code, 'invalid_api_key');
+    assert.equal(missing.json.error.type, 'authentication_error');
+    const wrong = await postChat(bridge.url, { messages: [{ role: 'user', content: 'wrong token' }] }, { headers: { Authorization: 'Bearer wrong-token-0123456789abcdef' } });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.json.error.code, 'invalid_api_key');
+    assert.equal(bridge.state.creations.length, 0);
+
+    const ok = await postChat(bridge.url, { messages: [{ role: 'user', content: 'authorized prompt' }] }, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(JSON.parse(ok.json.choices[0].message.content).speak, 'authorized reply');
+    assert.equal(bridge.state.creations.length, 1);
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'authorized request disposed');
+  } finally { await bridge.stop(); }
+  return { healthWithoutAuth: 200, missingToken: 401, wrongToken: 401, validToken: 200, agentsCreated: 1 };
+});
+
+await test('rejects weak authToken and non-loopback host without explicit allowedHosts', async () => {
+  const port = await freePort();
+  const weak = makeHarness({ createAgent() { throw new Error('unused'); } });
+  await assert.rejects(apply(weak.ctx, { port, host: '127.0.0.1', authToken: 'too-short' }), /authToken/);
+  const exposed = makeHarness({ createAgent() { throw new Error('unused'); } });
+  await assert.rejects(apply(exposed.ctx, { port, host: '0.0.0.0' }), /allowedHosts/);
+  return { weakTokenRejected: true, nonLoopbackWithoutAllowedHostsRejected: true };
 });
 
 // ---------------------------------------------------------------------------

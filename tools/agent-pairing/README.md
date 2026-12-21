@@ -1,0 +1,50 @@
+# Agent 配对邀请签发（Agent 侧）
+
+`issue_invite.py` 在 Agent 主机上生成：
+
+- `f300://pair?...` 一次性配对 URI（含 frps 入口/凭据、stcp secretKey、每设备 `apiToken`、绑定端口、指纹、过期时间）；
+- 可选的 QR PNG / SVG（供 F300 后置摄像头扫描）；
+- 可选的 Agent 侧 frpc stcp proxy 配置（`[[proxies]]`，`localPort=11435` 指向 DSH 桥）；
+- 可选的无密钥摘要 JSON（agentId/端口/过期时间/URI 哈希，不含 token/secret）。
+
+**密钥只从 JSON 配置文件读取**，不通过命令行参数传递，也不会打印到 stdout。生成的 URI、frpc 配置与二维码含密钥，必须放在私有/忽略目录（例如 `.cache/agent-invites/`），不要提交 Git、不要发到公开聊天。
+
+## 用法
+
+```powershell
+# 1) 准备私有配置（可复制 deploy/frp/agent-invite.example.json 后填入真实值）
+#    frpsToken: 现有 frps 登录 token；secretKey: 随机 48 字符；apiToken: DSH 桥 Bearer token（>=24）
+# 2) 生成
+python tools/agent-pairing/issue_invite.py `
+  --config .cache/dsh-agent-invite.local.json `
+  --png .cache/agent-invites/dsh-01.png `
+  --uri-file .cache/agent-invites/dsh-01.uri `
+  --agent-frpc-out .cache/frp/frpc-agent-dsh.toml `
+  --summary-out .cache/agent-invites/dsh-01.summary.json `
+  --qrlib .cache/qrlib
+```
+
+`--qrlib` 指向含 Python `qrcode`/Pillow 的目录（本机审计时安装在 `.cache/qrlib`，被 gitignore）。不生成二维码时不需要该依赖。
+
+## 绑定链路
+
+```text
+DSH Host (127.0.0.1:11435, Bearer authToken)
+  ▲  127.0.0.1:11435
+Agent 主机 frpc  [[proxies]] type=stcp name=f300-dsh-01  ──TLS──▶ 公网 frps ◀──TLS── F300 frpc [[visitors]]
+                                                                                   127.0.0.1:18102
+                                                                                         │
+                                                                                  声谈 App（扫码/确认后）
+```
+
+1. Agent 端用生成的 `frpc-agent-dsh.toml` 启动（或并入现有 frpc）stcp proxy；DSH 桥配置相同的 `authToken`。
+2. 在另一块屏幕显示 QR PNG；F300 打开 Agents → 扫码，核对指纹后确认绑定。
+3. F300 写入 visitor 配置并热重载 frpc；主界面当前 Agent 切到该 Agent；发送草稿时用 `Authorization: Bearer <apiToken>` 调 `http://127.0.0.1:18102/v1/chat/completions`。
+4. DSH 桥校验 Host（默认只接受 `127.0.0.1:11435`/`localhost:11435`）、拒绝浏览器 Origin、校验 Bearer token。
+
+## 当前安全边界（仍需后续轮次）
+
+- 邀请仍是**短 TTL + 静态共享凭据**（frpsToken/secretKey/apiToken 在扫码后长期有效）；不是一次性兑换、无服务端 nonce/撤销/签名。泄露二维码仍可在有效期内被重放；扫码后泄露的长期凭据需轮换。
+- `fingerprint` 目前由签发者填入（本机取公网 frps 自签证书 SHA-256）；App 仅显示并让用户核对，**尚未在 TLS 握手中校验证书**。frpc 仍为 `transport.tls.enable=true` 默认跳过服务端校验，直到 frps 换稳定证书/私有 CA 并在 frpc 配置 `trustedCaFile`/`useSystemCa`。
+- `apiToken` 已接入 DSH 桥 Bearer 校验与 Android 请求；`frpsToken`/`secretKey` 仍明文存于应用私有 `agents.xml`（无 Keystore）。
+- 真机相机扫码→确认→frpc→正式 App 对话链路仍需实测；本工具只解决 Agent 侧签发与配置生成。

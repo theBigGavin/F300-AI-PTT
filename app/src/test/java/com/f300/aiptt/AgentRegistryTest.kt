@@ -10,6 +10,7 @@ class AgentRegistryTest {
     private fun invite(id: String, port: Int) = AgentInvite(
         id, "Agent $id", "agent-$id", "secret-$id-0123456789", port, "7F3A 91C2", 2_000_000_000L,
         frpsAddr = "frps.example", frpsPort = 50193, frpsToken = "frps-token-12345678",
+        apiToken = "agent-api-token-$id-0123456789",
     )
     @Test
     fun bindSelectSwitchAndUnbindFallback() {

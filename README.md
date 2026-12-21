@@ -12,7 +12,7 @@
 - 设置：外观 PUTTY/GRAPHITE、Agent 列表入口、离线播报试听、网络、Kiosk、更新、字体大小；主题切换后主界面重建并保留草稿。
 - 按键说明：原生 Canvas 绘制的六键硬件示意和五组说明；Agents 列表来自真实 `TeAgentRuntime`，支持切换、重命名、解绑与进入绑定。
 - 扫码：`TeScanActivity` 使用原生 Camera1（NV21 预览回调）+ ZXing core 离线解码，支持 90°/270° 旋转帧；识别只产生候选，核对指纹并点「确认绑定」才写入 registry 并热重载内置 frpc visitor。
-- DSH：`tools/dsh-a2ui-bridge` 是已安装到本机 `desktop` profile 的 Host 插件，监听 `127.0.0.1:11435`，每次 OpenAI 兼容请求驱动一个真实 DSH Agent 会话并用真实最终回答生成 `a2ui/1` `VoiceReply`。已通过真机内置 frpc 解包→stcp 登录→`/health`→真实模型回复→Android A2UI 解析全链路验证；详见插件文档和验证记录。
+- DSH：`tools/dsh-a2ui-bridge` 是已安装到本机 `desktop` profile 的 Host 插件，监听 `127.0.0.1:11435`，每次 OpenAI 兼容请求驱动一个真实 DSH Agent 会话并用真实最终回答生成 `a2ui/1` `VoiceReply`。0.4.0 起桥支持可选每设备 Bearer `authToken`，默认只接受回环 Host（含 F300 visitor 端口）并拒绝未授权浏览器 Origin；Android 绑定 Agent 后用邀请中的 `apiToken` 发送 `Authorization: Bearer`。Agent 侧邀请/二维码/frpc proxy 配置由 `tools/agent-pairing/issue_invite.py` 生成（密钥只从私有 JSON 读取，不入库）。已通过公网 frps stcp visitor→Bearer 校验→真实模型→`VoiceReply` 验证；详见插件文档、`tools/agent-pairing/README.md` 与验证记录。
 - 真机执行身份：本轮 ADB 可用设备为 `HYST DOSMONO T2`（Android 7.0 / API 24 / ARMv7，`tl5086_1_demo`），并非 `ro.product.model=F300` 的独立整机。本文中“真机”均指这台实际连接设备。
 
 ## 交互原则

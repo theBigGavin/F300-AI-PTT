@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "声谈 A2UI 桥接",
-    "description": "在 127.0.0.1:11435 为声谈语音客户端提供本地 OpenAI 兼容端点。每个 POST /v1/chat/completions 都会在真实的 DeepSeek Harness Host 中，使用配置档当前的默认模型创建独立且持久化的 Agent 会话，仅发送最后一条用户文本，等待本轮结束后把真实的最终助手文本包装为 a2ui/1 VoiceReply 信封，放入 choices[0].message.content，并通过 X-DSH-Session-Id 返回真实的 DSH 会话 ID。GET /health 返回插件、协议和生效模型信息；GET /v1/models 列出 dsh-a2ui 别名和当前模型 ID。桥接创建的 Agent 默认不继承 Host 工具，只做普通对话；将 allowHostTools 设为 true 会恢复 Host 工具，可能增加轮次、消耗更多额度并产生副作用。请求之间不保留上下文，会忽略更早的轮次以及 system、tool、assistant 消息，只接受文本内容且不支持流式输出；端点没有身份验证，停用或销毁插件后停止监听。每次请求都会消耗模型额度。",
+    "description": "在 127.0.0.1:11435 为声谈语音客户端提供本地 OpenAI 兼容端点。每个 POST /v1/chat/completions 都会在真实的 DeepSeek Harness Host 中，使用配置档当前的默认模型创建独立且持久化的 Agent 会话，仅发送最后一条用户文本，等待本轮结束后把真实的最终助手文本包装为 a2ui/1 VoiceReply 信封，放入 choices[0].message.content，并通过 X-DSH-Session-Id 返回真实的 DSH 会话 ID。GET /health 返回插件、协议和生效模型信息；GET /v1/models 列出 dsh-a2ui 别名和当前模型 ID。桥接创建的 Agent 默认不继承 Host 工具，只做普通对话；将 allowHostTools 设为 true 会恢复 Host 工具，可能增加轮次、消耗更多额度并产生副作用。请求之间不保留上下文，会忽略更早的轮次以及 system、tool、assistant 消息，只接受文本内容且不支持流式输出；端点默认无认证，可配置 authToken 要求 Bearer；默认只接受回环 Host 并拒绝跨域 Origin，不提供 TLS；停用或销毁插件后停止监听。每次请求都会消耗模型额度。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

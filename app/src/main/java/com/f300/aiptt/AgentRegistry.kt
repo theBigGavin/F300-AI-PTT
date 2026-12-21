@@ -15,6 +15,7 @@ internal data class AgentRecord(
     val fingerprint: String,
     val apiBasePath: String = "/v1",
     val defaultModel: String = "",
+    val apiToken: String = "",
 ) {
     val apiBaseUrl: String get() = "http://127.0.0.1:$bindPort${apiBasePath.trimEnd('/')}"
     fun boundFrp(): BoundFrpAgent = BoundFrpAgent(agentId, bindPort, serverName, secretKey)
@@ -39,6 +40,7 @@ internal class AgentRegistry {
             agentId = invite.agentId, name = invite.name, frpsAddr = invite.frpsAddr, frpsPort = invite.frpsPort,
             frpsToken = invite.frpsToken, serverName = invite.serverName, secretKey = invite.secretKey,
             bindPort = invite.bindPort, fingerprint = invite.fingerprint, apiBasePath = invite.apiBasePath,
+            apiToken = invite.apiToken,
         )
         agents[record.agentId] = record
         if (currentId == null) currentId = record.agentId
@@ -78,7 +80,7 @@ internal class AgentRegistry {
                 .put("agentId", a.agentId).put("name", a.name).put("frpsAddr", a.frpsAddr).put("frpsPort", a.frpsPort)
                 .put("frpsToken", a.frpsToken).put("serverName", a.serverName).put("secretKey", a.secretKey)
                 .put("bindPort", a.bindPort).put("fingerprint", a.fingerprint).put("apiBasePath", a.apiBasePath)
-                .put("defaultModel", a.defaultModel))
+                .put("defaultModel", a.defaultModel).put("apiToken", a.apiToken))
         }
         return JSONObject().put("version", 1).put("currentId", currentId ?: JSONObject.NULL).put("agents", array).toString()
     }
@@ -98,6 +100,7 @@ internal class AgentRegistry {
                         id, a.optString("name").ifBlank { id }, a.optString("frpsAddr"), a.optInt("frpsPort"),
                         a.optString("frpsToken"), a.optString("serverName"), a.optString("secretKey"), port,
                         a.optString("fingerprint"), a.optString("apiBasePath").ifBlank { "/v1" }, a.optString("defaultModel"),
+                        a.optString("apiToken"),
                     )
                 }
                 registry.currentId = root.optString("currentId").takeIf { it in registry.agents }

@@ -36,7 +36,9 @@
 - 每个请求：读取默认模型路由 → `ctx.agents.create({sessionId, agentOptions, signal, setup})` → 发送带唯一 id 的 `agent.followup(UserMessage)` → `whenIdle()` → 从该真实 `Session` 的已提交 `assistant/message` 事件取最终文本，校验终态 `turn/end` → 清理 handle。保留 DSH 持久化会话，不存在 canned/伪造回复。
 - 默认通过该 Agent 专属作用域 `tools.restrict({ allow: [] })` 关闭 Host 工具，避免语音问答意外触发桌面工具；需要工具时可在插件配置设 `allowHostTools: true`。默认 120 秒超时，会取消真实 Agent 并返回 OpenAI 风格错误；最大请求体 256 KiB，并发上限 8，所有 socket/会话随插件 dispose 清理。
 - 回复：`choices[0].message.content` 是紧凑 JSON 字符串 `{"f300":"a2ui/1","speak":"…","messages":[{"version":"1.0","createSurface":{"surfaceId":"dsh-…","catalogId":"https://f300.aiptt.local/catalogs/voice/v1/catalog.json","components":[{"id":"root","component":"VoiceReply",…,"text":"真实最终回答",…}]}}]}`。`speak`、`text` 与真实最终回答一致；附 `X-DSH-Session-Id`、`X-DSH-Protocol: a2ui/1`。
-- 限制：单轮无状态，只转发最后一个用户文本，不支持图片/流式/多轮记忆；非循环的本地桥默认无 TLS/认证，只应保持绑定回环，由 frpc stcp 提供跨主机加密可达性。Android 端仍只用固定草稿区与 B 键发送；A2UI `insert_draft` 只写草稿，未知动作/发送动作被忽略。
+- 限制：单轮无状态，只转发最后一个用户文本，不支持图片/流式/多轮记忆；本地桥仍无 TLS，只应保持绑定回环，由 frpc stcp 提供跨主机可达。Android 端仍只用固定草稿区与 B 键发送；A2UI `insert_draft` 只写草稿，未知动作/发送动作被忽略。
+- 2026-12-21 安全加固：桥支持可选 `authToken`（>=24 字符）；配置后 `POST /v1/chat/completions` 必须带 `Authorization: Bearer <apiToken>`，`/health` 保持开放用于探测。默认只接受回环 Host（`127.0.0.1`/`localhost`/`[::1]`，允许任意端口以适配 visitor 的 18102 等本地端口）；非回环绑定必须显式配置 `allowedHosts`；任何未列入 `allowedOrigins` 的 `Origin` 返回 403。当前本机 `desktop` profile 已配置 `authToken`（仅存于用户 profile patch 与本地忽略文件，不入库），并验证了公网 frps stcp 路径：无 token/错误 token 401、有效 token 200（真实模型 `VoiceReply`，2.19 s）、伪造 Host 403、浏览器 Origin 403。
+- Agent 配对邀请：`f300://pair?...` 新增必填 `apiToken`（>=24 字符），扫码后写入 `AgentRegistry`（当前仍为应用私有明文 `agents.xml`），发送草稿时作为 Bearer 传给 `http://127.0.0.1:<bindPort>/v1`。Agent 侧生成工具见 `tools/agent-pairing/issue_invite.py`：从私有 JSON 读取 frpsToken/secretKey/apiToken，生成邀请 URI、QR PNG/SVG、Agent 侧 frpc stcp proxy 配置与无密钥摘要；示例配置 `deploy/frp/agent-invite.example.json`。本机已生成 DSH 邀请（`.cache/agent-invites/dsh-local.png` 等，被 gitignore）并启动 Agent 侧 frpc proxy `f300-dsh-local`；真机摄像头扫码/确认仍待人工或后续自动化验证。
 - `tools/agent-bridge/agent_server.py` 保留为本地协议参考/测试替身，不再代表正式 DSH 路径。
 
 ## 验证记录（2026-12-18）

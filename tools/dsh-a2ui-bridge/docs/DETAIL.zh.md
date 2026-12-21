@@ -36,6 +36,9 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 | `maxBodyBytes` | `262144` | 请求体最大字节数，超出返回 413。 |
 | `maxConcurrent` | `8` | 同时进行的补全请求上限，超出返回 429。每个被接受的请求仍有独立会话。 |
 | `allowHostTools` | `false` | 为 false 时，桥接在 Agent 启动阶段应用作用域受限的 `agentCtx.tools.restrict({allow: []})`，使语音请求只做普通对话，不继承任何 Host 工具。设为 true 可为桥接会话保留 Host 的正常工具。 |
+| `authToken` | `""` | 可选每设备 Bearer 凭据；非空时至少 24 字符。配置后 `POST /v1/chat/completions` 必须带 `Authorization: Bearer <token>`，否则返回 401 `invalid_api_key`；`/health` 保持无认证用于可达性探测。 |
+| `allowedHosts` | 回环绑定时接受任意回环 Host（`127.0.0.1`/`localhost`/`[::1]`，允许任意端口，以适配 F300 visitor 的本地绑定端口）；非回环绑定必须显式配置 | Host 白名单（`host[:port]` 小写）。不匹配返回 403 `forbidden_host`，用于阻止 DNS rebinding。 |
+| `allowedOrigins` | `[]` | 允许的浏览器 Origin（`http(s)://host[:port]`）。默认拒绝任何携带 `Origin` 的请求（403 `forbidden_origin`）；原生 F300 请求不带 Origin。 |
 | `provider`、`model` | 未设置 | 可选路由覆盖，必须成对配置；未配置时实时读取 `ctx.agentDefaultModel.currentSelection()`。 |
 | `reasoningEffort` | 未设置 | 可选推理强度；未覆盖路由时覆盖默认路由的强度，显式配置的 provider/model 对不继承旧路由的推理强度。 |
 
@@ -55,7 +58,7 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 - **一次性、无状态。** 这是单轮语音网关，不是完整 Chat Completions 实现：不支持流式（`"stream":true` 返回 400）、工具/函数调用、图像或音频多模态片段、`n`、logprobs 或多轮上下文记忆。每个独立问题请使用新的完整提示。
 - **真实会话、真实计费与数据。** 每个请求都会在默认模型上创建新的 DSH 会话并消耗供应商额度。已完成的会话会保留在 DSH 会话存储中供查看，桥接不会删除；提示词与回复因此会存于该存储。不要发送你不愿放入普通 DSH 会话的密钥或敏感数据。
 - **默认关闭工具。** 未显式设置 `allowHostTools:true` 时，所创建的 Agent 保留正常 DSH 提示词，但没有继承工具，因此只做单轮对话回复，不能通过桥接运行代码、读取文件或使用电脑控制。如果运维方显式启用 `allowHostTools:true`，所创建会话会保留 Host 已配置的工具和权限：提示词可能让模型调用代码/电脑操作、文件系统或 shell 工具，产生大量额外轮次、消耗更多额度并读取或更改数据。开发期间，未限制工具的简单中文冒烟提示词确实让真实 Agent 多次调用工具，并最终耗尽首个时间预算。默认受限模式下，只有在受信任的提示词与部署中才应启用工具，并监控费用和副作用。
-- **无身份验证或 TLS。** 默认仅绑定回环地址；不要把端点绑定到不受信任的网络，修改 `host` 的安全责任由运维方承担。
+- **可选 Bearer 认证 + Host/Origin 防护，但仍无 TLS。** 默认仅绑定回环；配置 `authToken` 后 chat completions 需要 `Authorization: Bearer`，`/health` 保持开放用于 F300 探测。默认接受回环 Host（含 visitor 端口），拒绝非回环 Host 和任何未列入 `allowedOrigins` 的 `Origin`（原生 F300 不带 Origin）。桥本身仍只提供明文 HTTP，跨主机加密依赖 frp stcp/TLS；不要把 `host` 改为非回环地址，除非已配置 `allowedHosts` 且有额外网络层保护。
 - **固定展示字段。** `duration:"0:00"`、`playing:false`、`tone:"calm"` 和重播动作是协议要求的固定 VoiceReply 展示元数据；桥接不合成音频，也不测量语音时长。它始终输出 `VoiceReply` surface，不会要求模型生成任意 A2UI 组件。
 - **模型行为。** 回复质量取决于所配置的供应商/模型是否可用。供应商失败、限流、取消或超时都按上述状态返回错误，绝不以固定回复兜底。若轮次结束却没有非空助手文本，返回 502。
 - **生命周期。** 停用、重载或以其他方式销毁插件时，会停止接受连接、取消进行中的桥接请求、等待相关 Agent 句柄销毁、关闭服务器套接字，已持久化的会话日志则保留。关闭时最多等待进行中的句柄 15 秒，之后会强制关闭剩余套接字。重启插件不会恢复旧会话，每个请求仍会创建新会话。
