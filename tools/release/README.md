@@ -84,3 +84,16 @@ python tools\release\verify_release_artifacts.py --json-out verification\audit-2
 5. 资产分层：三个生产变体不得包含任何 debug-only 资产（`tts-matcha/lexicon-en-us.matcha.txt`、`tts-matcha/model-steps-3.onnx`、`tts-matcha/vocos-16khz-univ.onnx`、`tts-piper-streaming-a12/{encoder,decoder}.onnx`）；debug 必须包含全部 5 项；三个生产 APK 资产集合相同且为 debug 子集。
 
 Round 31 实测：当前 dist **PASS 35/35**（`round31-release-gate.json`）。负向测试：把 debug APK 换到 kiosk 槽位后 **FAIL 29/35**（哈希不匹配、签名变成 Android Debug、debuggable、TePreviewActivity、候选/基准资产泄漏、生产资产集合不一致），exit 1（`round31-release-gate-negative.json`）。边界：这是本地 dist/构建产物校验，不替代干净克隆构建、CI、真机安装或 OTA 端到端；`verification/audit-*` 为本地证据不入库。
+
+## 一键本地发布构建脚本（build_release.ps1）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\build_release.ps1 `
+  -GateReport verification\audit-2026-12-21\round33-release-build-gate.json
+```
+
+阶段：读取 `app/build.gradle` 的 versionName/versionCode → 设置 `JAVA_HOME=.toolchain/jdk17` → `gradlew testDebugUnitTest testKioskUnitTest assembleDebug assembleKiosk assembleRelease assembleStandalone assembleDebugAndroidTest` → 运行 DSH 桥单测（默认 16/16；`-SkipBridgeUnit` 可跳过）→ 用 `keystore.properties` 的发布密钥重签 `app-debug-androidTest.apk`（密码只读入内存并传给 apksigner，不打印）→ 复制 6 个 APK 与 `docs/release-notes-0.4.0.md` 到 `dist/F300-ShengTan-<version>/` → 重新生成 `SHA256SUMS.txt` → 调用 `verify_release_artifacts.py`（35 项，失败即抛错）→ 输出 `RELEASE BUILD COMPLETE ... gate=PASS`。支持 `-SkipTests`、`-SkipBridgeUnit`、`-GateReport`、`-BridgeReport`。
+
+Round 33 实测（Windows PowerShell 5.1）：`BUILD SUCCESSFUL in 12s`（增量；单测 up-to-date）、`BRIDGE 16/16 passed`、gate **PASS 35/35**、exit 0；日志 `round33-build-release.log`、报告 `round33-release-build-gate.json`。随后把脚本产出的 kiosk 安装到测试机：`lastUpdateTime=2026-12-21 22:13:12`，拉回 SHA-256 `990051a0…de2d4ba` 与 dist 一致；主界面、Kiosk `LOCKED`、配置/三进程 + frpc/vaults 保持。
+
+**注意（可复现性边界）**：脚本为本地流水线，不是托管 CI；仍依赖本地 `.toolchain` SDK/JDK 与 Gradle/模型缓存，干净克隆构建未验证。相同源码下 Gradle 重新 `packageKiosk/packageRelease/packageStandalone` 及重签测试 APK 后，APK **字节哈希会变化**（Round 33 实测 kiosk 由 `90a57a96…` 变 `990051a0…`，debug 未变）；因此以脚本刷新后的 `SHA256SUMS.txt`、release notes 与 gate 报告为准，不要沿用旧哈希。`verify_release_artifacts.py` 当前硬编码 0.4.0 文件名与 versionCode 32，升级版本需同步更新门禁常量。
