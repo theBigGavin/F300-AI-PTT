@@ -127,3 +127,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 构建脚本已修复工作目录未锚定问题：`build_release.ps1` 开头 `Set-Location -LiteralPath $root`（此前从别的 cwd 调用 `-File <clone>...` 会让 gradlew 在主树执行）；`verify_clean_clone.ps1` 亦用 `Push-Location $clean`。Windows 下用 zip + `Expand-Archive` 导出，避免 `tar.exe` 破坏 flash-kit 中文 `.cmd` 名称。
 
 边界：同机干净克隆仍复用本机 `.toolchain`（junction）、ONNX 头、密钥与共享 Gradle 用户缓存；不是托管 CI、不做联网工具链/模型下载、不验证跨机器或不同 JDK/AGP/NDK 版本；只验证已提交 `HEAD` 归档，未提交改动不入克隆；脚本接受 `-Ref` 但 dist 比较仍针对 0.4.0 文件名。
+
+### Round 36 续验（HEAD `6ee12d8`，2026-12-22 00:50–01:05）
+
+- 首次干净克隆：`kiosk`、`release`、`standalone`、`debug-androidTest`、`release-androidTest` 五个哈希与主 dist 匹配，仅 **debug** 不匹配：主树旧增量 `a939b2c6…`（448,066,865 B / 427.31 MB）vs 干净克隆 `ca1e387f…`（447,696,645 B / 426.96 MB）。与 Round 35 的测试 APK 同类，是旧增量打包 zip 条目顺序/对齐差异（native candidate `.so` 本身同路径重编与换路径手编均 `03ac946f…` 一致，并非 native 非确定性）。
+- 主树执行 `gradlew :app:packageDebug --rerun-tasks`（39 tasks executed，1m）得到与克隆完全相同的 `ca1e387f…`；`build_release.ps1` 刷新 dist（debug 更新，其余哈希不变；gate 43/43）。
+- 最终干净克隆（`-Keep` 未用，自动清理）：`BUILD SUCCESSFUL in 3m 53s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=271.7s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round36-clean-clone-pass.log`、`round36-clean-clone-build.log`、`round36-clean-clone-gate.json`、`round36-clean-clone-before-debug-refresh.log`、`round36-repackage-debug.log`、`round36-kiosk-pin-recovery-reboot.json`。
+- 结论：`kiosk`/`release`/`standalone` 对干净克隆稳定字节一致；debug 与 androidTest 属调试/测试产物，旧增量 zip 顺序可能与全新打包不同（内容语义一致但哈希/大小不同）；发布前用 `build_release.ps1` 或强制重打包刷新 dist，并以最终 `SHA256SUMS.txt`、release notes、gate 报告为准。
