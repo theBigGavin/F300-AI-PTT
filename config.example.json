@@ -5,6 +5,7 @@
   "systemPrompt": "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。",
   "testMode": false,
   "updateUrl": "",
+  "kioskExitPin": "",
   "keys": {
     "ptt": 139,
     "confirm": 140,

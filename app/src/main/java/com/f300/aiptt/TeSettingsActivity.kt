@@ -1,6 +1,7 @@
 package com.f300.aiptt
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -10,10 +11,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -306,8 +309,7 @@ class TeSettingsActivity : Activity() {
 
     private fun toggleKiosk() {
         if (AppPreferences.kioskEnabled(this)) {
-            AppPreferences.setKioskEnabled(this, false)
-            KioskController.exit(this)
+            requestKioskExit()
         } else {
             AppPreferences.setKioskEnabled(this, true)
             try {
@@ -320,6 +322,56 @@ class TeSettingsActivity : Activity() {
                 return
             }
         }
+        if (AppPreferences.kioskEnabled(this)) {
+            VoiceResidentService.sync(this)
+            scheduleKioskRefresh()
+        }
+    }
+
+    /** Leaving dedicated Kiosk mode is an operator action: require the configured PIN when set. */
+    private fun requestKioskExit() {
+        val pin = KioskExitPolicy.pinFromConfig(AppConfig.load(this).kioskExitPin)
+        if (pin.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("退出 Kiosk？")
+                .setMessage("尚未配置退出 PIN（config.json 的 kioskExitPin）。退出后将解除单应用锁定并恢复系统界面；生产设备建议配置 4–8 位数字 PIN。")
+                .setPositiveButton("继续退出") { _, _ -> performKioskExit() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "输入退出 PIN"
+            gravity = Gravity.CENTER
+            textSize = 22f
+            setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("退出 Kiosk")
+            .setMessage("请输入 4–8 位管理员 PIN 以解除单应用锁定。")
+            .setView(input)
+            .setPositiveButton("确认退出", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val entered = input.text.toString().trim()
+                if (KioskExitPolicy.verify(pin, entered)) {
+                    dialog.dismiss()
+                    performKioskExit()
+                } else {
+                    input.error = "PIN 不正确"
+                    input.setText("")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun performKioskExit() {
+        AppPreferences.setKioskEnabled(this, false)
+        KioskController.exit(this)
         VoiceResidentService.sync(this)
         scheduleKioskRefresh()
     }
