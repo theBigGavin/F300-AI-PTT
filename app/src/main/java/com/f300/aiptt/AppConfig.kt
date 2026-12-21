@@ -95,6 +95,34 @@ data class AppConfig(
             File(context.getExternalFilesDir(null) ?: context.filesDir, "config.json")
 
         /**
+         * Persists the operator filler switch in the private config without touching any other
+         * field. Loading first performs the same external-import / PIN-migration steps as normal
+         * startup; the rewrite itself uses a temp file + rename and owner-only permissions.
+         * TtsEngineService reads the value before each pipeline run, so the next reply follows it.
+         */
+        fun setFillerEnabled(context: Context, enabled: Boolean): Boolean {
+            return try {
+                load(context)
+                val privateFile = privateConfigFile(context)
+                val existing = if (privateFile.isFile) privateFile.readText(Charsets.UTF_8) else null
+                val updated = ConfigJsonPatch.withFillerEnabled(existing, enabled) ?: return false
+                val temp = File(privateFile.parentFile, "config.json.toggle.tmp")
+                temp.writeText(updated, Charsets.UTF_8)
+                temp.setReadable(false, false); temp.setReadable(true, true)
+                temp.setWritable(false, false); temp.setWritable(true, true)
+                if (!temp.renameTo(privateFile)) {
+                    temp.delete()
+                    return false
+                }
+                privateFile.setReadable(false, false); privateFile.setReadable(true, true)
+                privateFile.setWritable(false, false); privateFile.setWritable(true, true)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /**
          * Replaces `kioskExitPin` with `kioskExitPinHash` in the private config using a temp file
          * and rename, preserving every other field and the owner-only permissions. Returns the
          * derived hash on success, or null when the file could not be rewritten safely.

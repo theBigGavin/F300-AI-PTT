@@ -39,6 +39,8 @@ class TeSettingsActivity : Activity() {
     private lateinit var previewButton: LinearLayout
     private lateinit var previewLabel: TextView
     private lateinit var previewStatus: TextView
+    private lateinit var fillerSub: TextView
+    private lateinit var fillerButton: TextView
     private lateinit var networkSub: TextView
     private lateinit var kioskSub: TextView
     private lateinit var kioskButton: TextView
@@ -243,6 +245,42 @@ class TeSettingsActivity : Activity() {
             addView(previewStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(ui.txt("● 中英文自动切换", 11, positiveTeal, true))
         })
+        val filler = deviceRow(
+            "speaker",
+            "思考语气词填充",
+            "长回复在合成间隙插入“嗯…让我想一下…”等缓存过渡语；关闭不影响真实语音与字幕",
+            "已开启",
+        ) { toggleFiller() }
+        fillerSub = filler.second
+        fillerButton = filler.third
+        addView(filler.first, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        renderFillerState()
+    }
+
+    private fun renderFillerState() {
+        if (!::fillerButton.isInitialized) return
+        val enabled = AppConfig.load(this).fillerEnabled
+        fillerButton.text = if (enabled) "已开启" else "已关闭"
+        fillerButton.setTextColor(if (enabled) positiveTeal else palette.onCard)
+        fillerSub.setTextColor(palette.muted)
+    }
+
+    private fun toggleFiller() {
+        val current = AppConfig.load(this).fillerEnabled
+        val next = !current
+        if (!AppConfig.setFillerEnabled(this, next)) {
+            fillerSub.text = "保存失败：无法写入私有 config.json，填充设置未改变。"
+            fillerSub.setTextColor(palette.danger)
+            return
+        }
+        fillerButton.text = if (next) "已开启" else "已关闭"
+        fillerButton.setTextColor(if (next) positiveTeal else palette.onCard)
+        fillerSub.text = if (next) {
+            "已开启：长回复在合成间隙插入缓存过渡语；下一次播报生效。"
+        } else {
+            "已关闭：不再插入缓存过渡语，真实语音不受影响；下一次播报生效。"
+        }
+        fillerSub.setTextColor(palette.muted)
     }
 
     // 04 device/system + 05 font
