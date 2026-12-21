@@ -99,6 +99,9 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         applyMode()
         renderTranscript()
+        // Dense full-screen capture surface: follow the user's font size but cap at 1.16 so the
+        // transcript card (weight 1) and bottom actions keep enough vertical room on 480x800.
+        FontScale.apply(this, minOf(AppPreferences.font(context).scale, OVERLAY_MAX_SCALE))
     }
 
     fun showRecording() {
@@ -241,6 +244,10 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
     }
 
     private fun dp(value: Int): Int = (value * density).toInt()
+
+    companion object {
+        private const val OVERLAY_MAX_SCALE = 1.16f
+    }
 }
 
 /** Rounded hardware-style level meter driven by real microphone RMS, not a looping video. */
