@@ -39,4 +39,10 @@ internal object KioskExitPolicy {
         if (failedAttempts >= MAX_ATTEMPTS) LOCKOUT_SECONDS else 0
 
     fun attemptsRemaining(failedAttempts: Int): Int = (MAX_ATTEMPTS - failedAttempts).coerceAtLeast(0)
+
+    /** Remaining cooldown for a wall-clock deadline; 0 means attempts are allowed again. */
+    fun remainingLockoutSeconds(lockoutUntilEpochMs: Long, nowEpochMs: Long): Int {
+        if (lockoutUntilEpochMs <= nowEpochMs) return 0
+        return ((lockoutUntilEpochMs - nowEpochMs + 999L) / 1000L).toInt()
+    }
 }

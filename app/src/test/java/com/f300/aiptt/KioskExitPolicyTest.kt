@@ -43,4 +43,17 @@ class KioskExitPolicyTest {
         assertEquals(30, KioskExitPolicy.lockoutSeconds(5))
         assertEquals(30, KioskExitPolicy.lockoutSeconds(7))
     }
+
+    @Test
+    fun wallClockCooldownRoundsUpAndEndsExactlyAtTheDeadline() {
+        val now = 1_000_000L
+        assertEquals(0, KioskExitPolicy.remainingLockoutSeconds(0L, now))
+        assertEquals(0, KioskExitPolicy.remainingLockoutSeconds(now, now))
+        assertEquals(0, KioskExitPolicy.remainingLockoutSeconds(now - 1, now))
+        assertEquals(1, KioskExitPolicy.remainingLockoutSeconds(now + 1, now))
+        assertEquals(1, KioskExitPolicy.remainingLockoutSeconds(now + 999, now))
+        assertEquals(1, KioskExitPolicy.remainingLockoutSeconds(now + 1000, now))
+        assertEquals(2, KioskExitPolicy.remainingLockoutSeconds(now + 1001, now))
+        assertEquals(30, KioskExitPolicy.remainingLockoutSeconds(now + 30_000, now))
+    }
 }
