@@ -134,3 +134,9 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 主树执行 `gradlew :app:packageDebug --rerun-tasks`（39 tasks executed，1m）得到与克隆完全相同的 `ca1e387f…`；`build_release.ps1` 刷新 dist（debug 更新，其余哈希不变；gate 43/43）。
 - 最终干净克隆（`-Keep` 未用，自动清理）：`BUILD SUCCESSFUL in 3m 53s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=271.7s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round36-clean-clone-pass.log`、`round36-clean-clone-build.log`、`round36-clean-clone-gate.json`、`round36-clean-clone-before-debug-refresh.log`、`round36-repackage-debug.log`、`round36-kiosk-pin-recovery-reboot.json`。
 - 结论：`kiosk`/`release`/`standalone` 对干净克隆稳定字节一致；debug 与 androidTest 属调试/测试产物，旧增量 zip 顺序可能与全新打包不同（内容语义一致但哈希/大小不同）；发布前用 `build_release.ps1` 或强制重打包刷新 dist，并以最终 `SHA256SUMS.txt`、release notes、gate 报告为准。
+
+### Round 37 验证（HEAD `bd75b462a3f48ed642720291bc95a8a7375f8999`，2026-12-22 01:20–01:32）
+
+- 提交前构建时 debug 旧增量再次出现（`77895ded…`），已在主树主动执行 `gradlew :app:packageDebug --rerun-tasks`（39 tasks，55s）归一为 `e05416ae…`（447,696,645 B / 426.96 MB），`build_release.ps1` 刷新 dist（kiosk `085aad77…`、release `775ec86f…`、standalone `539957ec…`、测试 APK 未变；gate 43/43）。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 19s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=354.3s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据 `round37-clean-clone-pass.log`、`round37-clean-clone-build.log`、`round37-clean-clone-gate.json`、`round37-kiosk-audit.json`。
+- 说明：debug/androidTest 旧增量打包顺序仍可能在增量构建后与干净克隆不同；发布前主动强制重打包 debug 或使用 `build_release.ps1`/干净克隆校验可避免把旧增量哈希写入交付物。
