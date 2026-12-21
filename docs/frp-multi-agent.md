@@ -62,9 +62,11 @@ F300 只做 outbound 连接，不需要公网 IP 或路由器端口映射；Agen
 - Agent 仍应验证自己的 Bearer token；frp 只解决可达性，不替代 Agent 认证。
 - 解绑 Agent：从配置删除 visitor、重载 frpc、清除本机保存的 secret 与聊天绑定；Agent 端撤销对应 proxy/secret。
 
-## 待落地代码项
+## 落地状态（2026-12-18）
 
-- `FrpTunnelManager`：生成 visitor 配置、启停 frpc、解析状态、端口健康检查。
-- `AgentRepository` 数据模型与加密存储；Agent 列表/扫码配对页接真实数据。
-- AppConfig/网络层支持每 Agent 独立 baseUrl 与 token；当前单一 `apiUrl` 需要升级为 Agent 目标。
-- 真机长时间运行需继续测：frpc 后台耗电、断网恢复、frps 重启、二维码过期/重扫、解绑清理。
+- `EmbeddedFrp` + `FrpConfigBuilder`：内置 ARMv7 frpc 解包校验、visitor-only 配置、启停/热重载、日志脱敏、登录等待与本地端口探测已落地。`TeAgentRuntime.shared` 是全进程唯一 supervisor。
+- `AgentRegistry` + `TeAgentRuntime`：绑定、当前选择、重命名、解绑、重启恢复、frps/stcp 设置随邀请保存到 App 私有存储；当前为应用私有明文 prefs，若需要抗 root/物理提取应再接入 Android Keystore 加密。
+- `TeAgentsActivity` 与 `TeScanActivity` 已接真实数据：列表探测各 visitor 端口；Camera1 + ZXing 只接受 `f300://pair?` 邀请，确认指纹后才写入并重载 frpc。
+- 主界面 `MainActivity`/`TeMainScreen` 对绑定 Agent 使用各自 `http://127.0.0.1:<bindPort><apiBasePath>`，回退旧 `config.json` 本机接口仅在未绑定 Agent 时生效。邀请格式目前不含单独 Bearer token，DSH bridge 在回环/stcp 内无需额外认证；面向不可信主机时应扩展邀请携带 per-Agent token 并启用 HTTPS。
+- DSH 真宿主适配器位于 `tools/dsh-a2ui-bridge`，不再是仅返回固定文本的参考替身。
+- 真机验证记录见 [te-native-dsh.md](te-native-dsh.md)：已覆盖内置 frpc 解包/执行/登录/端口探测/HTTP 健康与真实 DSH `a2ui/1` 回复；长时间耗电、断网重连、frps 重启恢复仍需后续专项 soak。

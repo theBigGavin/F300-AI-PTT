@@ -41,6 +41,13 @@ def generate_ort_patch() -> None:
         "cmake/onnxruntime_mlas.cmake",
         "onnxruntime/core/mlas/lib/arm/sgemmc.cpp",
         "onnxruntime/core/mlas/lib/arm/sgemm_3x16.cpp",
+        "onnxruntime/core/mlas/lib/qladd.cpp",
+        "onnxruntime/core/mlas/lib/qlmul.cpp",
+        "onnxruntime/core/mlas/lib/quantize.cpp",
+        "onnxruntime/core/providers/cpu/activation/activations.cc",
+        "onnxruntime/core/providers/cpu/activation/activations.h",
+        "onnxruntime/core/providers/cpu/math/element_wise_ops.cc",
+        "onnxruntime/core/providers/cpu/nn/conv_transpose.cc",
     )
     patch = "".join(unified(
         relative,

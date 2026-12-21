@@ -8,6 +8,27 @@ internal object LanguageSegments {
     data class Segment(val text: String, val english: Boolean)
 
     fun split(text: String): List<Segment> {
+        // First isolate runs of printable ASCII. A run is English only when it actually contains
+        // an English letter. Digits, percentages, signs and ASCII punctuation inside Chinese are
+        // neutral: they stay with the surrounding Chinese so Matcha's frontend reads "1949年"
+        // or "22%" correctly. Treating them as ASCII/English used to send every number in a
+        // Chinese document to Piper as a separate English utterance (hundreds of tiny calls).
+        val raw = mutableListOf<Pair<String, Boolean>>()
+        val run = StringBuilder()
+        var runAscii: Boolean? = null
+        fun flushRun() {
+            if (run.isNotEmpty()) raw.add(run.toString() to (runAscii == true))
+            run.clear()
+            runAscii = null
+        }
+        for (character in text) {
+            val asciiPrintable = character.code in 0x20..0x7e
+            if (runAscii != null && runAscii != asciiPrintable) flushRun()
+            runAscii = asciiPrintable
+            run.append(character)
+        }
+        flushRun()
+
         val result = mutableListOf<Segment>()
         val current = StringBuilder()
         var currentEnglish: Boolean? = null
@@ -15,18 +36,25 @@ internal object LanguageSegments {
             val trimmed = current.toString().trim()
             if (trimmed.isNotEmpty()) {
                 val english = currentEnglish ?: false
-                if (english && trimmed.none { it.isAsciiLetterOrDigit() }) {
-                    // Punctuation-only ASCII fragments are not spoken by Piper.
-                } else result.add(Segment(trimmed, english))
+                result.add(Segment(trimmed, english))
             }
             current.clear()
             currentEnglish = null
         }
-        for (character in text) {
-            val english = character.code in 0x20..0x7e
+        for ((rawText, rawAscii) in raw) {
+            // An ASCII run without letters (digits, %, $, /, comma, spaces...) is neutral and is
+            // merged into the current Chinese segment. English sentences keep their digits and
+            // punctuation because their whole run also contains letters.
+            // Isolated single capital letters or letter+digit codes embedded in Chinese
+            // ("C区", "E1地区", "5G网络", "X光") are not English utterances. Requiring lowercase
+            // or at least two Latin letters keeps real words/acronyms (AI, API, App, Wi-Fi) on
+            // Piper while leaving these codes with the Chinese sentence and avoiding a spurious
+            // mixed-language serial pipeline for a Chinese news article containing "E1".
+            val letters = rawText.filter { it.isAsciiLetter() }
+            val english = rawAscii && (letters.any { it in 'a'..'z' } || letters.length >= 2)
             if (currentEnglish != null && currentEnglish != english) flush()
             currentEnglish = english
-            current.append(character)
+            current.append(rawText)
         }
         flush()
         return result
@@ -69,7 +97,142 @@ internal object LanguageSegments {
         return bounded
     }
 
-    private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+    /**
+     * Piper pays a full VITS encoder/flow/decoder pass per call. Keep short complete replies in
+     * one pass; for long replies still emit the first sentence alone for response latency, then
+     * batch following sentences up to maxChars to amortize per-pass fixed overhead.
+     */
+    fun splitEnglishBatched(text: String, maxChars: Int = 160): List<String> {
+        val sentences = splitEnglish(text, maxChars)
+        if (sentences.size <= 1) return sentences
+        if (sentences.sumOf { it.length } + sentences.size - 1 <= maxChars) return listOf(sentences.joinToString(" "))
+        val result = ArrayList<String>()
+        result.add(sentences[0])
+        val batch = StringBuilder()
+        fun flush() {
+            if (batch.isNotEmpty()) { result.add(batch.toString()); batch.clear() }
+        }
+        for (i in 1 until sentences.size) {
+            val s = sentences[i]
+            if (batch.isNotEmpty() && batch.length + 1 + s.length > maxChars) flush()
+            if (batch.isNotEmpty()) batch.append(' ')
+            batch.append(s)
+        }
+        flush()
+        return result
+    }
+
+    /**
+     * Long Chinese documents stay on Matcha's merged-sentence path only when short: one giant
+     * request makes the first chunk wait for the whole acoustic pass (13-18 s on the A7).
+     * For long text keep a short first window (quick first audio) then bounded sentence windows
+     * (throughput, bounded memory). Short replies/known multi-sentence phrases are unchanged.
+     */
+    fun splitChinese(text: String, maxChars: Int = 240, firstMaxChars: Int = 12, threshold: Int = 180): List<String> {
+        require(maxChars >= 40 && firstMaxChars >= 6 && firstMaxChars <= maxChars && threshold >= firstMaxChars)
+        val trimmed = text.trim()
+        if (trimmed.length <= threshold) return if (trimmed.isEmpty()) emptyList() else listOf(trimmed)
+        val sentences = mutableListOf<String>()
+        val current = StringBuilder()
+        fun flushSentence() {
+            val value = current.toString().trim()
+            if (value.isNotEmpty()) sentences.add(value)
+            current.clear()
+        }
+        for ((index, character) in trimmed.withIndex()) {
+            current.append(character)
+            if (character == '\n' || character in "。！？；") {
+                flushSentence()
+            } else if (character in "!?;") {
+                val next = trimmed.getOrNull(index + 1)
+                if (next == null || next.isWhitespace()) flushSentence()
+            }
+        }
+        flushSentence()
+        // For the very first audio, allow the opener to end at a comma/colon inside the first
+        // sentence. A 58-char first window still took ~9 s; a natural ~16-28 char clause brings
+        // first audio down toward the short-sentence latency while keeping a clean pause boundary.
+        if (sentences.isNotEmpty() && sentences[0].length > firstMaxChars) {
+            val first = sentences[0]
+            val cut = first.lastIndexOfAny(charArrayOf('，', '、', '：', ',', ':', '；', ';'), firstMaxChars - 1)
+            val haveClause = cut >= 2
+            val stop = if (haveClause) cut + 1 else minOf(firstMaxChars, first.length)
+            if (haveClause || first.length > firstMaxChars) {
+                val head = first.substring(0, stop).trim()
+                val tail = first.substring(stop).trim()
+                sentences.removeAt(0)
+                if (tail.isNotEmpty()) sentences.add(0, tail)
+                if (head.isNotEmpty()) sentences.add(0, head)
+            }
+        }
+        // During the warm-up prefix use clause-sized units (comma/colon/semicolon), not whole
+        // sentences: a 28-char remainder sentence still costs ~5.3 s and leaves a multi-second
+        // gap after the 1.2 s opener. Short clauses let the next real block arrive while the
+        // opener is still playing; after the prefix switch back to sentence units for throughput.
+        val fineChars = maxOf(120, firstMaxChars * 10)
+        val units = mutableListOf<String>()
+        var consumedForWarmup = 0
+        for (sentence in sentences) {
+            if (consumedForWarmup < fineChars) {
+                val clause = StringBuilder()
+                for (character in sentence) {
+                    clause.append(character)
+                    if (character in "，、：,:；;") {
+                        val part = clause.toString().trim()
+                        if (part.isNotEmpty()) units.add(part)
+                        clause.clear()
+                    }
+                }
+                val tailPart = clause.toString().trim()
+                if (tailPart.isNotEmpty()) units.add(tailPart)
+                consumedForWarmup += sentence.length
+            } else {
+                units.add(sentence)
+                consumedForWarmup += sentence.length
+            }
+        }
+        // Bound an unusually long sentence/clause at a clause mark near the limit, else hard-cut.
+        val bounded = mutableListOf<String>()
+        for (sentence in units) {
+            var remaining = sentence
+            while (remaining.length > maxChars) {
+                var cut = remaining.lastIndexOfAny(charArrayOf('，', ',', '、', '：', ':'), maxChars)
+                if (cut < maxChars / 2) cut = maxChars
+                val piece = remaining.substring(0, cut).trim()
+                if (piece.isNotEmpty()) bounded.add(piece)
+                remaining = remaining.substring(cut).trim()
+            }
+            if (remaining.isNotEmpty()) bounded.add(remaining)
+        }
+        val result = mutableListOf<String>()
+        val batch = StringBuilder()
+        // Progressive warm-up instead of a fixed tiny opener followed by a 240-char cliff.
+        // Early real blocks grow geometrically so playback can start on a small opener while the
+        // next, slightly longer block is already being synthesized; once the stream is warm the
+        // planner reaches the high-throughput full window (RTF<1).
+        val ramp = listOf(firstMaxChars, maxOf(firstMaxChars, 24), maxOf(firstMaxChars, 48),
+            maxOf(firstMaxChars, 96), maxOf(firstMaxChars, 160), maxChars)
+            .filter { it <= maxChars }.distinct().sorted()
+        var level = 0
+        fun flushBatch() {
+            val value = batch.toString().trim()
+            if (value.isNotEmpty()) {
+                result.add(value)
+                if (result.size > 1 && level < ramp.lastIndex) level++
+            }
+            batch.clear()
+        }
+        for (sentence in bounded) {
+            val target = ramp[level]
+            if (batch.isNotEmpty() && batch.length + sentence.length > target) flushBatch()
+            batch.append(sentence)
+            if (batch.length >= ramp[level]) flushBatch()
+        }
+        flushBatch()
+        return result
+    }
+
+    private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 }
 
 /** Offline English frontend: lexicon lookup produces Piper token strings without network/espeak. */
@@ -125,6 +288,27 @@ internal class PiperEnglishFrontend(context: Context) {
         flushWord()
         while (result.isNotEmpty() && result.last() == " ") result.removeAt(result.lastIndex)
         return result
+    }
+
+    /**
+     * Maps the compact frontend's token strings to the exact Piper phoneme-ID stream consumed by
+     * the direct ORT candidate: BOS, PAD, token/PAD pairs, EOS. The production sherpa path keeps
+     * using the token strings directly; only the opt-in streaming candidate needs integer IDs.
+     */
+    fun phonemeIds(tokens: List<String>): IntArray {
+        val bos = vocabulary["^"] ?: error("Piper vocabulary is missing BOS")
+        val pad = vocabulary["_"] ?: error("Piper vocabulary is missing PAD")
+        val eos = vocabulary["$"] ?: error("Piper vocabulary is missing EOS")
+        val ids = ArrayList<Int>(tokens.size * 2 + 3)
+        ids.add(bos)
+        ids.add(pad)
+        for (token in tokens) {
+            val id = vocabulary[token] ?: throw IllegalArgumentException("token missing from vocabulary: $token")
+            ids.add(id)
+            ids.add(pad)
+        }
+        ids.add(eos)
+        return ids.toIntArray()
     }
 
     private fun appendWord(word: String, out: MutableList<String>, depth: Int) {

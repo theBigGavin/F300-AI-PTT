@@ -1,0 +1,4 @@
+- insert:
+    - id: shengtan-a2ui-bridge
+      name: 'dsh-shengtan-a2ui-bridge'
+      config: {}

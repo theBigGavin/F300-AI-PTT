@@ -1,0 +1,435 @@
+// Deterministic local tests for the bridge plugin using an in-process mock DSH
+// service. No model calls and no profile mutation. Complements bridge-smoke.mjs,
+// which exercises the installed plugin against the real running Host.
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import path from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { apply } from '../index.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const results = [];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
+};
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+async function waitFor(predicate, label, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await sleep(5);
+  }
+}
+
+function makeHarness({ createAgent, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' } }) {
+  const state = { effects: [], logs: [], creations: [], disposedSessions: [], cancelled: [] };
+  const ctx = {
+    logger: {
+      info: (message) => state.logs.push(`info ${message}`),
+      warn: (message) => state.logs.push(`warn ${message}`),
+    },
+    effect(execute) {
+      const disposer = execute();
+      state.effects.push(disposer);
+      return disposer;
+    },
+    agentDefaultModel: { currentSelection: () => ({ ...selection }) },
+    agents: {
+      async create(options) {
+        state.creations.push(options);
+        return createAgent(options, state);
+      },
+    },
+  };
+  return { ctx, state };
+}
+
+async function startBridge(options) {
+  const port = await freePort();
+  const harness = makeHarness(options);
+  await apply(harness.ctx, { port, host: '127.0.0.1', ...(options.config ?? {}) });
+  return {
+    ...harness,
+    port,
+    url: `http://127.0.0.1:${port}`,
+    async stop() {
+      for (const disposer of harness.state.effects.reverse()) await disposer();
+    },
+  };
+}
+
+async function postChat(base, body, init = {}) {
+  const response = await fetch(`${base}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+    ...init,
+  });
+  const text = await response.text();
+  let json;
+  try { json = JSON.parse(text); } catch { json = undefined; }
+  return { status: response.status, headers: response.headers, text, json };
+}
+
+async function test(name, fn) {
+  const started = Date.now();
+  try {
+    const detail = await fn();
+    results.push({ name, ok: true, elapsedMs: Date.now() - started, ...(detail === undefined ? {} : { detail }) });
+  } catch (error) {
+    results.push({ name, ok: false, elapsedMs: Date.now() - started, error: String(error?.stack ?? error) });
+  }
+}
+
+// ---------------------------------------------------------------------------
+await test('real reply with quotes/newlines/Markdown/backslashes/emoji becomes valid compact a2ui/1 JSON; usage is real and converted to OpenAI accounting', async () => {
+  const reply = '  **声谈** 回复：\n"第一行" \\ slash / 🚀  \n第二行 with `code`  ';
+  const trimmedReply = reply.trim();
+  const captured = {};
+  const bridge = await startBridge({
+    createAgent(options, state) {
+      const idle = deferred();
+      const model = options.agentOptions.model;
+      const source = { kind: 'model', provider: options.agentOptions.provider, model, replayState: { opaque: true } };
+      return {
+        agent: {
+          id: options.sessionId,
+          followup(message) { captured.message = message; idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel(cause) { captured.cancel = cause; idle.resolve(); },
+          session: {
+            async readEvents() {
+              return [
+                { type: 'turn/start', seq: 4, data: { turn: 1 } },
+                // Earlier assistant tool-call step: its text is provisional history and has usage to aggregate.
+                { type: 'assistant/message', seq: 16, data: { message: { role: 'assistant', source, content: [{ type: 'reasoning', text: 'PRIVATE_REASONING_DO_NOT_RETURN' }, { type: 'tool-call', id: 't1', name: 'mock', arguments: '{}' }, { type: 'text', text: 'intermediate ' }] }, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 93, cacheReadTokens: 90 } } },
+                { type: 'assistant/attempt', seq: 17, data: { message: { role: 'assistant', source, content: [{ type: 'text', text: 'TRANSIENT_ATTEMPT_DO_NOT_RETURN' }] } } },
+                // Final assistant message: multiple text blocks concatenate without separators.
+                { type: 'assistant/message', seq: 20, data: { message: { role: 'assistant', source, content: [{ type: 'reasoning', text: 'PRIVATE_REASONING_DO_NOT_RETURN' }, { type: 'text', text: '  **声谈** 回复：\n"第一行" \\ slash / 🚀  \n' }, { type: 'text', text: '第二行 with `code`  ' }] }, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 108, cacheReadTokens: 90, cacheWriteTokens: 3 } } },
+                // Later whitespace-only assistant message must not erase real text.
+                { type: 'assistant/message', seq: 21, data: { message: { role: 'assistant', source, content: [{ type: 'text', text: '   \n ' }] }, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } } },
+                { type: 'turn/end', seq: 22, data: { turn: 1, reason: { kind: 'completed' } } },
+              ];
+            },
+          },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const response = await postChat(bridge.url, { model: 'dsh-a2ui', messages: [{ role: 'user', content: ' 请测试特殊字符 ' }] });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get('x-dsh-protocol'), 'a2ui/1');
+    const sessionId = response.headers.get('x-dsh-session-id');
+    assert.match(sessionId, /^session-[0-9a-f-]{36}$/);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.json.object, 'chat.completion');
+    assert.equal(response.json.choices[0].message.role, 'assistant');
+    assert.equal(response.json.choices[0].finish_reason, 'stop');
+    assert.equal(response.json.model, 'mock-model');
+    const content = response.json.choices[0].message.content;
+    assert.equal(typeof content, 'string');
+    const envelope = JSON.parse(content);
+    assert.equal(content, JSON.stringify(envelope));
+    assert.equal(envelope.f300, 'a2ui/1');
+    assert.equal(envelope.speak, trimmedReply);
+    assert.equal(envelope.messages.length, 1);
+    const surface = envelope.messages[0];
+    assert.equal(surface.version, '1.0');
+    assert.match(surface.createSurface.surfaceId, /^dsh-[0-9a-f-]{36}$/);
+    assert.equal(surface.createSurface.catalogId, 'https://f300.aiptt.local/catalogs/voice/v1/catalog.json');
+    assert.equal(surface.createSurface.components.length, 1);
+    assert.deepEqual(surface.createSurface.components[0], {
+      id: 'root', component: 'VoiceReply', label: '声谈 · DSH', meta: 'DSH · mock-provider/mock-model',
+      tone: 'calm', text: trimmedReply, duration: '0:00', playing: false, playLabel: '重播',
+      playAction: { event: { name: 'replay_reply' } },
+    });
+    assert.ok(!content.includes('PRIVATE_REASONING_DO_NOT_RETURN'));
+    assert.ok(!content.includes('TRANSIENT_ATTEMPT_DO_NOT_RETURN'));
+    assert.ok(content.includes('\\"第一行\\"'));
+    assert.ok(content.includes('\\n'));
+    // Exact identified public UserMessage shape and model selection captured from the default service.
+    assert.match(captured.message.id, /^[0-9a-f-]{36}$/);
+    assert.equal(captured.message.role, 'user');
+    assert.deepEqual(captured.message.content, [{ type: 'text', text: '请测试特殊字符' }]);
+    assert.deepEqual(captured.message.source, { kind: 'user' });
+    assert.equal(bridge.state.creations.length, 1);
+    assert.equal(bridge.state.creations[0].sessionId, sessionId);
+    assert.deepEqual(bridge.state.creations[0].agentOptions, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    // Default voice behavior: the documented scoped restriction is installed for this Agent only.
+    let restriction;
+    assert.equal(typeof bridge.state.creations[0].setup, 'function');
+    bridge.state.creations[0].setup({ tools: { restrict(filter) { restriction = filter; return () => {}; } } });
+    assert.deepEqual(restriction, { allow: [] });
+    // OpenAI-style usage totals: DSH counts are disjoint; prompt_tokens is aggregate input incl. cache.
+    assert.deepEqual(response.json.usage, {
+      prompt_tokens: 1 + 10 + 90 + 90 + 3,
+      completion_tokens: 2 + 5 + 0,
+      total_tokens: 93 + 108 + 0,
+      prompt_tokens_details: { cached_tokens: 180 },
+    });
+    await waitFor(() => bridge.state.disposedSessions.includes(sessionId), 'successful handle disposal');
+    const health = await (await fetch(`${bridge.url}/health`)).json();
+    assert.equal(health.status, 'ok');
+    assert.deepEqual(health.model, { id: 'dsh-a2ui', provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high', source: 'agentDefaultModel' });
+  } finally { await bridge.stop(); }
+  return { reply: trimmedReply, usage: { prompt_tokens: 194, completion_tokens: 7, total_tokens: 201 } };
+});
+
+await test('config provider/model/reasoningEffort/allowHostTools override; text-parts array is joined with newline and only last user turn is sent', async () => {
+  const captured = {};
+  const bridge = await startBridge({
+    config: { provider: 'override-provider', model: 'override-model', reasoningEffort: 'low', allowHostTools: true },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup(message) { captured.message = message; idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'override-provider', model: 'override-model' }, content: [{ type: 'text', text: ' OK ' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const health = await (await fetch(`${bridge.url}/health`)).json();
+    assert.deepEqual(health.model, { id: 'dsh-a2ui', provider: 'override-provider', model: 'override-model', reasoningEffort: 'low', source: 'config' });
+    const models = await (await fetch(`${bridge.url}/v1/models`)).json();
+    assert.deepEqual(models.data.map((m) => m.id), ['dsh-a2ui', 'override-model']);
+    const response = await postChat(bridge.url, { model: 'anything', messages: [
+      { role: 'user', content: 'OLD_USER_TURN_MUST_NOT_BE_SENT' },
+      { role: 'assistant', content: 'OLD_ASSISTANT_MUST_NOT_BE_SENT' },
+      { role: 'system', content: 'REQUEST_SYSTEM_MUST_NOT_BE_SENT' },
+      { role: 'user', content: [{ type: 'text', text: '第一段' }, { type: 'text', text: 'second part' }] },
+    ] });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(captured.message.content[0].text, '第一段\nsecond part');
+    assert.equal(response.json.model, 'override-model');
+    assert.equal(JSON.parse(response.json.choices[0].message.content).messages[0].createSurface.components[0].meta, 'DSH · override-provider/override-model');
+    assert.deepEqual(bridge.state.creations[0].agentOptions, { provider: 'override-provider', model: 'override-model', reasoningEffort: 'low' });
+    assert.equal(bridge.state.creations[0].setup, undefined, 'allowHostTools:true keeps the Host tools instead of installing the restriction');
+  } finally { await bridge.stop(); }
+  return { forwardedPrompt: '第一段\nsecond part', route: 'override-provider/override-model', allowHostTools: true };
+});
+
+await test('provider turn error returns OpenAI-style error without echoing raw upstream detail, and still disposes handle', async () => {
+  const bridge = await startBridge({
+    createAgent(options, state) {
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() {},
+          whenIdle: async () => {},
+          cancel() {},
+          session: { async readEvents() { return [
+            { type: 'assistant/attempt', data: { stream: [] } },
+            { type: 'turn/end', data: { reason: { kind: 'error', error: { message: 'RAW_UPSTREAM_SECRET_DETAIL', code: 'provider_timeout', status: 503 } } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const response = await postChat(bridge.url, { messages: [{ role: 'user', content: 'hello' }] });
+    assert.equal(response.status, 504);
+    assert.equal(response.json.error.code, 'upstream_timeout');
+    assert.equal(response.json.error.type, 'upstream_error');
+    assert.equal(response.json.error.param, null);
+    assert.ok(!response.text.includes('RAW_UPSTREAM_SECRET_DETAIL'));
+    assert.equal(response.headers.get('x-dsh-protocol'), 'a2ui/1');
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'dispose after provider error');
+    assert.ok(!bridge.state.logs.join('\n').includes('RAW_UPSTREAM_SECRET_DETAIL'));
+    assert.ok(bridge.state.logs.some((line) => line.includes('provider_timeout')));
+  } finally { await bridge.stop(); }
+  return { status: 504, code: 'upstream_timeout', rawUpstreamDetailEchoed: false };
+});
+
+await test('completed turn without non-blank assistant text returns 502 empty_assistant_reply (no fabricated fallback)', async () => {
+  const bridge = await startBridge({
+    createAgent(options, state) {
+      return {
+        agent: {
+          id: options.sessionId, followup() {}, whenIdle: async () => {}, cancel() {},
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'p', model: 'm' }, content: [{ type: 'reasoning', text: 'only private reasoning' }, { type: 'text', text: ' \n ' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const response = await postChat(bridge.url, { messages: [{ role: 'user', content: 'hello' }] });
+    assert.equal(response.status, 502);
+    assert.equal(response.json.error.code, 'empty_assistant_reply');
+    assert.ok(!('choices' in response.json));
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'dispose after empty reply');
+  } finally { await bridge.stop(); }
+  return { status: 502, code: 'empty_assistant_reply' };
+});
+
+await test('timeout cancels the real agent activity with hook cause, returns 504, disposes handle, and server stays healthy', async () => {
+  const bridge = await startBridge({
+    config: { timeoutMs: 160 },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { state.followedUp = true; },
+          whenIdle: () => idle.promise,
+          cancel(cause) { state.cancelled.push({ cause }); idle.resolve(); },
+          session: { async readEvents() { return [{ type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'a2ui-bridge timeout' } } } }]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const started = Date.now();
+    const response = await postChat(bridge.url, { messages: [{ role: 'user', content: 'slow prompt' }] });
+    const elapsed = Date.now() - started;
+    assert.equal(response.status, 504, response.text);
+    assert.equal(response.json.error.code, 'upstream_timeout');
+    assert.equal(response.json.error.type, 'upstream_error');
+    assert.match(response.headers.get('x-dsh-session-id'), /^session-/);
+    assert.ok(elapsed < 3000, `timeout took too long: ${elapsed}ms`);
+    assert.equal(bridge.state.cancelled.length, 1);
+    assert.deepEqual(bridge.state.cancelled[0].cause, { kind: 'hook', reason: 'a2ui-bridge timeout' });
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'dispose after timeout');
+    const health = await fetch(`${bridge.url}/health`);
+    assert.equal(health.status, 200);
+  } finally { await bridge.stop(); }
+  return { status: 504, code: 'upstream_timeout', cancelCause: { kind: 'hook', reason: 'a2ui-bridge timeout' }, serverHealthyAfter: true };
+});
+
+await test('maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session', async () => {
+  const gates = new Map();
+  const bridge = await startBridge({
+    config: { maxConcurrent: 1 },
+    createAgent(options, state) {
+      const gate = deferred();
+      gates.set(options.sessionId, gate);
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() {},
+          whenIdle: () => gate.promise,
+          cancel() { gate.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: 'gated reply' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const firstPromise = postChat(bridge.url, { messages: [{ role: 'user', content: 'first' }] });
+    await waitFor(() => bridge.state.creations.length === 1, 'first agent created');
+    const second = await postChat(bridge.url, { messages: [{ role: 'user', content: 'second' }] });
+    assert.equal(second.status, 429);
+    assert.equal(second.json.error.code, 'too_many_concurrent_requests');
+    assert.equal(bridge.state.creations.length, 1);
+    gates.get(bridge.state.creations[0].sessionId).resolve();
+    const first = await firstPromise;
+    assert.equal(first.status, 200, first.text);
+    assert.equal(JSON.parse(first.json.choices[0].message.content).speak, 'gated reply');
+    assert.equal(bridge.state.creations.length, 1);
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'first request disposed');
+    // Once the first request settled and disposed, the single slot is free again
+    // and the next request gets its own fresh session.
+    const thirdPromise = postChat(bridge.url, { messages: [{ role: 'user', content: 'third' }] });
+    await waitFor(() => bridge.state.creations.length === 2, 'second agent created after first released its slot');
+    const secondSessionId = bridge.state.creations[1].sessionId;
+    assert.notEqual(secondSessionId, bridge.state.creations[0].sessionId);
+    gates.get(secondSessionId).resolve();
+    const third = await thirdPromise;
+    assert.equal(third.status, 200, third.text);
+    assert.equal(JSON.parse(third.json.choices[0].message.content).speak, 'gated reply');
+    await waitFor(() => bridge.state.disposedSessions.length === 2, 'second request disposed');
+  } catch (error) {
+    // Resolve any gated requests so bridge.stop() cannot wait on them.
+    for (const gate of gates.values()) gate.resolve();
+    throw error;
+  } finally { await bridge.stop(); }
+  return { first: 200, excessWhileBusy: 429, nextAfterRelease: 200, acceptedSessions: 2 };
+});
+
+await test('dispose with an in-flight request cancels agent, disposes handle, closes listener/socket, releases port, and rejects new health', async () => {
+  let followed;
+  const followedPromise = new Promise((resolve) => { followed = resolve; });
+  const bridge = await startBridge({
+    config: { timeoutMs: 30000 },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { followed(); },
+          whenIdle: () => idle.promise,
+          cancel(cause) { state.cancelled.push({ cause }); idle.resolve(); },
+          session: { async readEvents() { return [{ type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'a2ui-bridge disposed' } } } }]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  const inFlight = postChat(bridge.url, { messages: [{ role: 'user', content: 'in flight during dispose' }] }).then(
+    (response) => ({ response }),
+    (error) => ({ error }),
+  );
+  await followedPromise;
+  const stopping = Date.now();
+  await bridge.stop();
+  const stopElapsed = Date.now() - stopping;
+  const settled = await inFlight;
+  assert.ok(stopElapsed < 5000, `dispose took ${stopElapsed}ms`);
+  if ('response' in settled) {
+    assert.equal(settled.response.status, 503);
+    assert.equal(settled.response.json.error.code, 'bridge_stopping');
+  }
+  assert.equal(bridge.state.cancelled.length, 1);
+  assert.deepEqual(bridge.state.cancelled[0].cause, { kind: 'hook', reason: 'a2ui-bridge disposed' });
+  await waitFor(() => bridge.state.disposedSessions.length === 1, 'in-flight handle disposed');
+  await assert.rejects(fetch(`${bridge.url}/health`));
+  // Port must be bindable again immediately after dispose resolves.
+  await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(bridge.port, '127.0.0.1', () => probe.close(() => resolve()));
+  });
+  return { stopElapsedMs: stopElapsed, inFlightOutcome: 'response' in settled ? settled.response.status : 'socket-closed', cancelCause: { kind: 'hook', reason: 'a2ui-bridge disposed' }, portReleased: true };
+});
+
+// ---------------------------------------------------------------------------
+const passed = results.filter((result) => result.ok).length;
+const report = { schema: 'dsh-shengtan-a2ui-bridge/unit-evidence/1', testedAt: new Date().toISOString(), runtime: process.version, kind: 'in-process mock DSH services (no model calls)', total: results.length, passed, failed: results.length - passed, results };
+await mkdir(path.join(here, '..', 'test-evidence'), { recursive: true });
+await writeFile(path.join(here, '..', 'test-evidence', 'bridge-unit-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
+for (const result of results) console.log(`${result.ok ? 'PASS' : 'FAIL'} ${result.name} (${result.elapsedMs}ms)${result.ok ? '' : '\n' + result.error}`);
+console.log(`${passed}/${results.length} passed`);
+if (passed !== results.length) process.exitCode = 1;

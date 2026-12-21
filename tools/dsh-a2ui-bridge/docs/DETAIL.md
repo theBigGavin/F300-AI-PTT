@@ -1,0 +1,66 @@
+# Shengtan A2UI bridge
+
+This Host-only plugin lets the Shengtan (声谈) voice client talk to a real DeepSeek Harness Agent in the running desktop Host. It is not a canned reply server: each request creates its own DSH session, sends the prompt through `agent.followup()`, waits for the durable turn to end, and reads the committed `assistant/message` text from that session's log.
+
+## Endpoints
+
+Default listener: `http://127.0.0.1:11435` (loopback only unless configured otherwise).
+
+| Method and path | Result |
+|---|---|
+| `GET /health` | `{status:"ok", protocol:"a2ui/1", plugin, version, model:{id, provider, model, reasoningEffort?, source}}`. No credentials or prompt data. |
+| `GET /v1/models` | OpenAI model list containing `dsh-a2ui`; also lists the active model id when it differs. |
+| `POST /v1/chat/completions` | Standard non-streaming `chat.completion` JSON. `choices[0].message.content` is a string of compact JSON forming an `a2ui/1` envelope with one `VoiceReply` surface. |
+
+### Example
+
+```powershell
+$body = @{ model = 'dsh-a2ui'; messages = @(@{ role = 'user'; content = '请用一句中文回答：声谈测试是否成功？' }) } | ConvertTo-Json -Depth 6
+$reply = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:11435/v1/chat/completions' -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$envelope = $reply.choices[0].message.content | ConvertFrom-Json
+$envelope.speak                                   # actual final model reply
+$envelope.messages[0].createSurface.components[0] # VoiceReply, text = same actual reply
+```
+
+The response headers include `X-DSH-Session-Id` (the real persisted DSH session) and `X-DSH-Protocol: a2ui/1`. `model` is the actual model reported by the committed assistant message. `usage` is included only when every committed assistant message reported a complete token sample; it is real provider accounting, not an estimate. DSH counts cached input separately, so OpenAI `prompt_tokens` is the aggregate of uncached, cache-read and cache-write input, `completion_tokens` is output, and `prompt_tokens_details.cached_tokens` reports cache reads.
+
+## Configuration
+
+Override the row's `config` in the profile patch (or through the profile's normal plugin configuration path):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `host` | `"127.0.0.1"` | Listen address. |
+| `port` | `11435` | Listen port, 1–65535. |
+| `timeoutMs` | `120000` | Per-request budget covering agent creation and the turn; on expiry the session is cancelled and the HTTP call returns an OpenAI-style 504 error. |
+| `maxBodyBytes` | `262144` | Maximum request body; larger bodies get 413. |
+| `maxConcurrent` | `8` | Simultaneous completions; excess requests get a 429 error. Each accepted request still gets its own session. |
+| `allowHostTools` | `false` | When false, the bridge applies a scoped `agentCtx.tools.restrict({allow: []})` during Agent setup, so voice turns are plain conversation with no inherited Host tools. Set true to keep the Host's normal tools for bridge sessions. |
+| `provider`, `model` | unset | Optional route pair. Both must be set to override the live `ctx.agentDefaultModel.currentSelection()`. |
+| `reasoningEffort` | unset | Optional adapter reasoning effort. Overrides the default for the chosen route; a configured provider/model pair does not inherit the old route's effort. |
+
+Example override: `config: { port: 11436, provider: deepseek, model: deepseek-chat }`.
+
+## Request and reply contract
+
+- `messages` must be an array containing a `user` message. The bridge reads the **last** user message. Its `content` may be a string or an array of `{type:"text", text:"..."}` parts; multiple parts are joined with a newline. Blank or missing prompts are rejected with 400.
+- Earlier turns are not replayed. System, developer, assistant and tool messages in the request are ignored. The DSH agent still uses its own normal runtime prompt. With the default `allowHostTools:false`, no inherited Host tools are exposed to that bridge-owned Agent; other sessions in the Host are unaffected.
+- Successful replies have `message.role === "assistant"`, a string `content`, and `finish_reason` `"stop"` (or `"length"` when the model hit its output ceiling). The string is compact JSON:
+
+```json
+{"f300":"a2ui/1","speak":"<trimmed final assistant text>","messages":[{"version":"1.0","createSurface":{"surfaceId":"dsh-<uuid>","catalogId":"https://f300.aiptt.local/catalogs/voice/v1/catalog.json","components":[{"id":"root","component":"VoiceReply","label":"声谈 · DSH","meta":"DSH · <provider/model>","tone":"calm","text":"<same text>","duration":"0:00","playing":false,"playLabel":"重播","playAction":{"event":{"name":"replay_reply"}}}]}}]}
+```
+
+- `speak` and the component's `text` are the trimmed real assistant text. Quotes, newlines and Markdown are escaped by JSON serialization, never interpolated into invalid JSON.
+- Only committed `assistant/message` text blocks count. Reasoning blocks, transient stream attempts, tool output, user input and error fragments are never returned as the assistant reply.
+- Errors use `{"error":{"message","type","param":null,"code"}}` with 400 for malformed JSON or invalid requests, 404 for unknown routes, 405 for wrong methods, 413 for oversized bodies, 429 for concurrency or provider rate limits, 504 for bridge/provider timeouts, 502 for failed or incomplete model turns, and 500/503 for bridge/runtime failures. Raw upstream errors and secrets are not echoed; diagnostic logs contain only safe status/code/session metadata.
+
+## Limitations and operational notes
+
+- **One-shot and stateless.** This is a single-turn voice gateway, not a full Chat Completions implementation. It does not implement streaming (`"stream":true` returns 400), tools/function calling, multimodal image or audio parts, `n`, logprobs, or conversation memory. Use a fresh prompt for each independent question.
+- **Real sessions, real cost and data.** Each request is a new DSH session on the configured default model and consumes provider quota. Completed sessions remain in the DSH session store for inspection and are not deleted by the bridge; their prompts and replies are therefore stored there. Avoid sending secrets or regulated data that you would not put in a normal DSH session.
+- **Tools are off by default.** Without `allowHostTools:true`, the created Agent has the normal DSH prompt but no inherited tools, so it replies in one conversational turn and cannot run code, read files or use computer control through the bridge. If the operator explicitly sets `allowHostTools:true`, the created session keeps the Host's configured tools and permissions: a prompt can then make the model call code/computer-use, filesystem or shell tools, take many extra turns, consume more quota and read or change data. During development, before this restriction was added, the simple Chinese smoke prompt made the unrestricted agent perform many tool calls, and one run exhausted the initial 120-second budget. Only enable tools for trusted prompts and deployments, and monitor cost and side effects.
+- **No authentication or TLS.** Defaults bind only loopback. Do not bind this endpoint to an untrusted network; changing `host` is the operator's responsibility.
+- **Static presentation fields.** `duration:"0:00"`, `playing:false`, `tone:"calm"` and the replay action are fixed VoiceReply presentation metadata required by the protocol; the bridge neither synthesizes audio nor measures speech duration. It always emits a `VoiceReply` surface; it does not ask the model to produce arbitrary A2UI components.
+- **Model behavior.** The reply is only as available and accurate as the configured provider/model. Provider failures, rate limits, cancellation or timeout return the error statuses above and never fall back to canned text. If a turn finishes without non-blank assistant text, the bridge returns a 502 error.
+- **Lifecycle.** Disabling, reloading or otherwise disposing the plugin stops accepting connections, cancels in-flight bridge requests, waits for their Agent handles to be disposed, closes server sockets, and leaves already persisted session logs intact. Shutdown waits up to 15 seconds for in-flight handles before force-closing remaining sockets. Restarting the plugin does not resume old sessions; every request always starts a new one.

@@ -3,6 +3,42 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Builds the opt-in Piper split-decoder JNI library from source on every clean build. The
+// library is placed in a generated jniLibs directory; the production ORT binary is only a
+// link input and is never rewritten.
+def generatedPiperJniDir = file("$buildDir/generated/piperStreamingJniLibs")
+def piperJniOutput = file("$generatedPiperJniDir/armeabi-v7a/libpiper_streaming_jni.so")
+def localProps = new Properties()
+rootProject.file("local.properties").withInputStream { localProps.load(it) }
+def androidSdkDir = file(localProps.getProperty("sdk.dir"))
+def ndkIsWindows = System.getProperty("os.name").toLowerCase().contains("windows")
+def ndkHostTag = ndkIsWindows ? "windows-x86_64" : "linux-x86_64"
+def ndkBinDir = file("$androidSdkDir/ndk/27.2.12479018/toolchains/llvm/prebuilt/$ndkHostTag/bin")
+def piperOrtHeaders = rootProject.file(".cache/onnxruntime-1.28.2/include")
+def piperOrtLibDir = file("src/main/jniLibs/armeabi-v7a")
+
+tasks.register("buildPiperStreamingJni", Exec) {
+    group = "build"
+    description = "Cross-compiles the default-off Piper split-decoder candidate for ARMv7."
+    inputs.files(fileTree("src/main/cpp") { include "*.cpp", "*.h" })
+    inputs.file(file("$piperOrtLibDir/libonnxruntime.so"))
+    outputs.file(piperJniOutput)
+    doFirst { piperJniOutput.parentFile.mkdirs() }
+    commandLine(
+        file("$ndkBinDir/clang++${ndkIsWindows ? '.exe' : ''}").absolutePath,
+        "--target=armv7a-linux-androideabi24", "-fPIC", "-shared", "-O2", "-std=c++17",
+        "-fexceptions", "-frtti",
+        "-I", piperOrtHeaders.absolutePath,
+        "-I", file("src/main/cpp").absolutePath,
+        "-o", piperJniOutput.absolutePath,
+        file("src/main/cpp/piper_streaming_jni.cpp").absolutePath,
+        "-L", piperOrtLibDir.absolutePath, "-lonnxruntime", "-llog", "-landroid", "-static-libstdc++",
+        "-Wl,-soname,libpiper_streaming_jni.so", "-Wl,--no-undefined",
+    )
+}
+
+tasks.named("preBuild").configure { dependsOn("buildPiperStreamingJni") }
+
 android {
     namespace 'com.f300.aiptt'
     compileSdk 35
@@ -56,9 +92,16 @@ android {
     }
 
     kotlinOptions { jvmTarget = '1.8' }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs += [generatedPiperJniDir]
+        }
+    }
 }
 
 dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'

@@ -1,0 +1,61 @@
+# 声谈 A2UI 桥接
+
+这个仅 Host 端插件让声谈语音客户端与正在运行的 DeepSeek Harness 桌面 Host 中的真实 Agent 对话。它不是固定回复服务器：每个请求都会创建独立的 DSH 会话，通过 `agent.followup()` 发送提示词，等待持久化的轮次结束，再从该会话日志中读取已提交的 `assistant/message` 文本。
+
+## 端点
+
+默认监听 `http://127.0.0.1:11435`（除非另行配置，只绑定回环地址）。
+
+| 方法与路径 | 结果 |
+|---|---|
+| `GET /health` | `{status:"ok", protocol:"a2ui/1", plugin, version, model:{id, provider, model, reasoningEffort?, source}}`，不含凭据或提示词数据。 |
+| `GET /v1/models` | OpenAI 模型列表，包含 `dsh-a2ui`；当前实际模型 ID 不同时也会列出。 |
+| `POST /v1/chat/completions` | 标准非流式 `chat.completion` JSON。`choices[0].message.content` 是紧凑 JSON 字符串，即包含一个 `VoiceReply` surface 的 `a2ui/1` 信封。 |
+
+### 示例
+
+```powershell
+$body = @{ model = 'dsh-a2ui'; messages = @(@{ role = 'user'; content = '请用一句中文回答：声谈测试是否成功？' }) } | ConvertTo-Json -Depth 6
+$reply = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:11435/v1/chat/completions' -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$envelope = $reply.choices[0].message.content | ConvertFrom-Json
+$envelope.speak                                   # 模型真实最终回复
+$envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一真实回复
+```
+
+响应头包含 `X-DSH-Session-Id`（真实持久化的 DSH 会话 ID）和 `X-DSH-Protocol: a2ui/1`。响应 `model` 是已提交助手消息报告的实际模型。仅当每条已提交助手消息都带有完整 token 统计时才返回真实 `usage`，不使用估算值。DSH 将缓存输入单独计数，因此 OpenAI 的 `prompt_tokens` 是未缓存、缓存读取与缓存写入输入之和，`completion_tokens` 为输出，`prompt_tokens_details.cached_tokens` 为缓存读取量。
+
+## 配置
+
+可在配置档的插件行 `config` 中覆盖以下字段：
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `host` | `"127.0.0.1"` | 监听地址。 |
+| `port` | `11435` | 监听端口，1–65535。 |
+| `timeoutMs` | `120000` | 单次请求预算，覆盖创建 Agent 和整个轮次；超时会取消会话并返回 OpenAI 风格 504 错误。 |
+| `maxBodyBytes` | `262144` | 请求体最大字节数，超出返回 413。 |
+| `maxConcurrent` | `8` | 同时进行的补全请求上限，超出返回 429。每个被接受的请求仍有独立会话。 |
+| `allowHostTools` | `false` | 为 false 时，桥接在 Agent 启动阶段应用作用域受限的 `agentCtx.tools.restrict({allow: []})`，使语音请求只做普通对话，不继承任何 Host 工具。设为 true 可为桥接会话保留 Host 的正常工具。 |
+| `provider`、`model` | 未设置 | 可选路由覆盖，必须成对配置；未配置时实时读取 `ctx.agentDefaultModel.currentSelection()`。 |
+| `reasoningEffort` | 未设置 | 可选推理强度；未覆盖路由时覆盖默认路由的强度，显式配置的 provider/model 对不继承旧路由的推理强度。 |
+
+覆盖示例：`config: { port: 11436, provider: deepseek, model: deepseek-chat }`。
+
+## 请求与回复约定
+
+- `messages` 必须包含至少一条 `user` 消息，桥接只读取**最后一条**用户消息。其 `content` 可为字符串，或 `{type:"text", text:"..."}` 文本片段数组；多个片段以换行连接。缺失或空白提示词返回 400。
+- 不重放缓历轮次，忽略请求中的 system、developer、assistant、tool 消息；DSH Agent 仍使用自身正常的运行时提示。默认 `allowHostTools:false` 时，该桥接专属 Agent 不会看到任何继承的 Host 工具，Host 中其他会话不受影响。
+- 成功响应的 `message.role` 为 `"assistant"`，`content` 为字符串，`finish_reason` 为 `"stop"`（达到输出上限时为 `"length"`）。字符串是紧凑 JSON，结构与英文文档一致：`f300:"a2ui/1"`、`speak`、一个 `version:"1.0"` 的 `createSurface`，其中 `surfaceId` 为 `dsh-<uuid>`、`catalogId` 为声谈语音目录，根组件为 `VoiceReply`（`label:"声谈 · DSH"`、`meta:"DSH · <provider/model>"`、`tone:"calm"`、`text`、`duration:"0:00"`、`playing:false`、`playLabel:"重播"`、`playAction.event.name:"replay_reply"`）。
+- `speak` 与组件的 `text` 都是经过裁剪的真实助手最终文本。引号、换行、Markdown 均由 JSON 序列化转义，不会拼出非法 JSON。
+- 只统计已提交的 `assistant/message` 文本块；推理块、临时流式尝试、工具输出、用户输入和错误片段都不会冒充助手回复。
+- 错误格式为 `{"error":{"message","type","param":null,"code"}}`：格式错误的 JSON 或无效请求返回 400，未知路径 404，方法错误 405，请求体过大 413，并发或供应商限流 429，桥接或供应商超时 504，模型轮次失败或未完成 502，桥接/运行时故障 500 或 503。不会回显原始上游错误或密钥；诊断日志仅记录安全的状态、错误码和会话标识。
+
+## 限制与运维说明
+
+- **一次性、无状态。** 这是单轮语音网关，不是完整 Chat Completions 实现：不支持流式（`"stream":true` 返回 400）、工具/函数调用、图像或音频多模态片段、`n`、logprobs 或多轮上下文记忆。每个独立问题请使用新的完整提示。
+- **真实会话、真实计费与数据。** 每个请求都会在默认模型上创建新的 DSH 会话并消耗供应商额度。已完成的会话会保留在 DSH 会话存储中供查看，桥接不会删除；提示词与回复因此会存于该存储。不要发送你不愿放入普通 DSH 会话的密钥或敏感数据。
+- **默认关闭工具。** 未显式设置 `allowHostTools:true` 时，所创建的 Agent 保留正常 DSH 提示词，但没有继承工具，因此只做单轮对话回复，不能通过桥接运行代码、读取文件或使用电脑控制。如果运维方显式启用 `allowHostTools:true`，所创建会话会保留 Host 已配置的工具和权限：提示词可能让模型调用代码/电脑操作、文件系统或 shell 工具，产生大量额外轮次、消耗更多额度并读取或更改数据。开发期间，未限制工具的简单中文冒烟提示词确实让真实 Agent 多次调用工具，并最终耗尽首个时间预算。默认受限模式下，只有在受信任的提示词与部署中才应启用工具，并监控费用和副作用。
+- **无身份验证或 TLS。** 默认仅绑定回环地址；不要把端点绑定到不受信任的网络，修改 `host` 的安全责任由运维方承担。
+- **固定展示字段。** `duration:"0:00"`、`playing:false`、`tone:"calm"` 和重播动作是协议要求的固定 VoiceReply 展示元数据；桥接不合成音频，也不测量语音时长。它始终输出 `VoiceReply` surface，不会要求模型生成任意 A2UI 组件。
+- **模型行为。** 回复质量取决于所配置的供应商/模型是否可用。供应商失败、限流、取消或超时都按上述状态返回错误，绝不以固定回复兜底。若轮次结束却没有非空助手文本，返回 502。
+- **生命周期。** 停用、重载或以其他方式销毁插件时，会停止接受连接、取消进行中的桥接请求、等待相关 Agent 句柄销毁、关闭服务器套接字，已持久化的会话日志则保留。关闭时最多等待进行中的句柄 15 秒，之后会强制关闭剩余套接字。重启插件不会恢复旧会话，每个请求仍会创建新会话。

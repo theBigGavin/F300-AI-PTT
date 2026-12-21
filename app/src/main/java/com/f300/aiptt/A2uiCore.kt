@@ -19,7 +19,7 @@ internal data class A2uiSurface(
     var data: Any? = null,
 )
 
-internal data class A2uiEvent(val name: String, val context: Map<String, Any?> = emptyMap())
+data class A2uiEvent(val name: String, val context: Map<String, Any?> = emptyMap())
 
 internal class A2uiStore {
     private val surfaces = LinkedHashMap<String, A2uiSurface>()

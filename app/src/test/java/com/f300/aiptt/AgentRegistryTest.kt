@@ -41,4 +41,15 @@ class AgentRegistryTest {
         assertTrue(AgentRegistry.fromJson("not json").isEmpty())
         assertTrue(AgentRegistry.fromJson(null).isEmpty())
     }
+
+    @Test
+    fun renameChangesOnlyDisplayNameAndRejectsBlank() {
+        val r = AgentRegistry(); r.bind(invite("home", 18102))
+        assertTrue(r.rename("home", "  书房工作站  "))
+        assertEquals("书房工作站", r.current()!!.name)
+        assertEquals("home", r.current()!!.agentId)
+        assertFalse(r.rename("home", "   "))
+        assertFalse(r.rename("missing", "名字"))
+        assertEquals("书房工作站", r.current()!!.name)
+    }
 }

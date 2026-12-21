@@ -1,0 +1,30 @@
+{
+  "name": "dsh-shengtan-a2ui-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local OpenAI-compatible bridge that runs a real DeepSeek Harness Host Agent session per chat request and returns its final reply as a Shengtan a2ui/1 VoiceReply envelope.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

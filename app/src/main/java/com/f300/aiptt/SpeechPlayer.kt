@@ -10,6 +10,8 @@ import android.util.Log
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class StreamChunkTiming(
     val index: Int,
@@ -22,6 +24,9 @@ internal data class StreamChunkTiming(
     val writesFinishedAtMs: Long,
     val bufferedFramesBeforeWrite: Long,
     val starvedBeforeWrite: Boolean,
+    val rawPcm16: Boolean = false,
+    val underrunsBeforeWrite: Int = 0,
+    val underrunsAfterWrite: Int = 0,
 )
 
 /** Serial Matcha synthesis with bounded playback buffering and deterministic interruption. */
@@ -29,6 +34,8 @@ class SpeechPlayer(
     internal val onPlaybackStarted: () -> Unit = {},
 ) {
     internal var onStreamChunk: ((StreamChunkTiming) -> Unit)? = null
+    /** Instrumentation hook: exact final PCM16 chunks delivered by the opt-in candidate. */
+    internal var onRawPcm16: ((ShortArray) -> Unit)? = null
     private val executor = VoiceThreads.single("f300-speech-synthesis", Process.THREAD_PRIORITY_FOREGROUND)
     @Volatile private var stopped = true
     @Volatile private var track: AudioTrack? = null
@@ -41,6 +48,7 @@ class SpeechPlayer(
         val text: String,
         val synthesisStartedAtMs: Long,
         val synthesizedAtMs: Long,
+        val rawPcm16: Boolean = false,
     )
 
     private data class IndexedAudio(val index: Int, val audio: PreparedAudio)
@@ -59,27 +67,62 @@ class SpeechPlayer(
         remote = client
         val playback = ContinuousPlayback()
         val sampleRate = client.sampleRate()
+        val producedMs = AtomicLong(0L)
+        val rawFirstChunkSeen = AtomicBoolean(false)
+        val targetBufferMs = targetBufferMs(text)
         try {
             var index = 0
             var synthesisStartedAtMs = SystemClock.elapsedRealtime()
             BoundedPipeline.run<IndexedAudio>(
-                capacity = 2,
+                // Keep synthesizing ahead of AudioTrack instead of stalling the :tts Binder
+                // callback after two chunks. The voice workers can produce several future
+                // sentences while the consumer is inside a blocking AudioTrack.write().
+                capacity = 32,
                 isActive = isActive,
+                // Do not expose the first syllable and then run dry between sentences. Once
+                // five seconds of PCM are buffered playback starts, or immediately when the
+                // whole (short) reply has already finished synthesizing.
+                startWhen = { producerFinished ->
+                    // Final PCM16 from the candidate already carries production gain/limiting.
+                    // The a12 first chunk is 176 frames (2.816 s) or a whole short utterance, so
+                    // starting on its arrival preserves early audio while the next chunk decodes.
+                    producerFinished || rawFirstChunkSeen.get() || producedMs.get() >= targetBufferMs
+                },
                 consumerStarter = { task ->
                     VoiceThreads.thread("f300-audio-playback", Process.THREAD_PRIORITY_URGENT_AUDIO) { task.run() }
                 },
                 produce = { emit, active ->
-                    client.generate(text, 1.0f, active) { samples ->
-                        val synthesizedAtMs = SystemClock.elapsedRealtime()
-                        emit(IndexedAudio(index++, PreparedAudio(
-                            PcmPlayback.prepare(samples, sampleRate),
-                            sampleRate,
-                            text,
-                            synthesisStartedAtMs,
-                            synthesizedAtMs,
-                        )))
-                        synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                    }
+                    client.generateMixed(
+                        text,
+                        1.0f,
+                        active,
+                        onChunk = { samples ->
+                            val synthesizedAtMs = SystemClock.elapsedRealtime()
+                            producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))
+                            emit(IndexedAudio(index++, PreparedAudio(
+                                PcmPlayback.prepare(samples, sampleRate),
+                                sampleRate,
+                                text,
+                                synthesisStartedAtMs,
+                                synthesizedAtMs,
+                            )))
+                            synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                        },
+                        onPcm16 = { pcm ->
+                            val synthesizedAtMs = SystemClock.elapsedRealtime()
+                            rawFirstChunkSeen.set(true)
+                            producedMs.addAndGet(pcm.size * 1000L / sampleRate.coerceAtLeast(1))
+                            emit(IndexedAudio(index++, PreparedAudio(
+                                pcm,
+                                sampleRate,
+                                text,
+                                synthesisStartedAtMs,
+                                synthesizedAtMs,
+                                rawPcm16 = true,
+                            )))
+                            synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                        },
+                    )
                 },
                 consume = { indexed, active -> playback.write(indexed, active) },
             )
@@ -198,7 +241,9 @@ class SpeechPlayer(
             }
             val hadStarted = started
             val bufferedBefore = if (hadStarted) framesWritten - headPosition(output) else 0L
+            val underrunsBefore = try { output.underrunCount } catch (_: Throwable) { 0 }
             val writeStartedAtMs = SystemClock.elapsedRealtime()
+            if (audio.rawPcm16) onRawPcm16?.invoke(samples)
             var offset = 0
             if (!started) {
                 val initial = minOf(samples.size, PcmResampler.OUTPUT_SAMPLE_RATE / 4)
@@ -213,6 +258,7 @@ class SpeechPlayer(
             }
             if (!isActive()) throw PlaybackCancelled()
             framesWritten += samples.size
+            val underrunsAfter = try { output.underrunCount } catch (_: Throwable) { underrunsBefore }
             onStreamChunk?.invoke(StreamChunkTiming(
                 index = indexed.index,
                 text = audio.text,
@@ -224,6 +270,9 @@ class SpeechPlayer(
                 writesFinishedAtMs = SystemClock.elapsedRealtime(),
                 bufferedFramesBeforeWrite = bufferedBefore,
                 starvedBeforeWrite = hadStarted && bufferedBefore <= 0,
+                rawPcm16 = audio.rawPcm16,
+                underrunsBeforeWrite = underrunsBefore,
+                underrunsAfterWrite = underrunsAfter,
             ))
         }
 
@@ -301,6 +350,34 @@ class SpeechPlayer(
             executor.awaitTermination(3, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+        }
+    }
+
+    companion object {
+        /**
+         * Zero selects the adaptive policy. Tests may set a positive value to force a fixed
+         * lookahead and compare frameworks.
+         */
+        @Volatile internal var INITIAL_BUFFER_MS: Long = 0L
+
+        /** Enough lookahead to hide sentence-sized neural TTS bursts on the four-core A7. */
+        internal fun targetBufferMs(text: String): Long {
+            val forced = INITIAL_BUFFER_MS
+            if (forced > 0L) return forced
+            val segments = LanguageSegments.split(text)
+            val chinese = segments.any { !it.english && it.text.any { c -> c.isLetterOrDigit() } }
+            val english = segments.any { it.english && it.text.any { c -> c.isLetterOrDigit() } }
+            // Matcha sentence batches arrive as one burst, so 3 s is enough to enter playback
+            // safely. Piper's per-sentence VITS passes are slower than real time on the A7 and
+            // arrive in discrete bursts: wait longer so its next burst is produced before the
+            // initial cushion drains. Matcha/Piper hand-offs share the four cores and need the
+            // largest cushion to avoid a mid-sentence gap in both sentence-level and short
+            // word-level switching.
+            return when {
+                chinese && english -> 5_500L
+                english -> 4_500L
+                else -> 3_000L
+            }
         }
     }
 }

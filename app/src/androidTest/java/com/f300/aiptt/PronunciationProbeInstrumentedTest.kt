@@ -57,6 +57,12 @@ class PronunciationProbeInstrumentedTest {
                 "explicit-ai.wav" to "ˌ e ɪ ˈ a ɪ",
                 "explicit-hello.wav" to "h ə l ˈ o ʊ",
                 "explicit-english.wav" to "ˈ ɪ ŋ ɡ l ɪ ʃ",
+                // Official upstream gruut tokens: verify pretokenized bypass of our lexicon path.
+                "explicit-gruut-hello.wav" to "h ə l ˈ O",
+                "explicit-gruut-ai.wav" to "ˌ A ˈ I",
+                "explicit-gruut-sentence.wav" to "h ə l ˈ O , ␠ ð ˈ ɪ s ␠ ɪ z ␠ æ n ␠ ˈ ɔ f l I n ␠ ˈ ɪ ŋ ɡ l ɪ ʃ ␠ t ˈ ɛ s t .",
+                // Official pypinyin TONE3 + gruut tokens for a Chinese/English mixed sentence.
+                "explicit-official-mixed.wav" to "ben3 ji1 ce4 shi4 hui2 fu4 , bu2 shi4 ␠ ˌ A ˈ I ␠ nei4 rong2 .",
             )
             explicit.forEach { (name, phones) ->
                 val started = SystemClock.elapsedRealtime()
@@ -65,7 +71,7 @@ class PronunciationProbeInstrumentedTest {
                     GenerationConfig(
                         sid = 0,
                         speed = 1.0f,
-                        tokens = arrayOf(phones.split(" ").toTypedArray()),
+                        tokens = arrayOf(phones.split(" ").flatMap { if (it == "␠") listOf(" ") else listOf(it) }.toTypedArray()),
                         extra = mapOf("debug" to "1"),
                     ),
                 )

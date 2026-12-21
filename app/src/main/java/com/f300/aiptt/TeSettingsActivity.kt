@@ -1,0 +1,551 @@
+package com.f300.aiptt
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.util.Locale
+
+/**
+ * TE-native settings page. All controls are wired to the same preferences/services as the legacy
+ * page: theme round-trip, Agent management entry, Matcha/Piper preview, network, Kiosk and updates.
+ */
+class TeSettingsActivity : Activity() {
+    private lateinit var ui: TeUiKit
+    private lateinit var palette: TePalette
+    private lateinit var root: LinearLayout
+    private lateinit var runtime: TeAgentRuntime
+    private lateinit var themeRow: LinearLayout
+    private lateinit var fontRow: LinearLayout
+    private lateinit var agentSummary: TextView
+    private lateinit var previewButton: LinearLayout
+    private lateinit var previewLabel: TextView
+    private lateinit var previewStatus: TextView
+    private lateinit var networkSub: TextView
+    private lateinit var kioskSub: TextView
+    private lateinit var kioskButton: TextView
+    private lateinit var updateSub: TextView
+    private lateinit var updateButton: TextView
+    private lateinit var updateDetail: TextView
+    private lateinit var appUpdater: AppUpdater
+    private val handler = Handler(Looper.getMainLooper())
+    private val previewPlayer = SpeechPlayer()
+    private lateinit var previewTtsClient: TtsClient
+    private var previewBusy = false
+    private var previewGeneration = 0
+    private var availableManifest: UpdateManifest? = null
+    private var downloadedUpdate: File? = null
+    private var updateState = UpdateUiState.IDLE
+    private var updateStatusLine = ""
+    private var updateDetailLine = ""
+    private var updateError = false
+    private val positiveTeal: Int
+        get() = if (palette == TePalettes.graphite) palette.teal else palette.tealLo
+
+    private enum class UpdateUiState { IDLE, CHECKING, LATEST, AVAILABLE, DOWNLOADING, READY, ERROR_CHECK, ERROR_DOWNLOAD }
+
+    private val kioskRefresh = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            renderKioskState()
+            if (AppPreferences.kioskEnabled(this@TeSettingsActivity) && !KioskController.isActive(this@TeSettingsActivity)) handler.postDelayed(this, 250)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppPreferences.provisionDedicatedKiosk(this)
+        VoiceResidentService.sync(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        palette = TePalettes.of(this)
+        ui = TeUiKit(this, palette)
+        runtime = TeAgentRuntime.shared(applicationContext)
+        previewTtsClient = TtsClient(applicationContext)
+        appUpdater = AppUpdater(applicationContext, updateListener)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = ui.pageBackground(); tag = "te-settings"
+        }
+        root.addView(ui.header("设置", "DEVICE / VOICE / AGENTS", "v${BuildConfig.VERSION_NAME}", onBack = { finish() }))
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(12))
+        }
+        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        content.addView(buildThemeSection(), moduleParams())
+        content.addView(buildAgentSection(), moduleParams())
+        content.addView(buildSpeechSection(), moduleParams())
+        content.addView(buildSystemSection(), moduleParams())
+        content.addView(buildFontSection(), moduleParams())
+        content.addView(ui.mono("SHENGTAN OS · F300 · BUILT FOR OFFLINE VOICE", 8, palette.muted, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, ui.dp(4), 0, ui.dp(12))
+        })
+        setContentView(root)
+        FontScale.apply(root, AppPreferences.font(this).scale)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::root.isInitialized) return
+        updateNetworkStatus()
+        renderKioskState()
+        renderAgentSummary()
+        if (AppPreferences.kioskEnabled(this)) {
+            KioskController.enter(this)
+            scheduleKioskRefresh()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
+    }
+
+    private fun moduleParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(9) }
+
+    private fun moduleCard(tagValue: String, index: String, indexColor: Int, title: String, desc: String): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = ui.rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
+        setPadding(ui.dp(12), ui.dp(11), ui.dp(12), ui.dp(11))
+        tag = tagValue
+        addView(moduleHeader(index, indexColor, title, desc))
+    }
+
+    private fun moduleHeader(index: String, indexColor: Int, title: String, desc: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        addView(ui.mono(index, 9, palette.inkOnSignal, true).apply {
+            gravity = Gravity.CENTER; background = ui.rounded(indexColor, 4)
+        }, LinearLayout.LayoutParams(ui.dp(25), ui.dp(25)).apply { marginEnd = ui.dp(10) })
+        addView(LinearLayout(this@TeSettingsActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.txt(title, 18.5f, palette.onCard, true))
+            addView(ui.txt(desc, 12, palette.onMutedOrSoft(), false).apply { setPadding(0, ui.dp(3), 0, 0) })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun TePalette.onMutedOrSoft(): Int = muted
+
+    // 01 theme
+    private fun buildThemeSection(): LinearLayout = moduleCard("settings-theme", "01", palette.orange, "外观配色", "暖灰 PUTTY / 石墨 GRAPHITE，全界面同步").apply {
+        themeRow = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
+        addView(themeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(46)).apply { topMargin = ui.dp(10) })
+        renderTheme()
+    }
+
+    private fun renderTheme() {
+        themeRow.removeAllViews()
+        val selected = AppPreferences.theme(this)
+        val options = listOf(
+            Triple(AppThemeMode.LIGHT, "暖灰 PUTTY", TeTokens.PUTTY),
+            Triple(AppThemeMode.DARK, "石墨 GRAPHITE", TeTokens.GRAPHITE),
+        )
+        options.forEachIndexed { index, (mode, label, swatch) ->
+            val active = mode == selected
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = ui.pressed(if (active) palette.dockStroke else palette.card, if (active) palette.dock else palette.inset, TeTokens.R_CARD, if (active) palette.dockStroke else palette.cardStroke)
+                setPadding(ui.dp(10), 0, ui.dp(8), 0)
+                isClickable = true; contentDescription = label
+                addView(TePixelIconView(this@TeSettingsActivity).apply {
+                    setIcon("check", if (active) palette.orangeHi else palette.muted); visibility = if (active) View.VISIBLE else View.INVISIBLE
+                    layoutParams = LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)).apply { marginEnd = ui.dp(5) }
+                })
+                addView(View(this@TeSettingsActivity).apply { background = ui.rounded(swatch, 999, palette.muted) }, LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply { marginEnd = ui.dp(7) })
+                addView(ui.mono(label, 11, if (active) palette.onDock else palette.onCard, true).apply { maxLines = 1 })
+                setOnClickListener {
+                    if (selected != mode) {
+                        stopPreview("配色已切换。")
+                        AppPreferences.setTheme(this@TeSettingsActivity, mode)
+                        recreate()
+                    }
+                }
+            }
+            themeRow.addView(row, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (index == 0) marginEnd = ui.dp(8) })
+        }
+    }
+
+    // 02 agents entry
+    private fun buildAgentSection(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = ui.pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke)
+        setPadding(ui.dp(12), ui.dp(11), ui.dp(11), ui.dp(11))
+        tag = "settings-agent-entry"
+        isClickable = true; contentDescription = "Agent 连接"
+        addView(TePixelIconView(this@TeSettingsActivity).apply {
+            setIcon("agent", palette.inkOnSignal); background = ui.rounded(palette.orange, TeTokens.R_CARD)
+            setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
+        }, LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)).apply { marginEnd = ui.dp(11) })
+        addView(LinearLayout(this@TeSettingsActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(this@TeSettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(ui.mono("02", 9, palette.inkOnSignal, true).apply { gravity = Gravity.CENTER; background = ui.rounded(palette.teal, 4) }, LinearLayout.LayoutParams(ui.dp(25), ui.dp(22)).apply { marginEnd = ui.dp(8) })
+                addView(ui.txt("Agent 连接", 18.5f, palette.onCard, true))
+            })
+            agentSummary = ui.txt("", 11.5f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(6), 0, 0); maxLines = 2 }
+            addView(agentSummary)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(ui.icon("back", 18, palette.muted))
+        setOnClickListener { startActivity(Intent(this@TeSettingsActivity, TeAgentsActivity::class.java)) }
+    }
+
+    private fun renderAgentSummary() {
+        if (!::agentSummary.isInitialized) return
+        val agents = runtime.list()
+        val current = runtime.current()
+        agentSummary.text = if (agents.isEmpty()) {
+            "未绑定 · 可扫描 DSH Agent 二维码接入"
+        } else {
+            agents.take(3).joinToString("   ") { "● ${it.agentId}" } + "   ${agents.size} 已绑定 · 当前 ${current?.name ?: "-"}"
+        }
+    }
+
+    // 03 offline speech
+    private fun buildSpeechSection(): LinearLayout = moduleCard("settings-voice", "03", palette.yellow, "离线播报", "Matcha 中文 · Piper 英文 · 固定自然音色").apply {
+        previewLabel = ui.txt("试听中英混读", 15, palette.inkOnSignal, true)
+        previewButton = LinearLayout(this@TeSettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_CARD, palette.orangeLo)
+            setPadding(ui.dp(12), 0, ui.dp(12), 0)
+            isClickable = true; contentDescription = "试听中英混读"
+            addView(TePixelIconView(this@TeSettingsActivity).apply { setIcon("play", palette.inkOnSignal); layoutParams = LinearLayout.LayoutParams(ui.dp(17), ui.dp(17)) })
+            addView(previewLabel.apply { setPadding(ui.dp(8), 0, 0, 0) })
+            setOnClickListener { togglePreview() }
+        }
+        addView(previewButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(43)).apply { topMargin = ui.dp(10) })
+        addView(LinearLayout(this@TeSettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) }
+            previewStatus = ui.txt("服务就绪后可直接试听", 11, palette.onPageSoft).apply { maxLines = 2 }
+            addView(previewStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.txt("● 中英文自动切换", 11, positiveTeal, true))
+        })
+    }
+
+    // 04 device/system + 05 font
+    private fun buildSystemSection(): LinearLayout = moduleCard("settings-system", "04", palette.orange, "设备与系统", "网络、Kiosk 锁定与软件更新").apply {
+        val rows = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, ui.dp(8), 0, 0) }
+        val network = deviceRow("wifi", "网络连接", "正在检查网络", "配置 WiFi") { openWifiSettings() }
+        networkSub = network.second
+        rows.addView(network.first)
+        val kiosk = deviceRow("lock", "Kiosk 模式", "DEVICE OWNER · PERSISTENT HOME", "开启 Kiosk") { toggleKiosk() }
+        kioskSub = kiosk.second; kioskButton = kiosk.third
+        rows.addView(kiosk.first)
+        val update = deviceRow("download", "软件更新", "v${BuildConfig.VERSION_NAME} / BUILD ${BuildConfig.VERSION_CODE}", "检查更新") { onUpdateButton() }
+        updateSub = update.second; updateButton = update.third
+        rows.addView(update.first)
+        addView(rows)
+        updateDetail = ui.txt("", 11.5f, palette.onPageSoft).apply {
+            setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(7), ui.dp(4), ui.dp(3)); visibility = View.GONE
+        }
+        addView(updateDetail)
+    }
+
+    private fun deviceRow(icon: String, title: String, subtitle: String, action: String, onClick: () -> Unit): Triple<LinearLayout, TextView, TextView> {
+        val sub = ui.txt(subtitle, 11, palette.muted, true).apply {
+            setPadding(0, ui.dp(3), 0, 0); maxLines = 2
+        }
+        val button = ui.txt(action, 11.5f, palette.onCard, true).apply {
+            gravity = Gravity.CENTER; background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            setPadding(ui.dp(10), 0, ui.dp(10), 0); isClickable = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(30)).apply { marginStart = ui.dp(6) }
+            setOnClickListener { onClick() }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, ui.dp(5), 0, ui.dp(5))
+            addView(TePixelIconView(this@TeSettingsActivity).apply { setIcon(icon, palette.onCard); layoutParams = LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply { marginEnd = ui.dp(9) } })
+            addView(LinearLayout(this@TeSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ui.txt(title, 13.5f, palette.onCard, true))
+                addView(sub)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(button)
+        }
+        return Triple(row, sub, button)
+    }
+
+    private fun buildFontSection(): LinearLayout = moduleCard("settings-font", "05", palette.teal, "字体大小", "立即预览，返回对话后继续生效").apply {
+        fontRow = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
+        addView(fontRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(36)).apply { topMargin = ui.dp(10) })
+        renderFont()
+    }
+
+    private fun renderFont() {
+        fontRow.removeAllViews()
+        val selected = AppPreferences.font(this).id
+        SettingsOptions.fonts.forEachIndexed { index, option ->
+            val active = option.id == selected
+            val chip = ui.txt(option.label, 12, if (active) palette.inkOnSignal else palette.onCardSoft, active).apply {
+                gravity = Gravity.CENTER; isClickable = true; contentDescription = "字体 ${option.label}"
+                background = ui.pressed(if (active) palette.dockStroke else palette.card, if (active) palette.dock else palette.inset, TeTokens.R_KEY, if (active) palette.dockStroke else palette.cardStroke)
+                setOnClickListener {
+                    AppPreferences.setFont(this@TeSettingsActivity, option)
+                    renderFont()
+                    FontScale.apply(root, option.scale)
+                }
+            }
+            fontRow.addView(chip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (index < SettingsOptions.fonts.lastIndex) marginEnd = ui.dp(6) })
+        }
+    }
+
+    private fun toggleKiosk() {
+        if (AppPreferences.kioskEnabled(this)) {
+            AppPreferences.setKioskEnabled(this, false)
+            KioskController.exit(this)
+        } else {
+            AppPreferences.setKioskEnabled(this, true)
+            try {
+                KioskController.enter(this)
+            } catch (error: Throwable) {
+                AppPreferences.setKioskEnabled(this, false)
+                KioskController.exit(this)
+                kioskSub.text = "开启失败：${error.message ?: "系统不允许锁定当前应用"}"
+                kioskSub.setTextColor(palette.danger)
+                return
+            }
+        }
+        VoiceResidentService.sync(this)
+        scheduleKioskRefresh()
+    }
+
+    private fun scheduleKioskRefresh() {
+        handler.removeCallbacks(kioskRefresh)
+        handler.post(kioskRefresh)
+    }
+
+    private fun renderKioskState() {
+        if (!::kioskButton.isInitialized) return
+        val enabled = AppPreferences.kioskEnabled(this)
+        val active = KioskController.isActive(this)
+        kioskSub.text = when {
+            enabled && active -> "Kiosk 正在运行 · 单应用锁定"
+            enabled && KioskController.isDeviceOwner(this) -> "正在启用系统级锁定"
+            enabled -> "等待系统确认屏幕固定"
+            BuildConfig.KIOSK_DEFAULT -> "已退出限制 · Home 仍为声谈"
+            KioskController.isDeviceOwner(this) -> "设备管理员已授权 · 当前未开启"
+            else -> "当前未开启 · 使用原生屏幕固定"
+        }
+        kioskSub.setTextColor(if (enabled) positiveTeal else palette.muted)
+        kioskButton.text = if (enabled) "退出 Kiosk" else "开启 Kiosk"
+        kioskButton.setTextColor(if (enabled) palette.danger else palette.onCard)
+    }
+
+    private fun updateNetworkStatus() {
+        if (!::networkSub.isInitialized) return
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        val active = manager.activeNetworkInfo
+        val connected = active?.isConnected == true
+        networkSub.text = when {
+            connected && active?.type == ConnectivityManager.TYPE_WIFI -> "WIFI 已连接 · 语音仍在本机离线处理"
+            connected && active?.type == ConnectivityManager.TYPE_MOBILE -> "移动网络已连接 · 语音仍在本机离线处理"
+            connected -> "网络已连接"
+            else -> "当前未连接 · 离线语音仍可使用"
+        }
+        networkSub.setTextColor(if (connected) positiveTeal else palette.danger)
+    }
+
+    private fun openWifiSettings() {
+        try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: ActivityNotFoundException) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun togglePreview() {
+        if (previewBusy) { stopPreview("已停止试听。"); return }
+        val ticket = ++previewGeneration
+        previewBusy = true
+        previewLabel.text = "停止试听"
+        previewStatus.text = "正在准备 Matcha 离线播报…"
+        previewStatus.setTextColor(palette.onPageSoft)
+        previewPlayer.speak(
+            previewTtsClient,
+            "你好，我是声谈。This is Matcha natural offline speech.",
+            { _ -> handler.post { finishPreview(ticket, "试听完成。中英混读由同一离线引擎生成。") } },
+            { message -> handler.post { finishPreview(ticket, "试听失败：$message", true) } },
+        )
+    }
+
+    private fun finishPreview(ticket: Int, message: String, failed: Boolean = false) {
+        if (isDestroyed || ticket != previewGeneration) return
+        previewBusy = false
+        previewLabel.text = "试听中英混读"
+        previewStatus.text = message
+        previewStatus.setTextColor(if (failed) palette.danger else palette.onPageSoft)
+    }
+
+    private fun stopPreview(message: String) {
+        previewGeneration++
+        previewPlayer.stop()
+        previewBusy = false
+        if (::previewLabel.isInitialized) previewLabel.text = "试听中英混读"
+        if (::previewStatus.isInitialized) {
+            previewStatus.text = message
+            previewStatus.setTextColor(palette.onPageSoft)
+        }
+    }
+
+    // ---------- software update (same AppUpdater/security flow as legacy settings) ----------
+    private fun refreshUpdateInfo(statusLine: String, detailLine: String, error: Boolean = false) {
+        updateStatusLine = statusLine; updateDetailLine = detailLine; updateError = error
+        if (isDestroyed || !::updateSub.isInitialized) return
+        updateSub.text = statusLine
+        updateSub.setTextColor(if (error) palette.danger else palette.muted)
+        if (detailLine.isBlank()) updateDetail.visibility = View.GONE else {
+            updateDetail.text = detailLine
+            updateDetail.setTextColor(if (error) palette.danger else palette.onPageSoft)
+            updateDetail.visibility = View.VISIBLE
+        }
+    }
+
+    private fun setUpdateButton(label: String) {
+        updateButton.text = label
+        updateButton.isEnabled = true
+        updateButton.alpha = 1f
+    }
+
+    private val updateListener = object : AppUpdater.Listener {
+        override fun onUpdateChecking() {
+            if (isDestroyed) return
+            updateState = UpdateUiState.CHECKING
+            refreshUpdateInfo("正在检查更新…", "正在读取更新清单，请稍候。")
+            setUpdateButton("取消检查")
+        }
+
+        override fun onUpdateLatest(versionName: String, versionCode: Int) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.LATEST
+            availableManifest = null
+            refreshUpdateInfo("已是最新版本 v${BuildConfig.VERSION_NAME}", "当前构建 ${BuildConfig.VERSION_CODE} 已是更新源的最新版本（v$versionName / $versionCode）。")
+            setUpdateButton("重新检查")
+        }
+
+        override fun onUpdateAvailable(manifest: UpdateManifest) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.AVAILABLE
+            availableManifest = manifest
+            downloadedUpdate = null
+            refreshUpdateInfo("发现新版本 v${manifest.versionName}", buildString {
+                if (manifest.notes.isNotBlank()) append(manifest.notes).append('\n')
+                append("版本代码 ${manifest.versionCode} · 安装包 ${megabytes(manifest.size)} MB\n点下方按钮下载并安装，本机数据会保留。")
+            })
+            setUpdateButton("下载并安装")
+        }
+
+        override fun onUpdateProgress(percent: Int?, downloadedBytes: Long, totalBytes: Long) {
+            if (isDestroyed || updateState != UpdateUiState.DOWNLOADING) return
+            val total = if (totalBytes > 0L) totalBytes else availableManifest?.size ?: 0L
+            val detail = if (total > 0L) {
+                val value = percent ?: ((downloadedBytes * 100L) / total).toInt().coerceIn(0, 100)
+                "已下载 ${megabytes(downloadedBytes)} / ${megabytes(total)} MB（$value%）\n完成后自动校验完整性与版本。"
+            } else "已下载 ${megabytes(downloadedBytes)} MB\n完成后自动校验完整性与版本。"
+            refreshUpdateInfo("正在下载 v${availableManifest?.versionName.orEmpty()}…", detail)
+            setUpdateButton("取消下载")
+        }
+
+        override fun onUpdateDownloaded(file: File) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.READY
+            downloadedUpdate = file
+            refreshUpdateInfo("更新包已校验", "SHA-256 与版本校验通过；正在打开系统安装界面。安装后重新打开声谈，本机数据会保留。")
+            setUpdateButton("再次打开安装")
+            openSystemInstaller(file)
+        }
+
+        override fun onUpdateCheckFailed(message: String) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.ERROR_CHECK
+            refreshUpdateInfo("暂时无法检查更新", message, error = true)
+            setUpdateButton("重新检查")
+        }
+
+        override fun onUpdateDownloadFailed(message: String) {
+            if (isDestroyed) return
+            updateState = UpdateUiState.ERROR_DOWNLOAD
+            refreshUpdateInfo("更新下载未完成", message, error = true)
+            setUpdateButton("重试下载")
+        }
+    }
+
+    private fun onUpdateButton() {
+        when (updateState) {
+            UpdateUiState.CHECKING -> {
+                appUpdater.cancel(); updateState = UpdateUiState.IDLE
+                refreshUpdateInfo("已取消检查", "尚未获取新版本信息。"); setUpdateButton("检查更新")
+            }
+            UpdateUiState.DOWNLOADING -> {
+                appUpdater.cancel(); updateState = UpdateUiState.AVAILABLE
+                refreshUpdateInfo("已取消下载", "更新包尚未安装，可以重新下载。"); setUpdateButton("重新下载")
+            }
+            UpdateUiState.AVAILABLE -> {
+                val manifest = availableManifest ?: return
+                updateState = UpdateUiState.DOWNLOADING
+                refreshUpdateInfo("正在下载 v${manifest.versionName}…", "正在连接更新源…")
+                setUpdateButton("取消下载"); appUpdater.download()
+            }
+            UpdateUiState.ERROR_DOWNLOAD -> {
+                updateState = UpdateUiState.DOWNLOADING
+                refreshUpdateInfo("正在重新下载…", "正在重新连接更新源…")
+                setUpdateButton("取消下载"); appUpdater.download()
+            }
+            UpdateUiState.READY -> {
+                val file = downloadedUpdate
+                if (file != null && file.isFile) openSystemInstaller(file) else startUpdateCheck()
+            }
+            else -> startUpdateCheck()
+        }
+    }
+
+    private fun startUpdateCheck() {
+        val latest = AppConfig.load(this)
+        availableManifest = null; downloadedUpdate = null
+        updateState = UpdateUiState.CHECKING
+        refreshUpdateInfo("正在检查更新…", if (latest.updateUrl.isBlank()) "正在读取配置…" else "正在连接更新源：${latest.updateUrl}")
+        setUpdateButton("取消检查")
+        appUpdater.check(latest.updateUrl, BuildConfig.VERSION_CODE)
+    }
+
+    private fun openSystemInstaller(file: File) {
+        try {
+            if (!file.isFile) throw IllegalStateException("更新包已不存在")
+            KioskController.allowSystemInstaller(this)
+            val uri = UpdateFileProvider.uri(packageName)
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, UpdateFileProvider.APK_MIME).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "声谈更新包", uri)
+            }
+            startActivity(intent)
+        } catch (error: Exception) {
+            updateState = UpdateUiState.READY
+            refreshUpdateInfo("更新包已就绪", "无法自动打开系统安装界面：${error.message ?: error.javaClass.simpleName}\n可点右侧按钮重试。", error = true)
+            setUpdateButton("再次打开安装")
+        }
+    }
+
+    private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1048576.0)
+
+    override fun onDestroy() {
+        previewGeneration++
+        appUpdater.release()
+        previewPlayer.release()
+        previewTtsClient.close()
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+}

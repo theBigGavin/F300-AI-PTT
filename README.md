@@ -2,13 +2,24 @@
 
 面向汉王 F300 的单一用途 AI 语音客户端。针对 Android 7.0、ARMv7、480×800 小屏设计，中文语音识别与语音合成全部在本机运行；只有用户明确确认后的文字才会发送给兼容 OpenAI Chat Completions 的接口。
 
+## 当前正式界面：TE 原生壳（0.3.20 集成）
+
+`MainActivity` 已改为直接启动原生 `TeMainScreen`，不再渲染旧 `VoiceUi`。暖灰 PUTTY / 石墨 GRAPHITE 两套 TE 角色色板覆盖主界面、全屏录音页、设置、按键说明、Agents 列表与扫码页；`TeRecordingOverlay` 使用真实计时、麦克风电平驱动的声纹与实时离线 ASR 预览，首启按键说明和设置入口都进入 TE 原生页面。详细架构、真机证据与限制见 [docs/te-native-dsh.md](docs/te-native-dsh.md)。
+
+- 录音页：全屏深色 TE 录音界面；按住 PTT 出现，虚拟 BACK 仍被消费，松开后进入本机识别态；文字只写入草稿，A 删除、B 确认发送；松开后可在草稿 Dock 点“撤销”回退本次或此前的草稿修改。
+- 设置：外观 PUTTY/GRAPHITE、Agent 列表入口、离线播报试听、网络、Kiosk、更新、字体大小；主题切换后主界面重建并保留草稿。
+- 按键说明：原生 Canvas 绘制的六键硬件示意和五组说明；Agents 列表来自真实 `TeAgentRuntime`，支持切换、重命名、解绑与进入绑定。
+- 扫码：`TeScanActivity` 使用原生 Camera1（NV21 预览回调）+ ZXing core 离线解码，支持 90°/270° 旋转帧；识别只产生候选，核对指纹并点「确认绑定」才写入 registry 并热重载内置 frpc visitor。
+- DSH：`tools/dsh-a2ui-bridge` 是已安装到本机 `desktop` profile 的 Host 插件，监听 `127.0.0.1:11435`，每次 OpenAI 兼容请求驱动一个真实 DSH Agent 会话并用真实最终回答生成 `a2ui/1` `VoiceReply`。已通过真机内置 frpc 解包→stcp 登录→`/health`→真实模型回复→Android A2UI 解析全链路验证；详见插件文档和验证记录。
+- 真机执行身份：本轮 ADB 可用设备为 `HYST DOSMONO T2`（Android 7.0 / API 24 / ARMv7，`tl5086_1_demo`），并非 `ro.product.model=F300` 的独立整机。本文中“真机”均指这台实际连接设备。
+
 ## 交互原则
 
 - 主界面采用 IM 聊天气泡；上方是对话，下方是始终可见的草稿输入框。
 - 按住 PTT 录音，松开后识别到光标位置，**绝不自动发送**；框选文字后重说会替换选区。
 - 点按输入框可移动光标或框选文字，系统输入法保持关闭，修改仍使用语音。
-- A 键删除选中的文字；无选区时删除光标前一个字符。误删和语音修改均可撤销。
-- B 键明确发送当前草稿；识别、插入和删除都不会触发请求。
+- A 键删除选中的文字；无选区时删除光标前一个字符。误删、语音替换和 A2UI 草稿建议写入均可撤销：只要撤销栈非空，草稿 Dock 标题行右侧（“B SEND · A DEL”旁）就显示 48dp 高的橙色“撤销”胶囊（读屏名称“撤销上一步”），点按恢复上一步的草稿、光标与选区，并提示“已撤销上一步，草稿仍未发送”；撤销栈为空，或发送成功、新建对话后，入口自动隐藏。
+- B 键明确发送当前草稿；识别、插入、A2UI 草稿建议和删除都不会触发请求。A2UI `insert_draft` 的 `replace` 仍可整段替换草稿：选区折叠时提示“已替换整段草稿（可撤销）”，且可像其他草稿修改一样从 Dock 撤销，不会自动发送。
 - 短录音保护、操作去抖、空识别保护和新建对话二次确认避免误操作。
 - 专用版通过 Device Owner 白名单进入系统级锁定任务；开机启动前台语音服务，异常进程退出后自动恢复。普通开发版仍按需使用 Android 原生屏幕固定。
 - 无真实 AI 配置时可开启本机测试模式；测试回复始终以“本机测试回复，不是 AI 内容。”开头。
@@ -23,6 +34,8 @@
 
 离线引擎使用 sherpa-onnx 2.0.4 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型。自 0.3.0 起 ASR、TTS 分别是 `:asr`、`:tts` 独立进程的前台服务，由开机广播启动预热，App 仅通过 AIDL/Binder 调用；播放仍在 UI 进程的低延迟音频线程。0.3.2 起中文由 Matcha + Vocos 合成，英文片段由 Piper `en_US-lessac-low` 合成；Piper 模型与紧凑英文词典在 `:tts` 服务中常驻内存。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
 
+2026-12-18 TTS 连续性专项后：中文声学 `model-steps-3-int8.onnx` 与 Vocos `vocos-16khz-univ-int8.onnx` 为动态 int8，Vocos 推理约减半；Matcha 原生 `maxNumSentences=8` 将同段中文多句合批。英文仍用 FP32 Piper，线程2→4。`SpeechPlayer` 预取队列32块并在首次播放前自适应预缓冲（纯中3.0 s / 纯英4.5 s / 混合5.5 s），真机实际 AudioTrack 在中文多句、英文多句、句级与词级切换四场景均实测 0 欠载；详细数据、质量回听与首音延迟代价见 [docs/tts-continuity-2026-12-18.md](docs/tts-continuity-2026-12-18.md)。静态 int8 Piper 因特定句 SIGBUS 未采用；原始 RTF 仍大于1，首音等待9–20秒是尚未解决的体验债。
+
 ## 低性能设备调度
 
 - F300 是四核 Cortex-A7 同构 CPU，不使用大小核假设。ASR 与 TTS 固定使用四个推理线程，避免系统空闲热插拔时 `availableProcessors()` 误报单核；普通 interactive 调度下已验证，无需长期锁定性能模式。
@@ -36,7 +49,7 @@
 
 Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。报告记录首音时间、逐句合成耗时和 AudioTrack 欠载，不把测试完成等同于零停顿，也不代表主观听感验收。
 
-本机实测未采用 XNNPACK 或动态 INT8：前者在这台 ARMv7 设备上更慢，后者初始化略快但推理更慢。C++ 词典预分配候选没有缩短启动，同样已拒绝；正式版继续使用四线程 CPU。
+本机实测未采用 XNNPACK；动态 INT8 仅用于中文声学/Vocos（Vocos MatMul 主导因此收益大，声学 Conv 主导收益小），静态 int8 Piper 因运行时稳定性未采用。内置 ONNX Runtime 1.28.2 另加入 ARMv7 NEON `QuantizeLinear`（原 ARM32 为标量，独立内核约15×、集成算子约7.5×），见 [tools/native/patches/onnxruntime-1.28.2-armv7-neon.patch](tools/native/patches/onnxruntime-1.28.2-armv7-neon.patch)。C++ 词典预分配改善启动但未显著提升合成吞吐；正式版继续四线程 CPU。
 
 0.2.2 采纳了 NEON/FFT 运行库候选：ONNX Runtime 1.28.2 换为本机裁剪源码构建（合入 MLAS `sgemm_3x16` NEON 内核补丁，仅提供 CPU 执行，Nnapi/WebGpu/Xnnpack 符号存在但无实际功能），kaldi-native-fbank 的 rfft 改为初始化时一次性创建 FFT plan。相同条件（4 线程 CPU、noiseScale=0、交替各 2 轮×3 重复）的真机基准中，Matcha 波形哈希逐位一致，分项合计中位数从 6301 ms 降至 5471 ms（−13.2%）：声学模型 3932→3544 ms（−9.9%）、Vocos 声码器 2244→1871 ms（−16.6%）、ISTFT 后处理 111→42 ms（−62%）。数据与产物指纹见 `verification/device-candidates/matcha-neon-1.28.2-final-comparison.json`。构建源码与复现脚本见 `tools/native/`。
 
@@ -74,7 +87,7 @@ Root 设备通过 Magisk 模块安装，不写原厂系统分区：将 `system-c
 
 桌面测试覆盖光标插入、选区替换、逐字删除、Unicode 字符、空输入、请求体、历史上限、HTTP 错误、PCM 转换、采样率归一、峰值与防爆音处理、识别滑窗，以及有界流水线的并行、预缓冲、背压、取消和异常传播。
 
-设备测试使用真实 ARMv7 引擎、官方中文测试音频和真实 Activity，覆盖 ASR、TTS、AudioTrack 播放，以及输入框插入、选区替换、A 删除、撤销、B 发送和新建对话取消。运行方式：
+设备测试使用真实 ARMv7 引擎、官方中文测试音频和真实 Activity，覆盖 ASR、TTS、AudioTrack 播放，以及输入框插入、选区替换、A 删除、从草稿 Dock 真实点击“撤销上一步”、B 发送和新建对话取消；另覆盖 A2UI `DraftProposal` 整段替换草稿后的提示与撤销恢复。运行方式：
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebugAndroidTest

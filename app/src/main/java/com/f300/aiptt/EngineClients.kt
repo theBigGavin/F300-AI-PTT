@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
@@ -98,7 +99,10 @@ class TtsClient(context: Context) : ServiceConnection {
     private val app = context.applicationContext
     @Volatile private var service: ITtsService? = null
     @Volatile private var bound = false
-    private val nextToken = AtomicInteger(0)
+    // Request ids must be unique across every TtsClient in the process. A per-client counter
+    // starting at 1 let a fresh Activity/Settings client collide with a cancelled or active
+    // request id owned by another client, which the service could not tell apart.
+    private val nextToken: AtomicInteger get() = TOKEN_SEQUENCE
     private val callbacks = ConcurrentHashMap<Int, ITtsCallback.Stub>()
 
     init {
@@ -129,8 +133,55 @@ class TtsClient(context: Context) : ServiceConnection {
         await()?.configureForBenchmark(maxCallbackSamples, maxChars)
     }
 
+    /** Selects the default-off Piper split-decoder candidate in the :tts process. */
+    fun configurePiperStreaming(mode: Int) {
+        (await() ?: throw IOException("离线播报服务未连接")).configurePiperStreaming(mode)
+    }
+
+    /** Loads the candidate sessions/warmup and returns the resulting host diagnostics JSON. */
+    fun preloadPiperStreaming(): String =
+        (await() ?: throw IOException("离线播报服务未连接")).preloadPiperStreaming()
+
+    fun piperStreamingDiagnostics(): String = try {
+        service?.piperStreamingDiagnostics ?: "{}"
+    } catch (_: RemoteException) {
+        "{}"
+    }
+
+    /** Debug-build-only instrumentation hooks; ignored by release services. */
+    fun setPiperStreamingTestFault(fault: Int) {
+        await()?.setPiperStreamingTestFault(fault)
+    }
+
+    fun setPiperStreamingTestThermal(cpuC: Double, batteryC: Double) {
+        await()?.setPiperStreamingTestThermal(cpuC, batteryC)
+    }
+
     /** Blocks the synthesis worker while chunks arrive, mirroring the native callback contract. */
-    fun generate(text: String, speed: Float, isActive: () -> Boolean, onChunk: (FloatArray) -> Unit) {
+    fun generate(
+        text: String,
+        speed: Float,
+        isActive: () -> Boolean,
+        timeoutMs: Long = 180_000,
+        onChunk: (FloatArray) -> Unit,
+    ) = generateMixed(
+        text, speed, isActive, timeoutMs, onChunk,
+        onPcm16 = { pcm -> onChunk(FloatArray(pcm.size) { pcm[it] / 32768f }) },
+    )
+
+    /**
+     * Mixed callback form used by SpeechPlayer. Default production replies only invoke
+     * [onChunk] (float); the opt-in candidate invokes [onPcm16] with final PCM16 and its real
+     * OfflineTts fallback invokes [onChunk] with float audio.
+     */
+    fun generateMixed(
+        text: String,
+        speed: Float,
+        isActive: () -> Boolean,
+        timeoutMs: Long = 180_000,
+        onChunk: (FloatArray) -> Unit,
+        onPcm16: (ShortArray) -> Unit,
+    ) {
         val api = await() ?: throw IOException("离线播报服务未连接")
         val token = nextToken.incrementAndGet()
         val done = CountDownLatch(1)
@@ -150,6 +201,26 @@ class TtsClient(context: Context) : ServiceConnection {
                 }
             }
 
+            override fun onPcm16(pcmLittleEndian: ByteArray) {
+                if (!isActive() || failure.get() != null) {
+                    try { api.cancel(token) } catch (_: Throwable) {}
+                    return
+                }
+                try {
+                    val count = pcmLittleEndian.size / 2
+                    val samples = ShortArray(count) { index ->
+                        val low = pcmLittleEndian[index * 2].toInt() and 0xff
+                        val high = pcmLittleEndian[index * 2 + 1].toInt() shl 8
+                        (low or high).toShort()
+                    }
+                    onPcm16(samples)
+                } catch (error: Throwable) {
+                    if (failure.compareAndSet(null, error)) {
+                        try { api.cancel(token) } catch (_: Throwable) {}
+                    }
+                }
+            }
+
             override fun onDone() { done.countDown() }
             override fun onError(message: String?) {
                 failure.compareAndSet(null, IOException(message ?: "离线播报失败"))
@@ -159,7 +230,7 @@ class TtsClient(context: Context) : ServiceConnection {
         callbacks[token] = callback
         try {
             api.generate(token, text, speed, callback)
-            val deadline = SystemClock.elapsedRealtime() + 180_000
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
             while (!done.await(50, TimeUnit.MILLISECONDS)) {
                 if (!isActive()) {
                     try { api.cancel(token) } catch (_: Throwable) {}
@@ -200,5 +271,10 @@ class TtsClient(context: Context) : ServiceConnection {
             bound = false
             try { app.unbindService(this) } catch (_: Throwable) {}
         }
+    }
+
+    private companion object {
+        // PID-scoped high bits keep ids distinct even if more than one process hosts a client.
+        private val TOKEN_SEQUENCE = AtomicInteger((Process.myPid() and 0x7FFF) shl 16)
     }
 }

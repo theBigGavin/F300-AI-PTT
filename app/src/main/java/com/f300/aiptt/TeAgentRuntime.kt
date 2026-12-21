@@ -20,6 +20,8 @@ internal class TeAgentRuntime(context: Context) {
     fun bindQr(raw: String, nowSeconds: Long = System.currentTimeMillis() / 1000): AgentRecord {
         val invite = AgentInviteCodec.decode(raw, nowSeconds)
         val record = registry.bind(invite)
+        // A freshly paired Agent becomes the active channel for the next request.
+        registry.select(record.agentId)
         persistAndReload()
         return record
     }
@@ -36,13 +38,27 @@ internal class TeAgentRuntime(context: Context) {
         return true
     }
 
+    fun rename(agentId: String, newName: String): Boolean {
+        if (!registry.rename(agentId, newName)) return false
+        prefs.edit().putString(KEY_STATE, registry.toJson()).commit()
+        return true
+    }
+
     fun stop() {
         prefs.edit().putString(KEY_STATE, registry.toJson()).apply()
         frp.stop()
     }
 
+    fun frpState(): EmbeddedFrp.FrpState = frp.state()
+
+    /** Resumes the persisted visitor configuration after a process/Activity restart. */
+    fun restoreTunnel() {
+        val settings = registry.tunnelSettings() ?: return
+        frp.reload(settings, registry.visitors())
+    }
+
     private fun persistAndReload() {
-        prefs.edit().putString(KEY_STATE, registry.toJson()).apply()
+        prefs.edit().putString(KEY_STATE, registry.toJson()).commit()
         val settings = registry.tunnelSettings()
         if (settings == null) frp.stop() else frp.reload(settings, registry.visitors())
     }
@@ -59,5 +75,16 @@ internal class TeAgentRuntime(context: Context) {
         return false
     }
 
-    companion object { private const val KEY_STATE = "state_json" }
+    companion object {
+        private const val KEY_STATE = "state_json"
+        @Volatile private var instance: TeAgentRuntime? = null
+
+        /** One frpc supervisor per app process; every TE page shares the same selected Agent. */
+        fun shared(context: Context): TeAgentRuntime = instance ?: synchronized(this) {
+            instance ?: TeAgentRuntime(context.applicationContext).also {
+                instance = it
+                it.restoreTunnel()
+            }
+        }
+    }
 }

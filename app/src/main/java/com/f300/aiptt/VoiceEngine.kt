@@ -111,13 +111,17 @@ class VoiceEngine(private val context: Context) {
                 assetManager = context.assets,
                 config = getOfflineTtsConfig(
                     modelDir = "models/tts-matcha",
-                    acousticModelName = "model-steps-3.onnx",
-                    vocoder = "models/tts-matcha/vocos-16khz-univ.onnx",
+                    acousticModelName = "model-steps-2-int8.onnx",
+                    vocoder = "models/tts-matcha/vocos-16khz-univ-int8.onnx",
                     lexicon = "lexicon.txt,lexicon-en-us.txt",
                     ruleFsts = "models/tts-matcha/phone-zh.fst," +
                         "models/tts-matcha/date-zh.fst,models/tts-matcha/number-zh.fst",
                     numThreads = TTS_THREADS,
-                ),
+                ).apply {
+                    // Keep consecutive Chinese sentences in one native tensor pass; the upstream
+                    // default of one forces a full acoustic+vocoder round trip per sentence.
+                    maxNumSentences = TTS_MAX_SENTENCES
+                },
             )
             tts = created
             return created
@@ -237,6 +241,7 @@ class VoiceEngine(private val context: Context) {
         private const val ASR_THREADS = 4
         private const val PUNCTUATION_THREADS = 2
         private const val TTS_THREADS = 4
+        private const val TTS_MAX_SENTENCES = 8
         const val MAX_SEGMENT_SECONDS = 10
         const val BOUNDARY_SEARCH_SECONDS = 1
     }

@@ -14,9 +14,16 @@ config.json
 device-backup/
 model-downloads/
 test-evidence/
+__pycache__/
+*.pyc
+.vscode/
+!tools/dsh-a2ui-bridge/test-evidence/
+!tools/dsh-a2ui-bridge/test-evidence/**
 verification/*
 !verification/speech-pipeline-before.json
 !verification/speech-pipeline-final.json
+!verification/te-device/
+!verification/te-device/**
 *.apk
 .cache/
 store-work/

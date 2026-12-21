@@ -1,12 +1,12 @@
 package com.f300.aiptt
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -27,7 +27,10 @@ internal class EmbeddedFrp(private val context: Context) {
     )
 
     fun state(): FrpState = state.get()
-    fun isRunning(): Boolean = process?.isAlive == true
+    /** Process.isAlive() is Java 8 API 26+ on Android; exitValue() works on the API 24 target. */
+    fun isRunning(): Boolean = process?.let { running ->
+        try { running.exitValue(); false } catch (_: IllegalThreadStateException) { true } catch (_: Throwable) { false }
+    } == true
 
     fun start(settings: FrpClientSettings, agents: List<BoundFrpAgent>) {
         executor.execute {
@@ -49,7 +52,7 @@ internal class EmbeddedFrp(private val context: Context) {
                     .redirectErrorStream(true)
                     .start()
                 process = started
-                state.set(FrpState("STARTING", "连接 frps · ${agents.size} 个 visitor"))
+                state.set(FrpState("STARTING", "连接 frps · ${agents.size} 个 visitor", pid = pidOf(started)))
                 Thread({ readLogs(started) }, "f300-frpc-log").apply { isDaemon = true }.start()
             } catch (error: Throwable) {
                 state.set(FrpState("ERROR", "内置 frpc 启动失败：${error.message ?: error.javaClass.simpleName}"))
@@ -113,7 +116,7 @@ internal class EmbeddedFrp(private val context: Context) {
                 }
             }
             val code = started.waitFor()
-            if (!stopping) state.set(state.get().copy(phase = "ERROR", detail = "frpc 已退出（code=$code）"))
+            if (!stopping && process === started) state.set(state.get().copy(phase = "ERROR", detail = "frpc 已退出（code=$code）"))
         } catch (error: Throwable) {
             if (!stopping) state.set(state.get().copy(phase = "ERROR", detail = "读取 frpc 日志失败：${error.message}"))
         }
@@ -124,7 +127,17 @@ internal class EmbeddedFrp(private val context: Context) {
         process = null
         if (current != null) {
             try { current.destroy() } catch (_: Throwable) {}
-            try { if (!current.waitFor(1500, TimeUnit.MILLISECONDS)) current.destroyForcibly() } catch (_: Throwable) {}
+            val deadline = SystemClock.elapsedRealtime() + 1500
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val exited = try { current.exitValue(); true } catch (_: IllegalThreadStateException) { false } catch (_: Throwable) { true }
+                if (exited) break
+                try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+            }
+            val stillRunning = try { current.exitValue(); false } catch (_: IllegalThreadStateException) { true } catch (_: Throwable) { false }
+            if (stillRunning) {
+                // destroyForcibly is API 26+; reflect only when this legacy runtime exposes it.
+                try { current.javaClass.getMethod("destroyForcibly").invoke(current) } catch (_: Throwable) {}
+            }
         }
         if (stopping) state.set(FrpState("STOPPED", "已停止"))
     }
@@ -141,9 +154,15 @@ internal class EmbeddedFrp(private val context: Context) {
         return digest.digest().joinToString("") { "%02X".format(it) }
     }
 
+    /** Process.pid() is not public on Android 7; read the runtime field when available. */
+    private fun pidOf(started: Process): Long = try {
+        val field = started.javaClass.getDeclaredField("pid").apply { isAccessible = true }
+        (field.get(started) as Number).toLong()
+    } catch (_: Throwable) { -1L }
+
     companion object {
         private const val TAG = "F300Frp"
-        private const val FRPC_SIZE = 15_794_338L
+        internal const val FRPC_SIZE = 15_794_338L
         private const val SHA256_FRPC_ARM = "2520ECAA6B6A476AFE37BF82837C4249651F35A6A4C22B9D9949897B4C1B1876"
         private val SECRET_LINE = Regex("(?i)(auth\\.token|secretKey|token|secret)\\s*[=:]\\s*.*")
 

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Shengtan A2UI bridge",
+    "description": "Serves a local OpenAI-compatible endpoint on 127.0.0.1:11435 for the Shengtan voice client. Every POST /v1/chat/completions creates its own real, persisted DeepSeek Harness Host Agent session on the profile's configured default model, sends only the last user text, waits for the turn to finish, and returns the final assistant text as an a2ui/1 VoiceReply envelope inside choices[0].message.content, with the real DSH session id in X-DSH-Session-Id. GET /health reports plugin, protocol and effective model metadata; GET /v1/models lists the dsh-a2ui alias and the active model id. Bridge-owned agents inherit no Host tools by default and answer as plain conversation; setting allowHostTools to true restores the Host's tools, which can add turns, quota use and side effects. The bridge is stateless between requests, ignores earlier turns, system, tool and assistant messages, accepts only text content without streaming, has no authentication, and stops listening when disabled or disposed. Each request consumes model quota.",
+    "detail": "docs/DETAIL.md"
+  }
+}

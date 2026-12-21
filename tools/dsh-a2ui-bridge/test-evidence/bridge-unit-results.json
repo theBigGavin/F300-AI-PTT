@@ -1,0 +1,92 @@
+{
+  "schema": "dsh-shengtan-a2ui-bridge/unit-evidence/1",
+  "testedAt": "2026-12-18T11:05:14.388Z",
+  "runtime": "v22.22.1",
+  "kind": "in-process mock DSH services (no model calls)",
+  "total": 7,
+  "passed": 7,
+  "failed": 0,
+  "results": [
+    {
+      "name": "real reply with quotes/newlines/Markdown/backslashes/emoji becomes valid compact a2ui/1 JSON; usage is real and converted to OpenAI accounting",
+      "ok": true,
+      "elapsedMs": 136,
+      "detail": {
+        "reply": "**声谈** 回复：\n\"第一行\" \\ slash / 🚀  \n第二行 with `code`",
+        "usage": {
+          "prompt_tokens": 194,
+          "completion_tokens": 7,
+          "total_tokens": 201
+        }
+      }
+    },
+    {
+      "name": "config provider/model/reasoningEffort/allowHostTools override; text-parts array is joined with newline and only last user turn is sent",
+      "ok": true,
+      "elapsedMs": 43,
+      "detail": {
+        "forwardedPrompt": "第一段\nsecond part",
+        "route": "override-provider/override-model",
+        "allowHostTools": true
+      }
+    },
+    {
+      "name": "provider turn error returns OpenAI-style error without echoing raw upstream detail, and still disposes handle",
+      "ok": true,
+      "elapsedMs": 14,
+      "detail": {
+        "status": 504,
+        "code": "upstream_timeout",
+        "rawUpstreamDetailEchoed": false
+      }
+    },
+    {
+      "name": "completed turn without non-blank assistant text returns 502 empty_assistant_reply (no fabricated fallback)",
+      "ok": true,
+      "elapsedMs": 16,
+      "detail": {
+        "status": 502,
+        "code": "empty_assistant_reply"
+      }
+    },
+    {
+      "name": "timeout cancels the real agent activity with hook cause, returns 504, disposes handle, and server stays healthy",
+      "ok": true,
+      "elapsedMs": 182,
+      "detail": {
+        "status": 504,
+        "code": "upstream_timeout",
+        "cancelCause": {
+          "kind": "hook",
+          "reason": "a2ui-bridge timeout"
+        },
+        "serverHealthyAfter": true
+      }
+    },
+    {
+      "name": "maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session",
+      "ok": true,
+      "elapsedMs": 44,
+      "detail": {
+        "first": 200,
+        "excessWhileBusy": 429,
+        "nextAfterRelease": 200,
+        "acceptedSessions": 2
+      }
+    },
+    {
+      "name": "dispose with an in-flight request cancels agent, disposes handle, closes listener/socket, releases port, and rejects new health",
+      "ok": true,
+      "elapsedMs": 22,
+      "detail": {
+        "stopElapsedMs": 5,
+        "inFlightOutcome": 503,
+        "cancelCause": {
+          "kind": "hook",
+          "reason": "a2ui-bridge disposed"
+        },
+        "portReleased": true
+      }
+    }
+  ]
+}

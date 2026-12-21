@@ -2,6 +2,7 @@ package com.f300.aiptt
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,12 +17,19 @@ import android.os.UserManager
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
+import android.widget.FrameLayout
 import java.util.concurrent.atomic.AtomicLong
 
-class MainActivity : Activity(), VoiceUi.Listener {
-    private lateinit var ui: VoiceUi
+/**
+ * Official ShengTan launcher. It renders the native TE shell ([TeMainScreen]) and drives the
+ * resident offline ASR/TTS services. Only a confirmed B-key draft leaves the device; voice never
+ * auto-sends. Replies from a bound Agent are parsed as a2ui/1 and rendered as native surfaces.
+ */
+class MainActivity : Activity(), TeMainScreen.Listener {
+    private lateinit var screen: TeMainScreen
+    private lateinit var recordingOverlay: TeRecordingOverlay
+    private lateinit var runtime: TeAgentRuntime
+    private val a2uiStore = A2uiStore()
     private lateinit var store: ConversationStore
     private lateinit var config: AppConfig
     private val recorder = PttRecorder()
@@ -44,6 +52,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
     private var sending = false
     private var speaking = false
     private var newChatConfirming = false
+    private var confirmDialog: AlertDialog? = null
     private var recordingStartedAt = 0L
     private var recordingSelection = ComposerSelection(0, 0)
     private var requestTicket = 0
@@ -64,9 +73,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         val lastPartialDecodeMs = AtomicLong(0L)
     }
 
-    private val stopLongRecording = Runnable {
-        if (recording) onPttUp()
-    }
+    private val stopLongRecording = Runnable { if (recording) onPttUp() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,16 +97,29 @@ class MainActivity : Activity(), VoiceUi.Listener {
         store = ConversationStore(this)
         config = AppConfig.load(this)
         AgentLinkTracker.syncConfig(config)
+        runtime = TeAgentRuntime.shared(applicationContext)
         asrClient = AsrClient(applicationContext)
         ttsClient = TtsClient(applicationContext)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         startupStartedAt = SystemClock.elapsedRealtime()
         currentTheme = AppPreferences.theme(this)
-        ui = VoiceUi(this, this) { networkConnected -> AgentLinkTracker.resolve(config, networkConnected) }
-        setContentView(ui.view)
-        // Engines are independent boot-time services. The client UI never blocks on model loading.
-        ui.hideStartup()
+        val palette = TePalettes.of(this)
+        screen = TeMainScreen(this, this, a2uiStore, palette)
+        recordingOverlay = TeRecordingOverlay(this)
+        val host = FrameLayout(this).apply {
+            addView(screen.root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(recordingOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(host)
+        savedInstanceState?.let { state ->
+            if (state.containsKey("te_draft")) {
+                screen.restoreComposer(ComposerState(state.getString("te_draft").orEmpty(), state.getInt("te_draft_start", 0), state.getInt("te_draft_end", 0)))
+            }
+        }
+        restoreConversation()
         setIdleStatus()
+        updateAgentLabel()
+        screen.refreshSystemStatus()
         render()
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -112,30 +132,38 @@ class MainActivity : Activity(), VoiceUi.Listener {
     override fun onResume() {
         super.onResume()
         if (waitingForUserUnlock) return
-        if (::config.isInitialized) config = AppConfig.load(this)
-        if (::config.isInitialized) AgentLinkTracker.syncConfig(config)
-        val selectedTheme = AppPreferences.theme(this)
-        if (::ui.isInitialized && selectedTheme != currentTheme) {
-            val draft = ui.composerSnapshot()
-            // Rebuild only native views. The ASR/TTS engines and all conversation state stay alive.
-            ui = VoiceUi(this, this) { networkConnected -> AgentLinkTracker.resolve(config, networkConnected) }
-            currentTheme = selectedTheme
-            setContentView(ui.view)
-            ui.hideStartup()
-            ui.restoreComposer(draft)
+        if (::config.isInitialized) {
+            config = AppConfig.load(this)
+            AgentLinkTracker.syncConfig(config)
         }
-        if (::ui.isInitialized) ui.applyFontScale()
-        if (engineReady && !recording && !recognizing && !sending && !speaking) {
-            setIdleStatus()
-            render()
+        if (::screen.isInitialized) {
+            if (AppPreferences.theme(this) != currentTheme && !recording && !recognizing && !sending) {
+                recreate()
+                return
+            }
+            runtime = TeAgentRuntime.shared(applicationContext)
+            updateAgentLabel()
+            screen.refreshSystemStatus()
+            if (engineReady && !recording && !recognizing && !sending && !speaking) {
+                setIdleStatus()
+                render()
+            }
         }
         if (AppPreferences.kioskEnabled(this)) KioskController.enter(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::config.isInitialized) {
-            KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
+        if (hasFocus && ::config.isInitialized) KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::screen.isInitialized) {
+            val snapshot = screen.composerSnapshot()
+            outState.putString("te_draft", snapshot.text)
+            outState.putInt("te_draft_start", snapshot.selectionStart)
+            outState.putInt("te_draft_end", snapshot.selectionEnd)
         }
     }
 
@@ -145,8 +173,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 initializeVoiceEngine()
             } else {
-                ui.showStartupError("需要麦克风权限", "请在系统设置中允许麦克风权限，然后重新打开应用。")
-                ui.setStatus("需要麦克风权限", "允许后才能使用离线语音识别", "error")
+                showError("需要麦克风权限：请在系统设置中允许麦克风权限，然后重新打开声谈。")
             }
         }
     }
@@ -166,15 +193,17 @@ class MainActivity : Activity(), VoiceUi.Listener {
                     engineReady = true
                     setIdleStatus()
                     render()
-                    if (!getSharedPreferences("ui", MODE_PRIVATE).getBoolean("onboarding_seen", false)) {
-                        ui.showKeyGuide()
+                    val preferences = getSharedPreferences("ui", MODE_PRIVATE)
+                    if (!preferences.getBoolean("onboarding_seen", false)) {
+                        preferences.edit().putBoolean("onboarding_seen", true).apply()
+                        startActivity(Intent(this, TeKeyGuideActivity::class.java))
                     }
                 }
             } catch (error: Throwable) {
                 handler.post {
                     if (isDestroyed) return@post
                     engineReady = false
-                    ui.setStatus("离线语音准备失败", readableError(error), "error")
+                    showError("${loading}准备失败：${readableError(error)}")
                 }
             }
         }
@@ -191,8 +220,161 @@ class MainActivity : Activity(), VoiceUi.Listener {
         }
     }
 
+    private fun updateAgentLabel() {
+        if (!::screen.isInitialized || !::runtime.isInitialized) return
+        val agent = runtime.current()
+        when {
+            agent != null -> screen.setCurrentAgent(agent.name, agent.agentId)
+            config.testMode -> screen.setCurrentAgent("本机测试", "LOCAL-01")
+            else -> screen.setCurrentAgent("未绑定 Agent", "—")
+        }
+    }
+
+    // ---------- TeMainScreen.Listener ----------
+
+    override fun onAgentClick() {
+        if (recording || recognizing || sending || newChatConfirming) {
+            notice = "录音、识别或发送过程中不能切换 Agent。"
+            render()
+            return
+        }
+        if (speaking) stopSpeaking()
+        startActivity(Intent(this, TeAgentsActivity::class.java))
+    }
+
+    override fun onKeysClick() {
+        if (recording || recognizing || sending || newChatConfirming) return
+        if (speaking) stopSpeaking()
+        startActivity(Intent(this, TeKeyGuideActivity::class.java))
+    }
+
+    override fun onSettingsClick() {
+        if (recording || recognizing || sending || newChatConfirming) return
+        if (speaking) stopSpeaking()
+        startActivity(Intent(this, TeSettingsActivity::class.java))
+    }
+
+    override fun onReplay() {
+        if (recording || recognizing || sending || newChatConfirming) return
+        if (speaking) {
+            stopSpeaking()
+            notice = "已停止播报。"
+            setIdleStatus()
+            render()
+            return
+        }
+        val reply = lastReplySpeech()
+        if (reply.isBlank()) {
+            showError("还没有可以重播的回答。")
+            return
+        }
+        notice = ""
+        speak(reply)
+    }
+
+    override fun onNewChat() {
+        if (recording || recognizing || sending || newChatConfirming) return
+        if (store.messages().isEmpty() && screen.composerSnapshot().text.isBlank()) {
+            notice = "当前已经是新对话。"
+            render()
+            return
+        }
+        if (speaking) stopSpeaking()
+        newChatConfirming = true
+        confirmDialog = AlertDialog.Builder(this)
+            .setTitle("开始新对话？")
+            .setMessage("现有对话记录与 A2UI 卡片会被清空，下方草稿也会一并放弃。语音模型不受影响。")
+            .setPositiveButton("确认新建") { _, _ -> confirmNewChat() }
+            .setNegativeButton("保留当前对话") { _, _ -> cancelNewChat() }
+            .setOnCancelListener { cancelNewChat() }
+            .show()
+    }
+
+    private fun confirmNewChat() {
+        val dialog = confirmDialog
+        confirmDialog = null
+        newChatConfirming = false
+        if (dialog != null && dialog.isShowing) dialog.dismiss()
+        stopSpeaking()
+        aiClient.cancel()
+        requestTicket++
+        sending = false
+        if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
+        store.clear()
+        a2uiStore.removeAll()
+        screen.clearThread()
+        screen.clearComposer()
+        undoStack.clear()
+        notice = "已新建对话。"
+        setIdleStatus()
+        render()
+    }
+
+    private fun cancelNewChat() {
+        val dialog = confirmDialog
+        confirmDialog = null
+        if (dialog != null && dialog.isShowing) dialog.dismiss()
+        newChatConfirming = false
+        setIdleStatus()
+        render()
+    }
+
+    override fun onSurfaceAction(surfaceId: String, event: A2uiEvent) {
+        when (event.name) {
+            "replay_reply" -> {
+                if (recording || recognizing || sending) return
+                if (speaking) {
+                    stopSpeaking()
+                    notice = "已停止播报。"
+                    setIdleStatus()
+                    render()
+                    return
+                }
+                val root = a2uiStore.surface(surfaceId)?.components?.get("root")
+                val reply = if (root != null && root.optString("component") == "VoiceReply") a2uiStore.text(surfaceId, root) else ""
+                val spoken = reply.ifBlank { lastReplySpeech() }
+                if (spoken.isBlank()) showError("没有可以重播的内容。") else { notice = ""; speak(spoken) }
+            }
+            "insert_draft" -> {
+                if (recording || recognizing || sending || newChatConfirming) return
+                val root = a2uiStore.surface(surfaceId)?.components?.get("root") ?: return
+                if (root.optString("component") != "DraftProposal") return
+                val proposal = a2uiStore.text(surfaceId, root).trim()
+                if (proposal.isEmpty()) return
+                val before = screen.composerSnapshot()
+                val mode = event.context["mode"]?.toString().orEmpty()
+                val replacing = mode == "replace"
+                val selectionCollapsed = before.selectionStart == before.selectionEnd
+                val range = if (replacing) {
+                    // A collapsed caret means the Agent button replaces the whole draft. The
+                    // replacement still happens (button semantics unchanged), but it is always
+                    // paired with an undo snapshot and an explicit notice below.
+                    if (selectionCollapsed) ComposerSelection(0, before.text.length) else ComposerSelection(before.selectionStart, before.selectionEnd)
+                } else {
+                    ComposerSelection(before.text.length, before.text.length)
+                }
+                val changed = screen.applyRecognizedText(proposal, range)
+                if (changed) {
+                    // `before` was captured prior to the write, so the dock's undo entry restores
+                    // the overwritten draft, its caret and its selection. Nothing here sends.
+                    undoStack.add(before)
+                    notice = when {
+                        replacing && selectionCollapsed -> "已替换整段草稿（可撤销），尚未发送；核对后按 B 发送。"
+                        replacing -> "已替换选中的草稿文字（可撤销），尚未发送；核对后按 B 发送。"
+                        else -> "草稿建议已写入输入框（可撤销），尚未发送；核对后按 B 发送。"
+                    }
+                    setIdleStatus()
+                    render()
+                }
+            }
+            // Agent surfaces can only suggest drafts. Unknown events, including any send request, are ignored.
+        }
+    }
+
+    // ---------- PTT / recognition ----------
+
     override fun onPttDown() {
-        if (ui.isKeyGuideVisible() || activeCapture != null || recording || recognizing || sending || newChatConfirming) return
+        if (activeCapture != null || recording || recognizing || sending || newChatConfirming) return
         if (!engineReady) {
             notice = when {
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "需要麦克风权限后才能录音。"
@@ -204,45 +386,37 @@ class MainActivity : Activity(), VoiceUi.Listener {
         }
         if (speaking) stopSpeaking()
         notice = ""
-        recordingSelection = ui.composerSnapshot().let {
-            ComposerSelection(it.selectionStart, it.selectionEnd)
-        }
+        val draft = screen.composerSnapshot()
+        recordingSelection = ComposerSelection(draft.selectionStart, draft.selectionEnd)
         try { asrClient.reset() } catch (error: Throwable) { showError("离线识别服务不可用：${readableError(error)}"); return }
         val capture = CaptureSession(recordingSelection, ++recognitionTicket)
         activeCapture = capture
         val started = recorder.start({ message ->
-            handler.post {
-                if (activeCapture === capture) failCapture(capture, message)
-            }
+            handler.post { if (activeCapture === capture) failCapture(capture, message) }
         }, { samples, level ->
             handler.post {
-                if (!isDestroyed && recording && activeCapture === capture) ui.updateRecordingLevel(level)
+                if (!isDestroyed && recording && activeCapture === capture) recordingOverlay.updateLevel(level)
             }
             if (isDestroyed || activeCapture !== capture) return@start
             asrExecutor.execute {
                 try {
-                    // Stop only disables previews. Queued chunks still append before the final decode.
                     if (activeCapture !== capture || isDestroyed) return@execute
                     asrClient.append(samples)
                     val now = SystemClock.elapsedRealtime()
                     if (capture.capturing && now - capture.lastPartialDecodeAt.get() >= AsrPreviewPacing.nextIdleMs(capture.lastPartialDecodeMs.get())) {
                         val partial = asrClient.decode(false)
-                        // Throttle after completion, not before decoding. Otherwise a slow decode
-                        // immediately triggers another full-audio decode from the queued chunks.
                         val completedAt = SystemClock.elapsedRealtime()
                         capture.lastPartialDecodeMs.set(completedAt - now)
                         capture.lastPartialDecodeAt.set(completedAt)
                         handler.post {
                             if (!isDestroyed && recording && capture.capturing && activeCapture === capture) {
-                                ui.updatePartialText(partial)
+                                recordingOverlay.updatePartialText(partial)
                             }
                         }
                     }
                 } catch (error: Throwable) {
                     handler.post {
-                        if (!isDestroyed && activeCapture === capture) {
-                            failCapture(capture, "离线识别失败：${readableError(error)}")
-                        }
+                        if (!isDestroyed && activeCapture === capture) failCapture(capture, "离线识别失败：${readableError(error)}")
                     }
                 }
             }
@@ -251,14 +425,9 @@ class MainActivity : Activity(), VoiceUi.Listener {
         capture.capturing = true
         recording = true
         recordingStartedAt = SystemClock.elapsedRealtime()
-        ui.setRecording(true)
-        ui.showRecordingOverlay()
-        val detail = when {
-            ui.composerSnapshot().text.isBlank() -> "松开后识别到草稿框"
-            recordingSelection.isCollapsed -> "识别后插入光标位置"
-            else -> "识别后替换选中的文字"
-        }
-        ui.setStatus("正在聆听", detail, "normal", true)
+        recordingOverlay.showRecording()
+        screen.setNotice("")
+        setIdleStatus()
         handler.postDelayed(stopLongRecording, 60_000)
     }
 
@@ -270,30 +439,27 @@ class MainActivity : Activity(), VoiceUi.Listener {
         handler.removeCallbacks(stopLongRecording)
         val elapsed = SystemClock.elapsedRealtime() - recordingStartedAt
         val samples = recorder.stop()
-        ui.setRecording(false)
         if (elapsed < 350 || samples.size < PttRecorder.SAMPLE_RATE / 3) {
             activeCapture = null
             recognitionTicket++
-            ui.hideRecordingOverlay()
-            notice = "录音太短，原草稿已保留。请按住说话后再松开。"
+            recordingOverlay.hideRecording()
+            notice = "录音太短，原草稿已保留。请按住 PTT 说话后再松开。"
             setIdleStatus()
             render()
             return
         }
         recognizing = true
-        ui.showFinalizing()
-        ui.setStatus("正在本机识别", "语音不会上传到网络", "normal", true)
-        ui.setBusy(recognizing = true, sending = sending, speaking = speaking)
+        recordingOverlay.showFinalizing()
+        setIdleStatus()
         asrExecutor.execute {
             try {
                 if (activeCapture !== capture || isDestroyed) return@execute
-                // This runs after every queued append, so the audio tail is included exactly once.
                 val text = asrClient.decode(true)
                 handler.post {
                     if (isDestroyed || capture.ticket != recognitionTicket || activeCapture !== capture) return@post
                     recognizing = false
                     activeCapture = null
-                    ui.hideRecordingOverlay()
+                    recordingOverlay.hideRecording()
                     acceptRecognizedText(text, capture.selection)
                 }
             } catch (error: Throwable) {
@@ -301,7 +467,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
                     if (isDestroyed || capture.ticket != recognitionTicket || activeCapture !== capture) return@post
                     recognizing = false
                     activeCapture = null
-                    ui.hideRecordingOverlay()
+                    recordingOverlay.hideRecording()
                     showError("离线识别失败：${readableError(error)}")
                 }
             }
@@ -310,10 +476,10 @@ class MainActivity : Activity(), VoiceUi.Listener {
 
     override fun onDelete() {
         if (!acceptAction()) return
-        val before = ui.composerSnapshot()
-        if (ui.deleteBackward()) {
+        val before = screen.composerSnapshot()
+        if (screen.deleteBackward()) {
             undoStack.add(before)
-            notice = "已删除；如误删，可点“撤销”恢复。"
+            notice = "已删除草稿中的一个字或选区，草稿仍未发送。"
             setIdleStatus()
             render()
         }
@@ -324,142 +490,150 @@ class MainActivity : Activity(), VoiceUi.Listener {
         sendConfirmedDraft()
     }
 
+    /**
+     * Undo remains the inverse of voice edits, A-delete and A2UI insert_draft writes. It is
+     * reachable from the real "撤销上一步" capsule in the TE draft dock (and still directly for
+     * on-device verification); each call restores the previous draft, caret and selection.
+     */
     override fun onUndo() {
         if (!acceptAction() || undoStack.isEmpty()) return
         val previous = undoStack.removeAt(undoStack.lastIndex)
-        ui.restoreComposer(previous)
+        screen.restoreComposer(previous)
         notice = "已撤销上一步，草稿仍未发送。"
         setIdleStatus()
         render()
     }
 
-    override fun onReplayLast() {
-        val reply = store.lastReply()
-        if (reply.isBlank()) {
-            showError("还没有可以重播的回答。")
-            return
+    /** Single recognition entry shared by the real microphone flow and on-device verification. */
+    internal fun composerSnapshot(): ComposerState = screen.composerSnapshot()
+
+    internal fun selectDraft(start: Int, end: Int) {
+        screen.restoreComposer(screen.composerSnapshot().copy(selectionStart = start, selectionEnd = end))
+    }
+
+    internal fun cancelSpeechForTest() {
+        stopSpeaking()
+    }
+
+    internal fun isEngineReadyForTest(): Boolean = engineReady
+
+    internal fun isRecordingOverlayShowingForTest(): Boolean = ::recordingOverlay.isInitialized && recordingOverlay.isShowing()
+
+    internal fun acceptRecognizedText(
+        text: String,
+        selection: ComposerSelection = screen.composerSnapshot().let { ComposerSelection(it.selectionStart, it.selectionEnd) },
+    ) {
+        if (text.isBlank()) {
+            notice = "没有听清有效内容，原草稿未改变。请靠近麦克风重试。"
+        } else {
+            val before = screen.composerSnapshot()
+            if (screen.applyRecognizedText(text, selection)) {
+                undoStack.add(before)
+                notice = if (selection.isCollapsed) "已插入光标位置；核对后按 B 发送。" else "已替换选中文字；核对后按 B 发送。"
+            }
         }
-        speak(reply)
-    }
-
-    override fun onNewChat() {
-        if (recording || recognizing || sending || newChatConfirming) return
-        if (store.messages().isEmpty() && ui.composerSnapshot().text.isBlank()) {
-            notice = "当前已经是新对话。"
-            render()
-            return
-        }
-        newChatConfirming = true
-        ui.setStatus("等待确认", "确认前不会删除任何记录", "warning")
-        ui.showNewChatConfirmation()
-    }
-
-    override fun onConfirmNewChat() {
-        newChatConfirming = false
-        stopSpeaking()
-        aiClient.cancel()
-        requestTicket++
-        sending = false
-        if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
-        store.clear()
-        ui.clearComposer()
-        undoStack.clear()
-        notice = "已新建对话。"
         setIdleStatus()
         render()
     }
 
-    override fun onCancelNewChat() {
-        newChatConfirming = false
-        setIdleStatus()
-        render()
+    private fun failCapture(capture: CaptureSession, message: String) {
+        capture.capturing = false
+        activeCapture = null
+        recognitionTicket++
+        recording = false
+        recognizing = false
+        handler.removeCallbacks(stopLongRecording)
+        try { recorder.stop() } catch (_: Throwable) {}
+        recordingOverlay.hideRecording()
+        showError(message)
     }
 
-    override fun onCancelSending() {
-        cancelSending(true)
+    private fun cancelActiveCapture() {
+        val capture = activeCapture
+        capture?.capturing = false
+        activeCapture = null
+        if (capture != null) recognitionTicket++
+        handler.removeCallbacks(stopLongRecording)
+        if (recording) try { recorder.stop() } catch (_: Throwable) {}
+        recording = false
+        recognizing = false
+        if (::recordingOverlay.isInitialized) recordingOverlay.hideRecording()
     }
 
-    override fun onStopSpeaking() {
-        stopSpeaking()
-        setIdleStatus()
-        render()
-    }
-
-    override fun onShowKeyGuide() {
-        if (!recording && !recognizing) ui.showKeyGuide()
-    }
-
-    override fun onDismissKeyGuide() {
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("onboarding_seen", true).apply()
-        ui.hideKeyGuide()
-        setIdleStatus()
-        render()
-    }
-
-    override fun onShowSettings() {
-        if (recording || recognizing || sending || newChatConfirming || ui.isKeyGuideVisible()) return
-        stopSpeaking()
-        startActivity(Intent(this, SettingsActivity::class.java))
-    }
+    // ---------- sending / offline playback ----------
 
     private fun sendConfirmedDraft() {
-        val text = ui.composerSnapshot().text.trim()
+        val text = screen.composerSnapshot().text.trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
         config = AppConfig.load(this)
         AgentLinkTracker.syncConfig(config)
-        if (!config.isAiConfigured) {
-            showError("尚未配置 AI 接口。草稿已保留；可先使用本机测试模式验证完整流程。")
+        val agent = runtime.current()
+        if (agent == null && !config.isAiConfigured) {
+            showError("尚未配置 AI 接口，也未绑定 Agent。草稿已保留；可先绑定 DSH Agent 或使用本机测试模式。")
             return
         }
         val history = store.messages()
         val ticket = ++requestTicket
         sending = true
-        if (!config.testMode) AgentLinkTracker.markConnecting()
-        ui.setStatus("正在等待 AI", "仅发送草稿文字，语音不上传", "normal", true)
-        ui.setBusy(recognizing = false, sending = true, speaking = speaking)
+        notice = ""
+        if (agent == null && !config.testMode) AgentLinkTracker.markConnecting()
+        else if (agent != null) AgentLinkTracker.markConnecting()
+        setIdleStatus()
         render()
         aiExecutor.execute {
             try {
-                val reply = aiClient.chat(config, history, text)
+                val reply = if (agent != null) {
+                    val agentConfig = config.copy(
+                        baseUrl = agent.apiBaseUrl, apiKey = "f300-local-agent", model = agent.defaultModel.ifBlank { "dsh-a2ui" },
+                        testMode = false, loadError = null,
+                    )
+                    aiClient.chat(agentConfig, history, text)
+                } else {
+                    aiClient.chat(config, history, text)
+                }
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
-                    if (!config.testMode) AgentLinkTracker.markOnline()
+                    if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
                     store.append(ChatMessage("user", text))
                     store.append(ChatMessage("assistant", reply))
-                    ui.clearComposer()
+                    screen.addUserMessage(text)
+                    screen.clearComposer()
                     undoStack.clear()
+                    val parsed = A2uiReplyParser.parse(reply)
+                    if (parsed.structured) {
+                        if (!A2uiReplyParser.apply(a2uiStore, parsed)) screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } })
+                    } else {
+                        screen.addPlainAssistantReply(parsed.plainText.ifBlank { reply })
+                    }
                     setIdleStatus()
                     render()
-                    speak(reply)
+                    val speech = if (parsed.structured) parsed.speechText else parsed.plainText
+                    if (speech.isNotBlank()) speak(speech)
                 }
             } catch (error: Throwable) {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
-                    if (!config.testMode) AgentLinkTracker.markFailed()
+                    if (agent == null && !config.testMode) AgentLinkTracker.markFailed()
                     showError("AI 请求失败，草稿已保留：${readableError(error)}")
                 }
             }
         }
     }
 
-    private fun cancelSending(showMessage: Boolean) {
-        aiClient.cancel()
-        requestTicket++
-        sending = false
-        if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
-        if (showMessage) notice = "已取消等待，草稿完整保留，没有重复发送。"
-        setIdleStatus()
-        render()
+    private fun lastReplySpeech(): String {
+        val raw = store.lastReply()
+        if (raw.isBlank()) return ""
+        val parsed = A2uiReplyParser.parse(raw)
+        return if (parsed.structured) parsed.speechText else parsed.plainText
     }
 
     private fun speak(text: String) {
         if (text.isBlank() || speaking) return
         speaking = true
         val ticket = ++speechTicket
-        ui.setStatus("正在离线播报", "按 PTT 可打断并说话", "normal", true)
-        render()
+        setIdleStatus()
         ttsExecutor.execute {
             if (isDestroyed || ticket != speechTicket) return@execute
             player.speak(
@@ -488,84 +662,58 @@ class MainActivity : Activity(), VoiceUi.Listener {
         speechTicket++
         player.stop()
         speaking = false
+        if (::screen.isInitialized) screen.setServiceState(if (recognizing) "DECODE" else if (recording) "LISTEN" else "IDLE", "IDLE")
     }
 
-    /** Single entry point for ASR results; also exercised by the on-device UI test. */
-    internal fun acceptRecognizedText(
-        text: String,
-        selection: ComposerSelection = ui.composerSnapshot().let { ComposerSelection(it.selectionStart, it.selectionEnd) }
-    ) {
-        if (text.isBlank()) {
-            notice = "没有听清有效内容，原草稿未改变。请靠近麦克风重试。"
-        } else {
-            val before = ui.composerSnapshot()
-            if (ui.applyRecognizedText(text, selection)) {
-                undoStack.add(before)
-                notice = if (selection.isCollapsed) "已插入光标位置；核对后按 B 发送。" else "已替换选中文字；核对后按 B 发送。"
+    private fun setIdleStatus() {
+        if (!::screen.isInitialized) return
+        val asr = when {
+            recognizing -> "DECODE"
+            recording -> "LISTEN"
+            else -> "IDLE"
+        }
+        screen.setServiceState(asr, if (speaking) "SPEAK" else "IDLE")
+        screen.refreshSystemStatus()
+    }
+
+    private fun render() {
+        if (!::screen.isInitialized) return
+        screen.setNotice(notice)
+        notice = ""
+        // Single sync point for the dock's undo entry: every undoStack mutation ends in render().
+        screen.setUndoAvailable(undoStack.isNotEmpty())
+        screen.renderSurfaces()
+        FontScale.apply(screen.root, AppPreferences.font(this).scale)
+    }
+
+    private fun restoreConversation() {
+        screen.clearThread()
+        a2uiStore.removeAll()
+        for (message in store.messages()) {
+            if (message.role == "user") {
+                screen.addUserMessage(message.content)
+            } else {
+                val parsed = A2uiReplyParser.parse(message.content)
+                if (parsed.structured && A2uiReplyParser.apply(a2uiStore, parsed)) {
+                    screen.renderSurfaces()
+                } else {
+                    screen.addPlainAssistantReply(parsed.plainText.ifBlank { message.content })
+                }
             }
         }
+        screen.renderSurfaces()
+    }
+
+    private fun showError(message: String) {
+        notice = message.take(260)
         setIdleStatus()
         render()
     }
 
-    private fun failCapture(capture: CaptureSession, message: String) {
-        capture.capturing = false
-        activeCapture = null
-        recognitionTicket++
-        recording = false
-        recognizing = false
-        handler.removeCallbacks(stopLongRecording)
-        recorder.stop()
-        ui.setRecording(false)
-        ui.hideRecordingOverlay()
-        showError(message)
-    }
-
-    private fun cancelActiveCapture() {
-        val capture = activeCapture
-        capture?.capturing = false
-        activeCapture = null
-        if (capture != null) recognitionTicket++
-        handler.removeCallbacks(stopLongRecording)
-        if (recording) recorder.stop()
-        recording = false
-        recognizing = false
-        ui.setRecording(false)
-        ui.hideRecordingOverlay()
-    }
-
-    private fun render() {
-        ui.setUndoAvailable(undoStack.isNotEmpty())
-        ui.setBusy(recognizing, sending, speaking)
-        ui.showConversation(store.messages(), notice)
-        notice = ""
-    }
-
-    private fun setIdleStatus() {
-        ui.setTestMode(config.testMode)
-        if (config.loadError != null) {
-            ui.setStatus("配置需要修正", config.loadError ?: "配置读取失败", "error")
-            return
-        }
-        ui.setStatus(
-            "可以说话",
-            if (config.testMode) "离线语音已就绪 · 使用明确标注的测试回复" else if (config.isAiConfigured) "离线语音已就绪 · AI 已配置" else "离线语音已就绪 · AI 尚未配置"
-        )
-    }
-
-    private fun showError(message: String) {
-        notice = message
-        ui.setStatus("需要处理", message, "error")
-        render()
-    }
-
-    private fun readableError(error: Throwable): String {
-        val message = error.message ?: error.javaClass.simpleName
-        return message.take(220)
-    }
+    private fun readableError(error: Throwable): String = (error.message ?: error.javaClass.simpleName).take(220)
 
     private fun acceptAction(): Boolean {
-        if (recording || recognizing || sending || newChatConfirming || ui.isKeyGuideVisible()) return false
+        if (recording || recognizing || sending || newChatConfirming) return false
         val now = SystemClock.elapsedRealtime()
         if (now - lastActionAt < 350) return false
         lastActionAt = now
@@ -577,7 +725,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
         Log.i(
             "F300Keys",
             "action=${event.action} key=${event.keyCode} scan=${event.scanCode} " +
-                "device=${event.deviceId} configuredPtt=${config.pttKey} recording=$recording"
+                "device=${event.deviceId} configuredPtt=${config.pttKey} recording=$recording",
         )
         when (event.keyCode) {
             config.pttKey -> {
@@ -597,22 +745,15 @@ class MainActivity : Activity(), VoiceUi.Listener {
                 return true
             }
             KeyEvent.KEYCODE_BACK -> {
-                if (ui.isKeyGuideVisible()) {
-                    if (event.action == KeyEvent.ACTION_UP) onDismissKeyGuide()
-                    return true
-                }
                 if (AppPreferences.kioskEnabled(this)) {
                     if (event.action == KeyEvent.ACTION_UP) {
-                        notice = "Kiosk 正在运行；可从右上角“设置”进入并退出。"
+                        notice = "Kiosk 正在运行；可从右上角设置进入并退出。"
                         render()
                     }
                     return true
                 }
                 val recentVirtualPttFallback = event.deviceId < 0 &&
                     SystemClock.elapsedRealtime() - lastPttKeyAt < 1500
-                // Stock firmware intercepts F12 before apps; the device key layout maps scan
-                // 88 to F9. Keep the old F12 virtual-BACK fallback guarded during capture;
-                // a standalone BACK outside PTT keeps its normal Android behavior.
                 if (recording || activeCapture != null || recentVirtualPttFallback) {
                     Log.w("F300Keys", "Consumed BACK during PTT capture window")
                     return true
@@ -623,7 +764,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
     }
 
     override fun onPause() {
-        if (!waitingForUserUnlock && ::ui.isInitialized) cancelActiveCapture()
+        if (!waitingForUserUnlock && ::recordingOverlay.isInitialized) cancelActiveCapture()
         super.onPause()
     }
 
@@ -640,9 +781,7 @@ class MainActivity : Activity(), VoiceUi.Listener {
             return
         }
         VoiceResidentService.mainActivityAlive = false
-        if (isTaskRoot && !isChangingConfigurations && AppPreferences.kioskEnabled(this)) {
-            VoiceResidentService.recover(this)
-        }
+        if (isTaskRoot && !isChangingConfigurations && AppPreferences.kioskEnabled(this)) VoiceResidentService.recover(this)
         cancelActiveCapture()
         requestTicket++
         recognitionTicket++
@@ -658,7 +797,5 @@ class MainActivity : Activity(), VoiceUi.Listener {
         super.onDestroy()
     }
 
-    companion object {
-        private const val REQUEST_MICROPHONE = 41
-    }
+    companion object { private const val REQUEST_MICROPHONE = 41 }
 }

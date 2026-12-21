@@ -22,7 +22,7 @@ internal object AppPreferences {
     }
 
     fun theme(context: Context): AppThemeMode = AppThemeMode.fromId(
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(THEME, AppThemeMode.DARK.id)
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(THEME, AppThemeMode.LIGHT.id)
     )
 
     fun setTheme(context: Context, mode: AppThemeMode) {

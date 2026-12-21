@@ -210,3 +210,762 @@ new file mode 100644
 +    (void)CountM;
 +    return Sgemm3x16<false>(A, B, C, CountK, CountN, lda, ldc, alpha);
 +}
+diff --git a/onnxruntime/core/mlas/lib/qladd.cpp b/onnxruntime/core/mlas/lib/qladd.cpp
+--- a/onnxruntime/core/mlas/lib/qladd.cpp
++++ b/onnxruntime/core/mlas/lib/qladd.cpp
+@@ -324,25 +324,12 @@
+         const int16x8_t vacc1 = vqaddq_s16(vcombine_s16(vqmovn_s32(vacc1_lo), vqmovn_s32(vacc1_hi)), VectorZeroPointC);
+         typename SUI::i8x16_t vc = SUI::combine_i8_s16(vacc0, vacc1);
+ 
+-        typename SUI::i8x8_t i8x8 = SUI::vget_low_i8(vc);
+-        if (N & 8) {
+-            SUI::vst1_i8(OutputC, i8x8);
+-            OutputC += 8;
+-            i8x8 = SUI::vget_high_i8(vc);
+-        }
+-        if (N & 4) {
+-            vst1_lane_u32_ex((uint32_t*)OutputC, SUI::vreinterpret_u32_i8(i8x8), 0, 8);
+-            OutputC += 4;
+-            i8x8 = SUI::template vext_i8<4>(i8x8, i8x8);
+-        }
+-        if (N & 2) {
+-            vst1_lane_u16_ex((uint16_t*)OutputC, SUI::vreinterpret_u16_i8(i8x8), 0, 8);
+-            OutputC += 2;
+-            i8x8 = SUI::template vext_i8<2>(i8x8, i8x8);
+-        }
+-        if (N & 1) {
+-            SUI::template vst1_lane_i8<0>(OutputC, i8x8);
+-        }
++        // F300 ARMv7: avoid unaligned/width-promoted lane stores into the caller's tail
++        // destination. Store the 16-byte vector into an aligned local buffer, then copy exactly
++        // N bytes. This is safe for arbitrary output alignment and for both s8/u8.
++        alignas(16) typename SUI::T SafeTail[16];
++        SUI::vst1q_i8(SafeTail, vc);
++        std::memcpy(OutputC, SafeTail, static_cast<size_t>(N));
+     }
+ }
+ 
+diff --git a/onnxruntime/core/mlas/lib/qlmul.cpp b/onnxruntime/core/mlas/lib/qlmul.cpp
+--- a/onnxruntime/core/mlas/lib/qlmul.cpp
++++ b/onnxruntime/core/mlas/lib/qlmul.cpp
+@@ -640,6 +640,70 @@
+     }
+ }
+ 
++
++#elif defined(__arm__) && defined(__ARM_NEON)
++
++// F300 ARMv7 NN integer-domain QLinearMul. The scalar float loop cost ~188ms in full static Piper.
++// Compute int16*int16 products exactly with vmull_s16, scale in NEON fp32, round half away
++// (ties are vanishingly rare for calibrated scales), narrow with saturation. Tail copied safely.
++MLAS_FORCEINLINE
++static int16x8_t MlasQLinearMulNeon32(int16x8_t va, int16x8_t vb, float32x4_t ratio, float32x4_t zc)
++{
++    const int32x4_t lo = vmull_s16(vget_low_s16(va), vget_low_s16(vb));
++    const int32x4_t hi = vmull_s16(vget_high_s16(va), vget_high_s16(vb));
++    const float32x4_t zero = vdupq_n_f32(0.0f);
++    const float32x4_t half = vdupq_n_f32(0.5f);
++    float32x4_t fl = vaddq_f32(zc, vmulq_f32(ratio, vcvtq_f32_s32(lo)));
++    float32x4_t fh = vaddq_f32(zc, vmulq_f32(ratio, vcvtq_f32_s32(hi)));
++    fl = vbslq_f32(vcltq_f32(fl, zero), vsubq_f32(fl, half), vaddq_f32(fl, half));
++    fh = vbslq_f32(vcltq_f32(fh, zero), vsubq_f32(fh, half), vaddq_f32(fh, half));
++    return vcombine_s16(vqmovn_s32(vcvtq_s32_f32(fl)), vqmovn_s32(vcvtq_s32_f32(fh)));
++}
++
++template<typename DataType, bool IsScalarB>
++static void MlasQLinearMulKernel(
++    const DataType* InputA, float ScaleA, int32_t ZeroPointA,
++    const DataType* InputB, float ScaleB, int32_t ZeroPointB,
++    float ScaleC, int32_t ZeroPointC, DataType* OutputC, size_t N)
++{
++    typedef MLAS_SignedUnsignedIntOps<DataType> SUI;
++    const float32x4_t ratio = vdupq_n_f32(ScaleA * ScaleB / ScaleC);
++    const float32x4_t zc = vdupq_n_f32((float)ZeroPointC);
++    const typename SUI::i8x8_t zpa = SUI::vmov_n_i8((DataType)ZeroPointA);
++    const typename SUI::i8x8_t zpb = SUI::vmov_n_i8((DataType)ZeroPointB);
++    DataType tailA[16] = {0};
++    DataType tailB[16] = {0};
++    int16x8_t b0 = vdupq_n_s16(0), b1 = b0;
++    if (IsScalarB) {
++        const typename SUI::i8x8_t vb = SUI::vmov_n_i8(*InputB);
++        b0 = SUI::vreinterpretq_s16_i16(SUI::vsubl_i8(vb, zpb)); b1 = b0;
++    }
++    while (N > 0) {
++        if (N < 16) {
++            MlasCopyTailBytes((uint8_t*)tailA, (const uint8_t*)InputA, N);
++            InputA = tailA;
++            if (!IsScalarB) { MlasCopyTailBytes((uint8_t*)tailB, (const uint8_t*)InputB, N); InputB = tailB; }
++        }
++        const typename SUI::i8x16_t va8 = SUI::vld1q_i8(InputA); InputA += 16;
++        const int16x8_t alo = SUI::vreinterpretq_s16_i16(SUI::vsubl_i8(SUI::vget_low_i8(va8), zpa));
++        const int16x8_t ahi = SUI::vreinterpretq_s16_i16(SUI::vsubl_i8(SUI::vget_high_i8(va8), zpa));
++        if (!IsScalarB) {
++            const typename SUI::i8x16_t vb8 = SUI::vld1q_i8(InputB); InputB += 16;
++            b0 = SUI::vreinterpretq_s16_i16(SUI::vsubl_i8(SUI::vget_low_i8(vb8), zpb));
++            b1 = SUI::vreinterpretq_s16_i16(SUI::vsubl_i8(SUI::vget_high_i8(vb8), zpb));
++        }
++        const int16x8_t clo = MlasQLinearMulNeon32(alo, b0, ratio, zc);
++        const int16x8_t chi = MlasQLinearMulNeon32(ahi, b1, ratio, zc);
++        const typename SUI::i8x16_t out = SUI::combine_i8_s16(clo, chi);
++        if (N >= 16) { SUI::vst1q_i8(OutputC, out); OutputC += 16; N -= 16; }
++        else {
++            alignas(16) DataType safe[16];
++            SUI::vst1q_i8(safe, out);
++            MlasCopyTailBytes((uint8_t*)OutputC, (const uint8_t*)safe, N);
++            N = 0;
++        }
++    }
++}
+ 
+ #else
+ 
+diff --git a/onnxruntime/core/mlas/lib/quantize.cpp b/onnxruntime/core/mlas/lib/quantize.cpp
+--- a/onnxruntime/core/mlas/lib/quantize.cpp
++++ b/onnxruntime/core/mlas/lib/quantize.cpp
+@@ -851,6 +851,97 @@
+ }
+ #endif
+ 
++#if defined(MLAS_NEON32_INTRINSICS)
++//
++// ARMv7 (Cortex-A7) NEON QuantizeLinear. Upstream only enables this file's
++// vector path for AArch64; 32-bit ARM otherwise ran the scalar formula
++// std::nearbyintf(Input / Scale) + ZeroPoint. The VCVTN instruction is not
++// available in ARMv7, so round-to-nearest-even is implemented with the exact
++// 1.5 * 2^23 float "magic number" trick, then narrowed with saturating NEON.
++//
++namespace {
++
++template <typename OutputType>
++MLAS_FORCEINLINE
++void MlasQuantizeLinearNeon32(
++    const float* Input,
++    OutputType* Output,
++    size_t N,
++    float Scale,
++    OutputType ZeroPoint
++    )
++{
++    constexpr int32_t MinimumValue = std::numeric_limits<OutputType>::lowest();
++    constexpr int32_t MaximumValue = std::numeric_limits<OutputType>::max();
++    // ARMv7 NEON has no vector VDIV; one scalar reciprocal multiply is much
++    // cheaper than four VFP divides and is within one ULP for these scales.
++    const float32x4_t InverseScale = vdupq_n_f32(1.0f / Scale);
++    const float32x4_t Magic = vdupq_n_f32(12582912.0f);
++    const int32x4_t Minimum = vdupq_n_s32(MinimumValue);
++    const int32x4_t Maximum = vdupq_n_s32(MaximumValue);
++    const int32x4_t ZeroPointVector = vdupq_n_s32(static_cast<int32_t>(ZeroPoint));
++    while (N >= 8) {
++        float32x4_t Value0 = vmulq_f32(vld1q_f32(Input + 0), InverseScale);
++        float32x4_t Value1 = vmulq_f32(vld1q_f32(Input + 4), InverseScale);
++        Value0 = vsubq_f32(vaddq_f32(Value0, Magic), Magic);
++        Value1 = vsubq_f32(vaddq_f32(Value1, Magic), Magic);
++        int32x4_t Integer0 = vaddq_s32(vcvtq_s32_f32(Value0), ZeroPointVector);
++        int32x4_t Integer1 = vaddq_s32(vcvtq_s32_f32(Value1), ZeroPointVector);
++        Integer0 = vminq_s32(vmaxq_s32(Integer0, Minimum), Maximum);
++        Integer1 = vminq_s32(vmaxq_s32(Integer1, Minimum), Maximum);
++        const int16x8_t Narrow16 = vcombine_s16(vmovn_s32(Integer0), vmovn_s32(Integer1));
++        if constexpr (std::is_same_v<OutputType, int8_t>) {
++            vst1_s8(reinterpret_cast<int8_t*>(Output), vmovn_s16(Narrow16));
++        } else {
++            vst1_u8(reinterpret_cast<uint8_t*>(Output),
++                    vmovn_u16(vreinterpretq_u16_s16(Narrow16)));
++        }
++        Input += 8;
++        Output += 8;
++        N -= 8;
++    }
++    while (N > 0) {
++        float FloatValue = std::nearbyintf(Input[0] / Scale) + float(ZeroPoint);
++        FloatValue = std::max(FloatValue, float(MinimumValue));
++        FloatValue = std::min(FloatValue, float(MaximumValue));
++        Output[0] = static_cast<OutputType>(static_cast<int32_t>(FloatValue));
++        ++Input;
++        ++Output;
++        --N;
++    }
++}
++
++}  // namespace
++
++template<>
++void
++MLASCALL
++MlasQuantizeLinear<int8_t>(
++    const float* Input,
++    int8_t* Output,
++    size_t N,
++    float Scale,
++    int8_t ZeroPoint
++    )
++{
++    MlasQuantizeLinearNeon32<int8_t>(Input, Output, N, Scale, ZeroPoint);
++}
++
++template<>
++void
++MLASCALL
++MlasQuantizeLinear<uint8_t>(
++    const float* Input,
++    uint8_t* Output,
++    size_t N,
++    float Scale,
++    uint8_t ZeroPoint
++    )
++{
++    MlasQuantizeLinearNeon32<uint8_t>(Input, Output, N, Scale, ZeroPoint);
++}
++#endif  // MLAS_NEON32_INTRINSICS
++
+ //
+ // QuantizeLinear implementation using the C++ runtime.
+ //
+@@ -903,6 +994,7 @@
+ }
+ 
+ #if !defined(MLAS_TARGET_POWER) && !defined(MLAS_TARGET_S390X)
++#if !defined(MLAS_NEON32_INTRINSICS)
+ template
+ void
+ MLASCALL
+@@ -924,6 +1016,7 @@
+     float Scale,
+     uint8_t ZeroPoint
+     );
++#endif  // !MLAS_NEON32_INTRINSICS
+ 
+ template
+ void
+diff --git a/onnxruntime/core/providers/cpu/activation/activations.cc b/onnxruntime/core/providers/cpu/activation/activations.cc
+--- a/onnxruntime/core/providers/cpu/activation/activations.cc
++++ b/onnxruntime/core/providers/cpu/activation/activations.cc
+@@ -8,10 +8,95 @@
+ #ifndef DISABLE_CONTRIB_OPS
+ #include "contrib_ops/cpu/activations.h"
+ #endif
++#if defined(__arm__) && defined(__ARM_NEON)
++#include <arm_neon.h>
++#endif
+ 
+ using namespace onnxruntime::common;
+ 
+ namespace onnxruntime {
++
++#if defined(__arm__) && defined(__ARM_NEON)
++namespace {
++
++// log1p(y) = y * P(y) for y = exp(-|x|) in [0, 1].
++// P is a degree-12 Chebyshev fit of log1p(y)/y on [0,1]; P(0)=1 keeps
++// relative accuracy for the exponentially small tail of negative inputs.
++// The float32 scalar/vector Horner error against libm log1p is <= 2e-7
++// relative on [0,1]. MlasComputeExp supplies the NEON expf evaluation.
++inline float32x4_t SoftplusLog1pNeon(float32x4_t y) {
++  float32x4_t p = vdupq_n_f32(0.0008158957585832759f);
++  p = vmlaq_f32(vdupq_n_f32(-0.006180519540119525f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.021956345704527966f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(-0.049609559609388273f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.08261757403990301f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(-0.11301349730672819f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.13923169419031048f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(-0.1659083492541726f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.19989602114704977f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(-0.24999138996986542f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.3333329589868464f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(-0.4999999935551374f), p, y);
++  p = vmlaq_f32(vdupq_n_f32(0.9999999999814266f), p, y);
++  return vmulq_f32(y, p);
++}
++
++inline float SoftplusLog1pScalar(float y) {
++  float p = 0.0008158957585832759f;
++  p = p * y + -0.006180519540119525f;
++  p = p * y + 0.021956345704527966f;
++  p = p * y + -0.049609559609388273f;
++  p = p * y + 0.08261757403990301f;
++  p = p * y + -0.11301349730672819f;
++  p = p * y + 0.13923169419031048f;
++  p = p * y + -0.1659083492541726f;
++  p = p * y + 0.19989602114704977f;
++  p = p * y + -0.24999138996986542f;
++  p = p * y + 0.3333329589868464f;
++  p = p * y + -0.4999999935551374f;
++  p = p * y + 0.9999999999814266f;
++  return y * p;
++}
++
++void SoftplusNeon32(const float* input, float* output, size_t count) {
++  // softplus(x) = max(x, 0) + log1p(exp(-|x|)) is overflow-free for all x.
++  constexpr size_t kChunk = 256;
++  alignas(16) float negative_abs[kChunk];
++  for (size_t base = 0; base < count; base += kChunk) {
++    const size_t length = std::min(kChunk, count - base);
++    const float* source = input + base;
++    float* destination = output + base;
++    const size_t vector_length = length & ~static_cast<size_t>(3);
++    for (size_t j = 0; j < vector_length; j += 4) {
++      const float32x4_t x = vld1q_f32(source + j);
++      vst1q_f32(negative_abs + j, vnegq_f32(vabsq_f32(x)));
++    }
++    for (size_t j = vector_length; j < length; ++j) {
++      negative_abs[j] = -std::fabs(source[j]);
++    }
++    MlasComputeExp<float>(negative_abs, negative_abs, length);
++    const float32x4_t zero = vdupq_n_f32(0.0f);
++    for (size_t j = 0; j < vector_length; j += 4) {
++      const float32x4_t x = vld1q_f32(source + j);
++      const float32x4_t y = vld1q_f32(negative_abs + j);
++      float32x4_t result = vaddq_f32(vmaxq_f32(x, zero), SoftplusLog1pNeon(y));
++      const uint32x4_t is_nan = vmvnq_u32(vceqq_f32(x, x));
++      result = vbslq_f32(is_nan, x, result);
++      vst1q_f32(destination + j, result);
++    }
++    for (size_t j = vector_length; j < length; ++j) {
++      const float x = source[j];
++      if (x != x) {
++        destination[j] = x;
++      } else {
++        destination[j] = (x > 0.0f ? x : 0.0f) + SoftplusLog1pScalar(negative_abs[j]);
++      }
++    }
++  }
++}
++
++}  // namespace
++#endif
+ 
+ #define REGISTER_VERSIONED_UNARY_ELEMENTWISE_KERNEL(op, since_version, end_version) \
+   ONNX_CPU_OPERATOR_VERSIONED_KERNEL(                                               \
+@@ -114,6 +199,51 @@
+ 
+ namespace functors {
+ template <>
++void LeakyRelu<float>::operator()(std::ptrdiff_t first, std::ptrdiff_t last) const {
++  const ptrdiff_t len = last - first;
++  const float* src = input + first;
++  float* dst = output + first;
++#if defined(__arm__) && defined(__ARM_NEON)
++  const float a = alpha;
++  const float32x4_t va = vdupq_n_f32(a);
++  const float32x4_t zero = vdupq_n_f32(0.0f);
++  ptrdiff_t i = 0;
++  // 4-way unroll hides VMLA/compare/select latency on the long decoder tensors.
++  for (; i + 16 <= len; i += 16) {
++    float32x4_t x0 = vld1q_f32(src + i);
++    float32x4_t x1 = vld1q_f32(src + i + 4);
++    float32x4_t x2 = vld1q_f32(src + i + 8);
++    float32x4_t x3 = vld1q_f32(src + i + 12);
++    vst1q_f32(dst + i, vbslq_f32(vcgeq_f32(x0, zero), x0, vmulq_f32(x0, va)));
++    vst1q_f32(dst + i + 4, vbslq_f32(vcgeq_f32(x1, zero), x1, vmulq_f32(x1, va)));
++    vst1q_f32(dst + i + 8, vbslq_f32(vcgeq_f32(x2, zero), x2, vmulq_f32(x2, va)));
++    vst1q_f32(dst + i + 12, vbslq_f32(vcgeq_f32(x3, zero), x3, vmulq_f32(x3, va)));
++  }
++  for (; i + 4 <= len; i += 4) {
++    float32x4_t x = vld1q_f32(src + i);
++    vst1q_f32(dst + i, vbslq_f32(vcgeq_f32(x, zero), x, vmulq_f32(x, va)));
++  }
++  for (; i < len; ++i) { const float x = src[i]; dst[i] = x >= 0.0f ? x : a * x; }
++#else
++  for (ptrdiff_t i = 0; i < len; ++i) { const float x = src[i]; dst[i] = x >= 0.0f ? x : alpha * x; }
++#endif
++}
++
++template <>
++void Softplus<float>::operator()(std::ptrdiff_t first, std::ptrdiff_t last) const {
++  const ptrdiff_t len = last - first;
++  float* output_ptr = output + first;
++  const float* input_ptr = input + first;
++#if defined(__arm__) && defined(__ARM_NEON)
++  SoftplusNeon32(input_ptr, output_ptr, static_cast<size_t>(len));
++#else
++  ConstEigenVectorArrayMap<float> xm(input_ptr, len);
++  EigenVectorArrayMap<float> ym(output_ptr, len);
++  ym = (xm > 0).select(xm + ((-xm).exp()).log1p(), ((xm).exp()).log1p());
++#endif
++}
++
++template <>
+ void Sigmoid<float>::operator()(std::ptrdiff_t first, std::ptrdiff_t last) const {
+   ptrdiff_t len = last - first;
+   float* output_ptr = output + first;
+diff --git a/onnxruntime/core/providers/cpu/activation/activations.h b/onnxruntime/core/providers/cpu/activation/activations.h
+--- a/onnxruntime/core/providers/cpu/activation/activations.h
++++ b/onnxruntime/core/providers/cpu/activation/activations.h
+@@ -79,6 +79,9 @@
+   }
+ };
+ 
++template <>
++void LeakyRelu<float>::operator()(std::ptrdiff_t first, std::ptrdiff_t last) const;
++
+ template <typename T>
+ struct Softplus : public ElementWiseRangedTransform<T> {
+   Status Init(const onnxruntime::NodeAttributes&) {
+@@ -102,6 +105,9 @@
+   }
+ };
+ 
++template <>
++void Softplus<float>::operator()(std::ptrdiff_t first, std::ptrdiff_t last) const;
++
+ template <typename T>
+ struct Relu : public ElementWiseRangedTransform<T> {
+   Status Init(const onnxruntime::NodeAttributes&) {
+@@ -187,7 +193,16 @@
+   }
+ 
+   float Cost() const final {
+-    return 1.0f;
++#if defined(__arm__) && defined(__ARM_NEON)
++    // MlasComputeTanh is already NEON-vectorized but runs on the caller only.
++    // Upstream prices it at one cycle/element, so ORT never shards Matcha's
++    // 78K/156K-element Tanh tensors. Charge the polynomial/divide cost so the
++    // existing ElementWiseKernel parallel loop distributes contiguous slices;
++    // each slice still calls the same MlasComputeTanh implementation.
++    return 24.0f;
++#else
++    return 1.0f;
++#endif
+   }
+   void operator()(std::ptrdiff_t first, std::ptrdiff_t last) const final {
+     ptrdiff_t len = last - first;
+diff --git a/onnxruntime/core/providers/cpu/math/element_wise_ops.cc b/onnxruntime/core/providers/cpu/math/element_wise_ops.cc
+--- a/onnxruntime/core/providers/cpu/math/element_wise_ops.cc
++++ b/onnxruntime/core/providers/cpu/math/element_wise_ops.cc
+@@ -1538,6 +1538,29 @@
+   Status Compute(OpKernelContext* context) const override {
+     auto& X = *context->Input<Tensor>(0);
+     auto& Y = *context->Output(0, X.Shape());
++#if defined(__arm__) && defined(__ARM_NEON)
++    // Matcha acoustic and Vocos positional-encoding tables are large FP32
++    // tensors. Upstream evaluates Eigen's sin/cos on the calling thread only.
++    // Split large independent range transforms over the ORT intra-op pool;
++    // every element keeps the same Eigen computation.
++    if constexpr (std::is_same_v<T, float>) {
++      constexpr int64_t kMinParallelElements = 32768;
++      const int64_t N = X.Shape().Size();
++      concurrency::ThreadPool* tp = context->GetOperatorThreadPool();
++      if (tp != nullptr && N >= kMinParallelElements) {
++        const float* x = X.Data<float>();
++        float* y = Y.MutableData<float>();
++        concurrency::ThreadPool::TryParallelFor(
++            tp, static_cast<std::ptrdiff_t>(N), {sizeof(float), sizeof(float), 24.0f},
++            [x, y](std::ptrdiff_t first, std::ptrdiff_t last) {
++              ConstEigenVectorArrayMap<float> xm(x + first, last - first);
++              EigenVectorArrayMap<float> ym(y + first, last - first);
++              ym = xm.sin();
++            });
++        return Status::OK();
++      }
++    }
++#endif
+     MakeEigenArrayMap<T>(Y) = MakeEigenArrayMap<T>(X).sin();
+     return Status::OK();
+   }
+@@ -1580,6 +1603,25 @@
+   Status Compute(OpKernelContext* context) const override {
+     auto& X = *context->Input<Tensor>(0);
+     auto& Y = *context->Output(0, X.Shape());
++#if defined(__arm__) && defined(__ARM_NEON)
++    {
++      constexpr int64_t kMinParallelElements = 32768;
++      const int64_t N = X.Shape().Size();
++      concurrency::ThreadPool* tp = context->GetOperatorThreadPool();
++      if (tp != nullptr && N >= kMinParallelElements) {
++        const float* x = X.Data<float>();
++        float* y = Y.MutableData<float>();
++        concurrency::ThreadPool::TryParallelFor(
++            tp, static_cast<std::ptrdiff_t>(N), {sizeof(float), sizeof(float), 24.0f},
++            [x, y](std::ptrdiff_t first, std::ptrdiff_t last) {
++              ConstEigenVectorArrayMap<float> xm(x + first, last - first);
++              EigenVectorArrayMap<float> ym(y + first, last - first);
++              ym = xm.cos();
++            });
++        return Status::OK();
++      }
++    }
++#endif
+     MakeEigenArrayMap<float>(Y) = MakeEigenArrayMap<float>(X).cos();
+     return Status::OK();
+   }
+diff --git a/onnxruntime/core/providers/cpu/nn/conv_transpose.cc b/onnxruntime/core/providers/cpu/nn/conv_transpose.cc
+--- a/onnxruntime/core/providers/cpu/nn/conv_transpose.cc
++++ b/onnxruntime/core/providers/cpu/nn/conv_transpose.cc
+@@ -22,7 +22,226 @@
+ #include "core/util/math.h"
+ #include "core/util/math_cpuonly.h"
+ 
++#if defined(__arm__) && defined(__ARM_NEON)
++#include <arm_neon.h>
++
++#include <algorithm>
++#include <climits>
++#include <cstdint>
++#include <vector>
++#endif
++
+ namespace onnxruntime {
++
++#if defined(__arm__) && defined(__ARM_NEON)
++namespace {
++
++// Output-stationary ARMv7 NEON ConvTranspose1D for prepacked FP32 filters.
++//
++// The MLAS path materializes a [(Cout / group) * K, Lin] column matrix with a
++// GEMM and then scatters it with Col2im. For the vocoder upsamplers this
++// temporary is several times larger than the output and Col2im is expensive.
++// Here each output element is instead accumulated directly from the few kernel
++// taps that can reach it:
++//
++//   Y[co, y] = bias[co] + sum_{k : (y + pad_head - k * dilation) % stride == 0}
++//                  dot(W[co, k, :], X[:, (y + pad_head - k * dilation) / stride])
++//
++// Input columns are transposed once into a small time-major buffer so every
++// dot product is contiguous. Four output channels and two output positions are
++// accumulated together with eight independent NEON accumulators; this reuses
++// every loaded input vector across four channels and every weight vector
++// across two outputs while keeping the inner loop free of memory hazards.
++struct DirectConvTranspose1DParams {
++  const float* input_channels_first;
++  const float* packed_filter;
++  const float* bias;
++  float* output_channels_first;
++  int cin;
++  int cout;
++  int kernel;
++  int dilation;
++  int stride;
++  int pad_head;
++  int lin;
++  int lout;
++};
++
++struct DirectConvTranspose1DTap {
++  int kernel_index;
++  int first_s;
++  int last_s;
++  int input_offset;
++};
++
++inline float HorizontalSum(float32x4_t value) {
++  float32x2_t sum = vadd_f32(vget_low_f32(value), vget_high_f32(value));
++  sum = vpadd_f32(sum, sum);
++  return vget_lane_f32(sum, 0);
++}
++
++void DirectConvTranspose1DBlock(
++    const DirectConvTranspose1DParams& p,
++    const std::vector<float>& input_time_major,
++    const std::vector<std::vector<DirectConvTranspose1DTap>>& taps_by_phase,
++    int co) {
++  const int cin = p.cin;
++  const int lout = p.lout;
++  const int stride = p.stride;
++  const size_t filter_channel_stride = static_cast<size_t>(p.kernel) * static_cast<size_t>(cin);
++  const float* w0 = p.packed_filter + static_cast<size_t>(co) * filter_channel_stride;
++  const float* w1 = w0 + filter_channel_stride;
++  const float* w2 = w1 + filter_channel_stride;
++  const float* w3 = w2 + filter_channel_stride;
++  float* y0 = p.output_channels_first + static_cast<size_t>(co) * lout;
++  float* y1 = y0 + lout;
++  float* y2 = y1 + lout;
++  float* y3 = y2 + lout;
++  const float b0 = p.bias ? p.bias[co] : 0.0f;
++  const float b1 = p.bias ? p.bias[co + 1] : 0.0f;
++  const float b2 = p.bias ? p.bias[co + 2] : 0.0f;
++  const float b3 = p.bias ? p.bias[co + 3] : 0.0f;
++  const float* input = input_time_major.data();
++
++  for (int phase = 0; phase < stride; ++phase) {
++    const auto& taps = taps_by_phase[phase];
++    const int max_s = (lout - 1 - phase) / stride;
++    if (max_s < 0) {
++      continue;
++    }
++    // A phase without any aligned tap still has to emit the bias (or zero) for
++    // its output positions; only the accumulation loop below becomes a no-op.
++    for (int s = 0; s <= max_s; s += 2) {
++      const bool has_second = s + 1 <= max_s;
++      float32x4_t a00 = vdupq_n_f32(0.0f);
++      float32x4_t a01 = vdupq_n_f32(0.0f);
++      float32x4_t a10 = vdupq_n_f32(0.0f);
++      float32x4_t a11 = vdupq_n_f32(0.0f);
++      float32x4_t a20 = vdupq_n_f32(0.0f);
++      float32x4_t a21 = vdupq_n_f32(0.0f);
++      float32x4_t a30 = vdupq_n_f32(0.0f);
++      float32x4_t a31 = vdupq_n_f32(0.0f);
++
++      for (const auto& tap : taps) {
++        const int input_i0 = tap.input_offset + s;
++        const bool valid0 = s >= tap.first_s && s <= tap.last_s;
++        const bool valid1 = has_second && s + 1 >= tap.first_s && s + 1 <= tap.last_s;
++        if (!valid0 && !valid1) {
++          continue;
++        }
++        const size_t tap_offset = static_cast<size_t>(tap.kernel_index) * static_cast<size_t>(cin);
++        const float* weight0 = w0 + tap_offset;
++        const float* weight1 = w1 + tap_offset;
++        const float* weight2 = w2 + tap_offset;
++        const float* weight3 = w3 + tap_offset;
++        const float* x0 = input + static_cast<size_t>(input_i0) * static_cast<size_t>(cin);
++        const float* x1 = x0 + cin;
++
++        if (valid0 && valid1) {
++          for (int ci = 0; ci < cin; ci += 4) {
++            const float32x4_t vx0 = vld1q_f32(x0 + ci);
++            const float32x4_t vx1 = vld1q_f32(x1 + ci);
++            float32x4_t vw = vld1q_f32(weight0 + ci);
++            a00 = vmlaq_f32(a00, vw, vx0);
++            a01 = vmlaq_f32(a01, vw, vx1);
++            vw = vld1q_f32(weight1 + ci);
++            a10 = vmlaq_f32(a10, vw, vx0);
++            a11 = vmlaq_f32(a11, vw, vx1);
++            vw = vld1q_f32(weight2 + ci);
++            a20 = vmlaq_f32(a20, vw, vx0);
++            a21 = vmlaq_f32(a21, vw, vx1);
++            vw = vld1q_f32(weight3 + ci);
++            a30 = vmlaq_f32(a30, vw, vx0);
++            a31 = vmlaq_f32(a31, vw, vx1);
++          }
++        } else if (valid0) {
++          for (int ci = 0; ci < cin; ci += 4) {
++            const float32x4_t vx0 = vld1q_f32(x0 + ci);
++            a00 = vmlaq_f32(a00, vld1q_f32(weight0 + ci), vx0);
++            a10 = vmlaq_f32(a10, vld1q_f32(weight1 + ci), vx0);
++            a20 = vmlaq_f32(a20, vld1q_f32(weight2 + ci), vx0);
++            a30 = vmlaq_f32(a30, vld1q_f32(weight3 + ci), vx0);
++          }
++        } else {
++          for (int ci = 0; ci < cin; ci += 4) {
++            const float32x4_t vx1 = vld1q_f32(x1 + ci);
++            a01 = vmlaq_f32(a01, vld1q_f32(weight0 + ci), vx1);
++            a11 = vmlaq_f32(a11, vld1q_f32(weight1 + ci), vx1);
++            a21 = vmlaq_f32(a21, vld1q_f32(weight2 + ci), vx1);
++            a31 = vmlaq_f32(a31, vld1q_f32(weight3 + ci), vx1);
++          }
++        }
++      }
++
++      const int y_index0 = phase + s * stride;
++      y0[y_index0] = HorizontalSum(a00) + b0;
++      y1[y_index0] = HorizontalSum(a10) + b1;
++      y2[y_index0] = HorizontalSum(a20) + b2;
++      y3[y_index0] = HorizontalSum(a30) + b3;
++      if (has_second) {
++        const int y_index1 = y_index0 + stride;
++        y0[y_index1] = HorizontalSum(a01) + b0;
++        y1[y_index1] = HorizontalSum(a11) + b1;
++        y2[y_index1] = HorizontalSum(a21) + b2;
++        y3[y_index1] = HorizontalSum(a31) + b3;
++      }
++    }
++  }
++}
++
++bool CanUseDirectConvTranspose1D(const DirectConvTranspose1DParams& p) {
++  // The target kernels are all at least 32-wide; restricting to channel counts
++  // divisible by four keeps the hot loop free of scalar remainder handling.
++  if (p.cin < 4 || (p.cin & 3) != 0 || p.cout < 4 || (p.cout & 3) != 0 ||
++      p.kernel <= 0 || p.kernel > 64 || p.stride <= 0 || p.stride > 32 || p.dilation <= 0) {
++    return false;
++  }
++  const int64_t phase_span = static_cast<int64_t>(p.kernel - 1) * p.dilation + 1;
++  if (phase_span > (1LL << 30)) {
++    return false;
++  }
++  return true;
++}
++
++void DirectConvTranspose1D(
++    const DirectConvTranspose1DParams& p,
++    concurrency::ThreadPool* thread_pool) {
++  std::vector<std::vector<DirectConvTranspose1DTap>> taps_by_phase(static_cast<size_t>(p.stride));
++  for (int k = 0; k < p.kernel; ++k) {
++    const int64_t shifted = static_cast<int64_t>(k) * p.dilation - p.pad_head;
++    int64_t phase = shifted % p.stride;
++    if (phase < 0) {
++      phase += p.stride;
++    }
++    const int64_t numerator = phase + p.pad_head - static_cast<int64_t>(k) * p.dilation;
++    const int64_t input_offset = numerator / p.stride;
++    const int64_t max_s = (static_cast<int64_t>(p.lout) - 1 - phase) / p.stride;
++    const int64_t first_s = std::max<int64_t>(0, -input_offset);
++    const int64_t last_s = std::min<int64_t>(max_s, static_cast<int64_t>(p.lin) - 1 - input_offset);
++    if (first_s <= last_s) {
++      taps_by_phase[static_cast<size_t>(phase)].push_back(
++          DirectConvTranspose1DTap{k, static_cast<int>(first_s), static_cast<int>(last_s),
++                                   static_cast<int>(input_offset)});
++    }
++  }
++
++  std::vector<float> input_time_major(static_cast<size_t>(p.cin) * static_cast<size_t>(p.lin));
++  for (int ci = 0; ci < p.cin; ++ci) {
++    const float* source = p.input_channels_first + static_cast<size_t>(ci) * p.lin;
++    float* destination = input_time_major.data() + ci;
++    for (int i = 0; i < p.lin; ++i) {
++      destination[static_cast<size_t>(i) * p.cin] = source[i];
++    }
++  }
++
++  const int blocks = p.cout / 4;
++  concurrency::ThreadPool::TrySimpleParallelFor(thread_pool, blocks, [&](std::ptrdiff_t block) {
++    DirectConvTranspose1DBlock(p, input_time_major, taps_by_phase, static_cast<int>(block) * 4);
++  });
++}
++
++}  // namespace
++#endif
+ 
+ ONNX_CPU_OPERATOR_VERSIONED_KERNEL(
+     ConvTranspose,
+@@ -244,6 +463,51 @@
+     return Status::OK();
+   }
+ 
++#if defined(__arm__) && defined(__ARM_NEON)
++  if (p.F == nullptr && transposed_filter_ != nullptr &&
++      conv_transpose_attrs_.group == 1 &&
++      p.X->Shape().NumDimensions() == 3 && p.kernel_shape.size() == 1 &&
++      p.strides.size() == 1 && p.dilations.size() == 1 && p.pads.size() == 2) {
++    const int64_t input_length = p.X->Shape()[2];
++    const int64_t output_length = p.Y->Shape()[2];
++    if (filter_shape_.NumDimensions() == 3 && input_length > 0 && output_length > 0 &&
++        p.num_input_channels <= INT32_MAX / 4 && p.num_output_channels <= INT32_MAX / 4 &&
++        input_length <= INT32_MAX / 4 && output_length <= INT32_MAX / 4 &&
++        p.kernel_shape[0] > 0 && p.kernel_shape[0] <= INT32_MAX &&
++        p.dilations[0] > 0 && p.dilations[0] <= INT32_MAX &&
++        p.strides[0] > 0 && p.strides[0] <= INT32_MAX &&
++        p.pads[0] >= INT32_MIN / 4 && p.pads[0] <= INT32_MAX / 4) {
++      const float* input_all = p.X->Data<float>();
++      const float* filter_all = static_cast<const float*>(transposed_filter_.get());
++      float* output_all = p.Y->MutableData<float>();
++      const float* bias_all = p.B != nullptr ? p.B->Data<float>() : nullptr;
++      const int64_t input_batch_stride = p.num_input_channels * input_length;
++      const int64_t output_batch_stride = p.num_output_channels * output_length;
++      DirectConvTranspose1DParams params{
++          input_all,
++          filter_all,
++          bias_all,
++          output_all,
++          static_cast<int>(p.num_input_channels),
++          static_cast<int>(p.num_output_channels),
++          static_cast<int>(p.kernel_shape[0]),
++          static_cast<int>(p.dilations[0]),
++          static_cast<int>(p.strides[0]),
++          static_cast<int>(p.pads[0]),
++          static_cast<int>(input_length),
++          static_cast<int>(output_length)};
++      if (CanUseDirectConvTranspose1D(params)) {
++        for (int64_t batch = 0; batch < p.N; ++batch) {
++          params.input_channels_first = input_all + batch * input_batch_stride;
++          params.output_channels_first = output_all + batch * output_batch_stride;
++          DirectConvTranspose1D(params, thread_pool);
++        }
++        return Status::OK();
++      }
++    }
++  }
++#endif
++
+   const int64_t input_image_size = p.input_shape.Size();
+   const int64_t X_offset = p.num_input_channels / conv_transpose_attrs_.group * input_image_size;
+   const int64_t Y_offset = p.Y->Shape().Size() / p.Y->Shape()[0] / conv_transpose_attrs_.group;

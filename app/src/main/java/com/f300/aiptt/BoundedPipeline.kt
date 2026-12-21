@@ -12,6 +12,8 @@ internal object BoundedPipeline {
     fun <T> run(
         capacity: Int = 2,
         preloadItems: Int = 0,
+        /** Optional duration/state gate evaluated before the first consumer item is released. */
+        startWhen: (producerFinished: Boolean) -> Boolean = { true },
         isActive: () -> Boolean = { true },
         consumerStarter: (Runnable) -> Thread = { Thread(it, "bounded-pipeline-consumer") },
         produce: (emit: (T) -> Unit, active: () -> Boolean) -> Unit,
@@ -31,6 +33,10 @@ internal object BoundedPipeline {
                 var preloaded = preloadItems == 0
                 while (true) {
                     if (!pipelineActive()) throw PlaybackCancelled()
+                    if (!startWhen(producerFinished.get())) {
+                        Thread.sleep(10)
+                        continue
+                    }
                     if (!preloaded) {
                         if (producerFinished.get() || queue.size >= preloadItems) {
                             preloaded = true

@@ -1,0 +1,904 @@
+/**
+ * 声谈 (Shengtan) A2UI bridge for DeepSeek Harness.
+ *
+ * A Host-only Cordis plugin that serves a small OpenAI-compatible endpoint.
+ * Every chat completion is produced by a fresh, real DSH Agent session on the
+ * profile's configured model. The final assistant text from that session's
+ * durable event log is returned as an `a2ui/1` VoiceReply envelope inside the
+ * ordinary OpenAI `choices[0].message.content` string.
+ *
+ * Verified against DSH 0.3.0-rc.4:
+ *   - ctx.agents.create({ sessionId, agentOptions, signal }) -> AgentHandle
+ *   - ctx.agentDefaultModel.currentSelection() -> { provider, model, reasoningEffort? }
+ *   - agent.followup(UserMessage) where UserMessage has a branded/unique string id,
+ *     role: 'user', content text blocks and source
+ *   - agent.whenIdle(); handle.dispose()
+ *   - agent.session.readEvents() -> committed SessionEvent log
+ */
+
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const PLUGIN_NAME = 'dsh-shengtan-a2ui-bridge';
+const PROTOCOL = 'a2ui/1';
+const VOICE_CATALOG_ID = 'https://f300.aiptt.local/catalogs/voice/v1/catalog.json';
+const MODEL_ALIAS = 'dsh-a2ui';
+
+let PLUGIN_VERSION = '1.0.0';
+try {
+  const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+  if (typeof manifest.version === 'string' && manifest.version !== '') PLUGIN_VERSION = manifest.version;
+} catch {
+  // The manifest is always beside the entry point in the package. A read failure
+  // only loses the more precise version string; it must not stop the bridge.
+}
+
+const DEFAULTS = Object.freeze({
+  host: '127.0.0.1',
+  port: 11435,
+  timeoutMs: 120_000,
+  maxBodyBytes: 262_144,
+  maxConcurrent: 8,
+  allowHostTools: false,
+});
+
+/** Cordis waits for required services before invoking apply. */
+export const inject = ['agents', 'agentDefaultModel', 'tools'];
+
+// ---------------------------------------------------------------------------
+// Errors and small utilities
+// ---------------------------------------------------------------------------
+
+class BridgeError extends Error {
+  /**
+   * @param {number} status HTTP status code.
+   * @param {string} code Stable machine-readable OpenAI-style error code.
+   * @param {string} message Safe, human-readable message. Never includes credentials.
+   * @param {'invalid_request_error'|'authentication_error'|'permission_error'|'not_found_error'|'request_too_large'|'rate_limit_error'|'server_error'|'upstream_error'} type
+   */
+  constructor(status, code, message, type) {
+    super(message);
+    this.name = 'BridgeError';
+    this.status = status;
+    this.code = code;
+    this.type = type;
+  }
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+function safeErrorCode(error) {
+  if (isRecord(error)) {
+    const code = error.code;
+    if (typeof code === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(code)) return code;
+    if (typeof error.name === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(error.name)) return error.name;
+  }
+  return 'unknown_error';
+}
+
+function shortSessionId(sessionId) {
+  if (typeof sessionId !== 'string') return 'session';
+  const stripped = sessionId.replace(/^session-/, '');
+  return stripped.slice(0, 8) || sessionId.slice(0, 8);
+}
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+function normalizeConfig(raw) {
+  if (raw === undefined || raw === null) raw = {};
+  if (!isRecord(raw)) throw new TypeError(`${PLUGIN_NAME}: config must be an object`);
+
+  const value = (key) => (raw[key] === undefined ? DEFAULTS[key] : raw[key]);
+  const host = value('host');
+  const port = value('port');
+  const timeoutMs = value('timeoutMs');
+  const maxBodyBytes = value('maxBodyBytes');
+  const maxConcurrent = value('maxConcurrent');
+  const allowHostTools = value('allowHostTools');
+
+  if (typeof host !== 'string' || host.trim() === '') {
+    throw new TypeError(`${PLUGIN_NAME}: config.host must be a non-empty string`);
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new TypeError(`${PLUGIN_NAME}: config.port must be an integer from 1 to 65535`);
+  }
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 3_600_000) {
+    throw new TypeError(`${PLUGIN_NAME}: config.timeoutMs must be an integer from 100 to 3600000`);
+  }
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 256 || maxBodyBytes > 16_777_216) {
+    throw new TypeError(`${PLUGIN_NAME}: config.maxBodyBytes must be an integer from 256 to 16777216`);
+  }
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 128) {
+    throw new TypeError(`${PLUGIN_NAME}: config.maxConcurrent must be an integer from 1 to 128`);
+  }
+  if (typeof allowHostTools !== 'boolean') {
+    throw new TypeError(`${PLUGIN_NAME}: config.allowHostTools must be a boolean`);
+  }
+
+  const provider = raw.provider;
+  const model = raw.model;
+  const reasoningEffort = raw.reasoningEffort;
+  if (provider !== undefined || model !== undefined) {
+    if (typeof provider !== 'string' || provider.trim() === ''
+      || typeof model !== 'string' || model.trim() === '') {
+      throw new TypeError(`${PLUGIN_NAME}: config.provider and config.model must be non-empty strings configured together`);
+    }
+  }
+  if (reasoningEffort !== undefined
+    && (typeof reasoningEffort !== 'string' || reasoningEffort.trim() === '')) {
+    throw new TypeError(`${PLUGIN_NAME}: config.reasoningEffort must be a non-empty string when present`);
+  }
+
+  const hasRouteOverride = typeof provider === 'string' && typeof model === 'string';
+  return Object.freeze({
+    host: host.trim(),
+    port,
+    timeoutMs,
+    maxBodyBytes,
+    maxConcurrent,
+    allowHostTools,
+    routeOverride: hasRouteOverride
+      ? Object.freeze({
+        provider: provider.trim(),
+        model: model.trim(),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort.trim() }),
+      })
+      : null,
+    reasoningEffortOverride: reasoningEffort === undefined ? null : reasoningEffort.trim(),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers and OpenAI wire shapes
+// ---------------------------------------------------------------------------
+
+function openAIError(error) {
+  return {
+    error: {
+      message: error.message,
+      type: error.type,
+      param: null,
+      code: error.code,
+    },
+  };
+}
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return false;
+  let bytes;
+  try {
+    bytes = Buffer.from(JSON.stringify(payload), 'utf8');
+  } catch {
+    status = 500;
+    bytes = Buffer.from(JSON.stringify(openAIError(new BridgeError(
+      500, 'serialization_failed', 'The bridge could not serialize its response.', 'server_error',
+    ))), 'utf8');
+  }
+  try {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': String(bytes.length),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
+    });
+    res.end(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function invalidRequest(code, message) {
+  return new BridgeError(400, code, message, 'invalid_request_error');
+}
+
+function readJsonBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const declared = req.headers['content-length'];
+    if (typeof declared === 'string') {
+      const length = Number(declared);
+      if (Number.isFinite(length) && length > maxBytes) {
+        reject(new BridgeError(
+          413, 'request_too_large', `Request body exceeds the ${maxBytes}-byte limit.`, 'request_too_large',
+        ));
+        return;
+      }
+    }
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    req.on('data', (chunk) => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+        finish(reject, new BridgeError(
+          413, 'request_too_large', `Request body exceeds the ${maxBytes}-byte limit.`, 'request_too_large',
+        ));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (tooLarge) return;
+      const text = Buffer.concat(chunks, size).toString('utf8');
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        finish(reject, invalidRequest('invalid_json', 'Request body must be valid JSON.'));
+        return;
+      }
+      finish(resolve, body);
+    });
+    req.on('aborted', () => {
+      finish(reject, new BridgeError(400, 'request_aborted', 'The client aborted the request body.', 'invalid_request_error'));
+    });
+    req.on('error', () => {
+      finish(reject, new BridgeError(400, 'request_stream_error', 'The request body could not be read.', 'invalid_request_error'));
+    });
+  });
+}
+
+/**
+ * Extract the prompt from the last user message. A string is used directly;
+ * an OpenAI text-parts array contributes its `type: 'text'` parts in order.
+ * Earlier turns, system/assistant messages and non-text fields are not sent.
+ */
+function extractPrompt(body) {
+  if (!isRecord(body)) throw invalidRequest('invalid_request', 'Request body must be a JSON object.');
+  if (body.stream === true) {
+    throw invalidRequest('streaming_not_supported', 'Streaming is not supported; omit "stream" or set it to false.');
+  }
+  if (!Array.isArray(body.messages)) {
+    throw invalidRequest('invalid_messages', '"messages" must be an array of chat messages.');
+  }
+  let lastUser;
+  for (let i = body.messages.length - 1; i >= 0; i--) {
+    const message = body.messages[i];
+    if (isRecord(message) && message.role === 'user') {
+      lastUser = message;
+      break;
+    }
+  }
+  if (lastUser === undefined) {
+    throw invalidRequest('missing_user_message', '"messages" must contain at least one user message.');
+  }
+
+  let prompt;
+  if (typeof lastUser.content === 'string') {
+    prompt = lastUser.content;
+  } else if (Array.isArray(lastUser.content)) {
+    const texts = [];
+    for (const part of lastUser.content) {
+      if (!isRecord(part) || part.type !== 'text' || typeof part.text !== 'string') {
+        throw invalidRequest('unsupported_content_part', 'User message content parts must be objects with type "text" and a string "text" field.');
+      }
+      texts.push(part.text);
+    }
+    prompt = texts.join('\n');
+  } else {
+    throw invalidRequest('invalid_user_content', 'The last user message content must be a string or an array of text parts.');
+  }
+  prompt = prompt.trim();
+  if (prompt === '') {
+    throw invalidRequest('empty_user_message', 'The last user message must contain non-blank text.');
+  }
+  return prompt;
+}
+
+// ---------------------------------------------------------------------------
+// DSH result -> a2ui/1 -> OpenAI chat.completion
+// ---------------------------------------------------------------------------
+
+/**
+ * Fold the committed events of one bridge-owned session. Mirrors the shipped
+ * headless runner's rule: keep the last non-blank text from committed
+ * `assistant/message` events; only the terminal `turn/end` establishes the
+ * outcome of the request.
+ */
+function analyzeEvents(events) {
+  let text = '';
+  let provider;
+  let model;
+  let terminalReason;
+  let usageSeen = false;
+  let usageComplete = true;
+  let uncachedInputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let outputTokens = 0;
+  let reportedTotalTokens = 0;
+  let everyTotalReported = true;
+
+  for (const event of events) {
+    if (!isRecord(event)) continue;
+    if (event.type === 'assistant/message') {
+      const data = isRecord(event.data) ? event.data : {};
+      const message = isRecord(data.message) ? data.message : {};
+      const content = Array.isArray(message.content) ? message.content : [];
+      const joined = content
+        .filter((block) => isRecord(block) && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('');
+      const trimmed = joined.trim();
+      if (trimmed !== '') {
+        text = trimmed;
+        const source = isRecord(message.source) ? message.source : {};
+        if (typeof source.provider === 'string' && source.provider !== '') provider = source.provider;
+        if (typeof source.model === 'string' && source.model !== '') model = source.model;
+      }
+      const usage = isRecord(data.usage) ? data.usage : undefined;
+      if (usage !== undefined
+        && typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens)
+        && typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens)) {
+        usageSeen = true;
+        uncachedInputTokens += usage.inputTokens;
+        outputTokens += usage.outputTokens;
+        // DSH TokenUsage counts are disjoint: uncached input, cached input and
+        // output are separate. OpenAI's prompt_tokens is the aggregate input.
+        if (typeof usage.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens)) cacheReadTokens += usage.cacheReadTokens;
+        if (typeof usage.cacheWriteTokens === 'number' && Number.isFinite(usage.cacheWriteTokens)) cacheWriteTokens += usage.cacheWriteTokens;
+        if (typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)) reportedTotalTokens += usage.totalTokens;
+        else everyTotalReported = false;
+      } else {
+        usageComplete = false;
+      }
+    } else if (event.type === 'turn/end') {
+      terminalReason = isRecord(event.data) ? event.data.reason : undefined;
+    }
+  }
+
+  const promptTokens = uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    text,
+    provider,
+    model,
+    terminalReason,
+    usage: usageSeen && usageComplete ? {
+      prompt_tokens: promptTokens,
+      completion_tokens: outputTokens,
+      total_tokens: everyTotalReported ? reportedTotalTokens : promptTokens + outputTokens,
+      prompt_tokens_details: {
+        cached_tokens: cacheReadTokens,
+      },
+    } : undefined,
+  };
+}
+
+function buildA2uiEnvelope(reply, { provider, model, sessionId }) {
+  const metaLabel = provider !== undefined && model !== undefined
+    ? `DSH · ${provider}/${model}`
+    : `DSH · ${shortSessionId(sessionId)}`;
+  const surface = {
+    version: '1.0',
+    createSurface: {
+      surfaceId: `dsh-${randomUUID()}`,
+      catalogId: VOICE_CATALOG_ID,
+      components: [
+        {
+          id: 'root',
+          component: 'VoiceReply',
+          label: '声谈 · DSH',
+          meta: metaLabel,
+          tone: 'calm',
+          text: reply,
+          duration: '0:00',
+          playing: false,
+          playLabel: '重播',
+          playAction: { event: { name: 'replay_reply' } },
+        },
+      ],
+    },
+  };
+  return { f300: PROTOCOL, speak: reply, messages: [surface] };
+}
+
+function modelInfo(selection, source) {
+  return {
+    id: MODEL_ALIAS,
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: String(selection.reasoningEffort) }),
+    source,
+  };
+}
+
+function abortKindToError(kind) {
+  if (kind === 'timeout') {
+    return new BridgeError(504, 'upstream_timeout', 'The DSH model request timed out.', 'upstream_error');
+  }
+  if (kind === 'disposed') {
+    return new BridgeError(503, 'bridge_stopping', 'The DSH A2UI bridge is stopping.', 'server_error');
+  }
+  return new BridgeError(499, 'client_closed', 'The client closed the connection.', 'invalid_request_error');
+}
+
+function upstreamFailure(failure) {
+  const code = isRecord(failure) && typeof failure.code === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(failure.code)
+    ? failure.code
+    : 'upstream_error';
+  const status = isRecord(failure) && typeof failure.status === 'number' ? failure.status : undefined;
+  const lower = code.toLowerCase();
+  if (lower.includes('timeout') || lower.includes('timed_out')) {
+    return new BridgeError(504, 'upstream_timeout', 'The DSH model provider timed out.', 'upstream_error');
+  }
+  if (status === 429 || lower.includes('rate_limit')) {
+    return new BridgeError(429, 'upstream_rate_limited', 'The DSH model provider rate limited this request.', 'rate_limit_error');
+  }
+  return new BridgeError(
+    502,
+    'upstream_error',
+    `The DSH model request failed (${code}).`,
+    'upstream_error',
+  );
+}
+
+function waitForIdle(agent, signal) {
+  if (signal.aborted) return Promise.reject(abortKindToError('timeout'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(new BridgeError(504, 'request_aborted', 'The request was aborted.', 'upstream_error'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve()
+      .then(() => agent.whenIdle())
+      .then(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plugin entry
+// ---------------------------------------------------------------------------
+
+export async function apply(ctx, rawConfig) {
+  const config = normalizeConfig(rawConfig);
+
+  const logInfo = (message) => {
+    try { ctx.logger.info(`[${PLUGIN_NAME}] ${message}`); } catch { /* logging must never break a request */ }
+  };
+  const logWarn = (message) => {
+    try { ctx.logger.warn(`[${PLUGIN_NAME}] ${message}`); } catch { /* logging must never break a request */ }
+  };
+
+  const active = new Set();
+  let closing = false;
+  let stopPromise;
+
+  function resolveSelection() {
+    if (config.routeOverride !== null) {
+      return {
+        selection: { ...config.routeOverride },
+        source: 'config',
+      };
+    }
+    let current;
+    try {
+      current = ctx.agentDefaultModel.currentSelection();
+    } catch (error) {
+      logWarn(`default model selection unavailable (${safeErrorCode(error)})`);
+      throw new BridgeError(503, 'model_not_configured', 'The DSH default model is not available.', 'server_error');
+    }
+    if (!isRecord(current) || typeof current.provider !== 'string' || current.provider === ''
+      || typeof current.model !== 'string' || current.model === '') {
+      throw new BridgeError(503, 'model_not_configured', 'The DSH default model is not configured.', 'server_error');
+    }
+    const selection = { provider: current.provider, model: current.model };
+    if (config.reasoningEffortOverride !== null) selection.reasoningEffort = config.reasoningEffortOverride;
+    else if (current.reasoningEffort !== undefined) selection.reasoningEffort = String(current.reasoningEffort);
+    return { selection, source: 'agentDefaultModel' };
+  }
+
+  function sessionHeaders(sessionId) {
+    return {
+      'X-DSH-Protocol': PROTOCOL,
+      ...(typeof sessionId === 'string' && sessionId !== '' ? { 'X-DSH-Session-Id': sessionId } : {}),
+    };
+  }
+
+  function sendFailure(res, error, sessionId) {
+    const bridge = error instanceof BridgeError
+      ? error
+      : new BridgeError(500, 'internal_error', 'The bridge could not complete the request.', 'server_error');
+    if (bridge.status === 499 || res.writableEnded || res.destroyed) return;
+    sendJson(res, bridge.status, openAIError(bridge), {
+      ...sessionHeaders(sessionId),
+      ...(bridge.status === 413 || bridge.status === 503 ? { Connection: 'close' } : {}),
+    });
+  }
+
+  async function runCompletion(prompt, entry, res) {
+    const { selection } = resolveSelection();
+    const sessionId = `session-${randomUUID()}`;
+    const aborter = entry.aborter;
+    let timer;
+
+    try {
+      let handle;
+      try {
+        const createOptions = {
+          sessionId,
+          agentOptions: { ...selection },
+          signal: aborter.signal,
+        };
+        if (!config.allowHostTools) {
+          // Voice turns are plain conversation by default. A scoped, documented
+          // ToolRestriction removes every inherited Host tool from this Agent
+          // only; it does not change other sessions or the global registry.
+          createOptions.setup = (agentCtx) => {
+            agentCtx.tools.restrict({ allow: [] });
+          };
+        }
+        handle = await ctx.agents.create(createOptions);
+      } catch (error) {
+        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+        logWarn(`agent creation failed (${safeErrorCode(error)})`);
+        throw new BridgeError(503, 'runtime_unavailable', 'DSH could not start an agent session.', 'server_error');
+      }
+      entry.handle = handle;
+      entry.agent = handle.agent;
+      entry.sessionId = handle.agent.id;
+
+      if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+
+      timer = setTimeout(() => entry.abort('timeout'), config.timeoutMs);
+      timer.unref?.();
+
+      // Exact identified UserMessage shape accepted by ReactLoopAgent.followup:
+      // createUserMessage() normally supplies `id` and `role`; this plugin is
+      // dependency-free, so it supplies the same public message fields itself.
+      const userMessage = {
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: prompt }],
+        source: { kind: 'user' },
+      };
+      try {
+        handle.agent.followup(userMessage);
+      } catch (error) {
+        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+        logWarn(`followup failed (${safeErrorCode(error)})`);
+        throw new BridgeError(500, 'session_drive_failed', 'DSH could not submit the prompt to the agent session.', 'server_error');
+      }
+
+      try {
+        await waitForIdle(handle.agent, aborter.signal);
+      } catch (error) {
+        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+        logWarn(`agent idle wait failed (${safeErrorCode(error)})`);
+        throw new BridgeError(500, 'session_wait_failed', 'The bridge could not observe completion of the DSH session.', 'server_error');
+      }
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+
+      let events;
+      try {
+        events = await handle.agent.session.readEvents();
+      } catch (error) {
+        logWarn(`session read failed (${safeErrorCode(error)})`);
+        throw new BridgeError(500, 'session_read_failed', 'The bridge could not read the DSH session result.', 'server_error');
+      }
+      if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+
+      const result = analyzeEvents(events);
+      const reason = result.terminalReason;
+      if (!isRecord(reason) || typeof reason.kind !== 'string') {
+        throw new BridgeError(502, 'missing_turn_end', 'The DSH session ended without a terminal turn outcome.', 'upstream_error');
+      }
+      if (reason.kind === 'error') {
+        logWarn(`model request failed session=${sessionId} (${isRecord(reason.error) ? String(reason.error.code ?? 'unknown') : 'unknown'})`);
+        throw upstreamFailure(reason.error);
+      }
+      if (reason.kind !== 'completed' && reason.kind !== 'max-tokens') {
+        throw new BridgeError(
+          502,
+          'turn_not_completed',
+          `The DSH session turn did not complete (${reason.kind}).`,
+          'upstream_error',
+        );
+      }
+      if (result.text === '') {
+        throw new BridgeError(502, 'empty_assistant_reply', 'The DSH session completed without non-blank assistant text.', 'upstream_error');
+      }
+
+      const actualProvider = result.provider ?? selection.provider;
+      const actualModel = result.model ?? selection.model;
+      const envelope = buildA2uiEnvelope(result.text, {
+        provider: actualProvider,
+        model: actualModel,
+        sessionId,
+      });
+      const response = {
+        id: `chatcmpl-${randomUUID()}`,
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: actualModel || MODEL_ALIAS,
+        choices: [{
+          index: 0,
+          message: { role: 'assistant', content: JSON.stringify(envelope) },
+          finish_reason: reason.kind === 'max-tokens' ? 'length' : 'stop',
+        }],
+        ...(result.usage === undefined ? {} : { usage: result.usage }),
+      };
+      const sent = sendJson(res, 200, response, sessionHeaders(sessionId));
+      logInfo(`completed session=${sessionId} model=${actualProvider}/${actualModel} sent=${sent}`);
+      return { status: 200, sessionId };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  async function handleChat(req, res) {
+    let entry;
+    try {
+      if (closing) {
+        throw new BridgeError(503, 'bridge_stopping', 'The DSH A2UI bridge is stopping.', 'server_error');
+      }
+      let body;
+      try {
+        body = await readJsonBody(req, config.maxBodyBytes);
+      } catch (error) {
+        if (error instanceof BridgeError && error.status === 413) req.resume();
+        throw error;
+      }
+      const prompt = extractPrompt(body);
+      if (closing) {
+        throw new BridgeError(503, 'bridge_stopping', 'The DSH A2UI bridge is stopping.', 'server_error');
+      }
+      if (active.size >= config.maxConcurrent) {
+        throw new BridgeError(429, 'too_many_concurrent_requests', 'The bridge is handling too many concurrent requests.', 'rate_limit_error');
+      }
+
+      const done = deferred();
+      entry = {
+        abortKind: null,
+        aborter: new AbortController(),
+        agent: undefined,
+        handle: undefined,
+        sessionId: undefined,
+        done,
+      };
+      entry.abort = (kind) => {
+        if (entry.abortKind !== null) return;
+        entry.abortKind = kind;
+        try { entry.aborter.abort(new Error(`a2ui-bridge ${kind}`)); } catch { /* already aborted */ }
+        if (entry.agent !== undefined && typeof entry.agent.cancel === 'function') {
+          try {
+            entry.agent.cancel({ kind: 'hook', reason: `a2ui-bridge ${kind}` });
+          } catch (error) {
+            logWarn(`agent cancel failed session=${entry.sessionId ?? 'unknown'} (${safeErrorCode(error)})`);
+          }
+        }
+      };
+      active.add(entry);
+      const onClose = () => {
+        if (!res.writableEnded) entry.abort('client_closed');
+      };
+      res.once('close', onClose);
+
+      await runCompletion(prompt, entry, res);
+    } catch (error) {
+      if (entry !== undefined && entry.abortKind !== null) {
+        const mapped = abortKindToError(entry.abortKind);
+        if (entry.abortKind !== 'client_closed') {
+          logWarn(`request aborted session=${entry.sessionId ?? 'none'} reason=${entry.abortKind}`);
+        }
+        sendFailure(res, mapped, entry.sessionId);
+      } else if (error instanceof BridgeError) {
+        if (error.status >= 500) logWarn(`request failed status=${error.status} code=${error.code}`);
+        sendFailure(res, error, entry?.sessionId);
+      } else {
+        logWarn(`internal error code=${safeErrorCode(error)}`);
+        sendFailure(res, error, entry?.sessionId);
+      }
+    } finally {
+      if (entry !== undefined) {
+        const handle = entry.handle;
+        // Persist the session log before releasing its live writer. AgentHandle.dispose
+        // cancels any remaining activity, waits for quiescence, and closes session data.
+        if (handle !== undefined) {
+          try {
+            await handle.dispose();
+          } catch (error) {
+            logWarn(`agent dispose failed session=${entry.sessionId ?? 'unknown'} (${safeErrorCode(error)})`);
+          }
+        }
+        active.delete(entry);
+        entry.done.resolve();
+      }
+    }
+  }
+
+  async function handleRequest(req, res) {
+    try {
+      let pathname;
+      try {
+        pathname = new URL(req.url ?? '/', 'http://a2ui-bridge.invalid').pathname;
+      } catch {
+        sendJson(res, 400, openAIError(invalidRequest('invalid_url', 'The request URL is not valid.')));
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/health') {
+        if (closing) {
+          sendJson(res, 503, openAIError(new BridgeError(503, 'bridge_stopping', 'The DSH A2UI bridge is stopping.', 'server_error')));
+          return;
+        }
+        let model = null;
+        try {
+          const selected = resolveSelection();
+          model = modelInfo(selected.selection, selected.source);
+        } catch {
+          model = { id: MODEL_ALIAS, available: false };
+        }
+        sendJson(res, 200, {
+          status: 'ok',
+          protocol: PROTOCOL,
+          plugin: PLUGIN_NAME,
+          version: PLUGIN_VERSION,
+          model,
+        });
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/v1/models') {
+        const created = Math.floor(Date.now() / 1000);
+        const data = [{ id: MODEL_ALIAS, object: 'model', created, owned_by: 'dsh' }];
+        try {
+          const { selection } = resolveSelection();
+          if (selection.model !== MODEL_ALIAS) {
+            data.push({
+              id: selection.model,
+              object: 'model',
+              created,
+              owned_by: selection.provider,
+            });
+          }
+        } catch { /* the stable alias remains listed even without a default model */ }
+        sendJson(res, 200, { object: 'list', data });
+        return;
+      }
+      if (pathname === '/v1/chat/completions') {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use POST for /v1/chat/completions.', 'invalid_request_error')), { Allow: 'POST' });
+          return;
+        }
+        await handleChat(req, res);
+        return;
+      }
+      if (pathname === '/health' || pathname === '/v1/models') {
+        sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for this endpoint.', 'invalid_request_error')), { Allow: 'GET' });
+        return;
+      }
+      sendJson(res, 404, openAIError(new BridgeError(404, 'not_found', 'No such bridge endpoint.', 'not_found_error')));
+    } catch (error) {
+      logWarn(`unhandled request error (${safeErrorCode(error)})`);
+      if (!res.headersSent) {
+        sendJson(res, 500, openAIError(new BridgeError(500, 'internal_error', 'The bridge could not complete the request.', 'server_error')));
+      } else if (!res.writableEnded && !res.destroyed) {
+        try { res.end(); } catch { /* connection already gone */ }
+      }
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    // Every request runs inside this guard so a plugin bug cannot become an
+    // unhandled rejection in the DSH Host process.
+    res.on('error', () => { /* client socket errors are not Host errors */ });
+    handleRequest(req, res).catch((error) => {
+      logWarn(`request handler rejected (${safeErrorCode(error)})`);
+      try {
+        if (!res.headersSent) {
+          sendJson(res, 500, openAIError(new BridgeError(500, 'internal_error', 'The bridge could not complete the request.', 'server_error')));
+        } else if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      } catch { /* ignore a dead socket */ }
+    });
+  });
+  server.on('clientError', (_error, socket) => {
+    try {
+      if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    } catch { /* ignore a dead socket */ }
+  });
+  // Bound slow/abandoned HTTP exchanges slightly above the model timeout.
+  server.requestTimeout = config.timeoutMs + 10_000;
+  server.headersTimeout = Math.min(60_000, config.timeoutMs + 5_000);
+  server.keepAliveTimeout = 5_000;
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.removeListener('listening', onListening);
+      reject(new Error(`${PLUGIN_NAME}: cannot listen on ${config.host}:${config.port} (${safeErrorCode(error)})`));
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    try {
+      server.listen(config.port, config.host);
+    } catch (error) {
+      server.removeListener('error', onError);
+      reject(error);
+    }
+  });
+  server.on('error', (error) => logWarn(`HTTP server error (${safeErrorCode(error)})`));
+
+  function stop() {
+    if (stopPromise !== undefined) return stopPromise;
+    closing = true;
+    stopPromise = (async () => {
+      for (const entry of [...active]) entry.abort('disposed');
+      const closed = new Promise((resolve) => {
+        try { server.close(() => resolve()); } catch { resolve(); }
+      });
+      try { server.closeIdleConnections?.(); } catch { /* best effort */ }
+      const drained = Promise.allSettled([...active].map((entry) => entry.done.promise));
+      let graceTimer;
+      const grace = new Promise((resolve) => {
+        graceTimer = setTimeout(() => resolve('grace-expired'), 15_000);
+        graceTimer.unref?.();
+      });
+      const result = await Promise.race([drained.then(() => 'drained'), grace]);
+      clearTimeout(graceTimer);
+      if (result !== 'drained') {
+        logWarn(`shutdown grace expired with ${active.size} request(s) still draining`);
+      }
+      try { server.closeAllConnections?.(); } catch { /* best effort */ }
+      let closeTimer;
+      await Promise.race([closed, new Promise((resolve) => {
+        closeTimer = setTimeout(resolve, 1000);
+        closeTimer.unref?.();
+      })]);
+      clearTimeout(closeTimer);
+      logInfo('stopped');
+    })();
+    return stopPromise;
+  }
+
+  try {
+    ctx.effect(() => () => stop(), `${PLUGIN_NAME}.http-server()`);
+  } catch (error) {
+    closing = true;
+    try { server.closeAllConnections?.(); server.close(); } catch { /* ignore */ }
+    throw error;
+  }
+
+  const address = server.address();
+  const actualPort = isRecord(address) && typeof address.port === 'number' ? address.port : config.port;
+  const shownHost = config.host.includes(':') && !config.host.startsWith('[') ? `[${config.host}]` : config.host;
+  let selectedSummary = 'unavailable';
+  try {
+    const selected = resolveSelection();
+    selectedSummary = `${selected.selection.provider}/${selected.selection.model} (${selected.source})`;
+  } catch { /* health reports availability; startup still listens */ }
+  logInfo(`listening on http://${shownHost}:${actualPort} protocol=${PROTOCOL} model=${selectedSummary}`);
+}

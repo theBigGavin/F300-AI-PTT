@@ -20,6 +20,7 @@ import org.json.JSONObject
 internal class TeA2uiRenderer(
     private val activity: Activity,
     private val store: A2uiStore,
+    private val palette: TePalette = TePalettes.putty,
     private val onAction: (surfaceId: String, event: A2uiEvent) -> Unit,
 ) {
     fun render(surfaceId: String): View? {
@@ -37,7 +38,7 @@ internal class TeA2uiRenderer(
             "Row" -> container(surfaceId, c, LinearLayout.HORIZONTAL)
             "Column" -> container(surfaceId, c, LinearLayout.VERTICAL)
             "List" -> container(surfaceId, c, if (c.optString("direction") == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL)
-            else -> txt(store.text(surfaceId, c), 15, TeTokens.INK_SOFT)
+            else -> txt(store.text(surfaceId, c), 15, palette.onPageSoft)
         }
     }
 
@@ -56,10 +57,10 @@ internal class TeA2uiRenderer(
         val child = store.surface(surfaceId)?.components?.get(c.optString("child"))
         val label = if (child != null) store.text(surfaceId, child) else ""
         val event = store.event(surfaceId, c.optJSONObject("action"))
-        return txt(label, 15, if (primary) TeTokens.INK else TeTokens.INK, true).apply {
+        return txt(label, 15, if (primary) palette.inkOnSignal else palette.onCard, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(12), 0)
-            background = if (primary) pressed(TeTokens.ORANGE_HI, TeTokens.ORANGE, TeTokens.R_KEY) else pressed(TeTokens.CREAM_DIM, TeTokens.PUTTY, TeTokens.R_KEY)
+            background = if (primary) pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY) else pressed(palette.inset, palette.cardStroke, TeTokens.R_KEY)
             setOnClickListener { if (event != null) onAction(surfaceId, event) }
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
         }
@@ -86,9 +87,9 @@ internal class TeA2uiRenderer(
             }
             val label = if (option is JSONObject) option.optString("label").ifBlank { value } else value
             val selected = value in selectedValues
-            row.addView(txt(label, 14, if (selected) TeTokens.INK else TeTokens.INK_SOFT, selected).apply {
+            row.addView(txt(label, 14, if (selected) palette.inkOnSignal else palette.onCardSoft, selected).apply {
                 gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
-                background = if (selected) rounded(TeTokens.ORANGE_HI, TeTokens.R_KEY, TeTokens.ORANGE_LO) else rounded(TeTokens.CREAM, TeTokens.R_KEY, TeTokens.CREAM_DIM)
+                background = if (selected) rounded(palette.orangeHi, TeTokens.R_KEY, palette.orangeLo) else rounded(palette.inset, TeTokens.R_KEY, palette.cardStroke)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) }
                 setOnClickListener {
                     val next: Any = if (multiple) {
@@ -108,30 +109,30 @@ internal class TeA2uiRenderer(
     private fun voiceReply(surfaceId: String, c: JSONObject): View {
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM)
+            background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
             elevation = dp(3).toFloat()
             setPadding(dp(14), dp(13), dp(14), dp(14))
         }
         val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TePixelIconView(activity).apply {
-            setIcon("mic", TeTokens.INK); background = rounded(TeTokens.ORANGE, TeTokens.R_KEY)
+            setIcon("mic", palette.inkOnSignal); background = rounded(palette.orange, TeTokens.R_KEY)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
         })
-        head.addView(txt(store.text(surfaceId, c, "label").ifBlank { "声谈" }, 20, TeTokens.INK, true).apply {
+        head.addView(txt(store.text(surfaceId, c, "label").ifBlank { "声谈" }, 20, palette.onCard, true).apply {
             setPadding(dp(9), 0, dp(8), 0)
         })
         val meta = store.text(surfaceId, c, "meta").ifBlank { "本机 · 离线回复" }
-        head.addView(txt(meta, 9, TeTokens.MUTED, true).apply {
-            setPadding(dp(6), dp(4), dp(6), dp(4)); background = rounded(TeTokens.CREAM_DIM, TeTokens.R_TAG); typeface = Typeface.MONOSPACE
+        head.addView(txt(meta, 9, palette.onCardSoft, true).apply {
+            setPadding(dp(6), dp(4), dp(6), dp(4)); background = rounded(palette.inset, TeTokens.R_TAG); typeface = Typeface.MONOSPACE
         })
         card.addView(head)
-        card.addView(txt(store.text(surfaceId, c), 22, TeTokens.INK).apply {
+        card.addView(txt(store.text(surfaceId, c), 22, palette.onCard).apply {
             setLineSpacing(dp(3).toFloat(), 1f); setPadding(0, dp(10), 0, 0)
         })
         val play = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(TeTokens.CREAM_DIM, TeTokens.R_CARD, TeTokens.CREAM)
+            background = rounded(palette.inset, TeTokens.R_CARD, palette.insetStroke)
             setPadding(dp(6), dp(6), dp(10), dp(6))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(10) }
             setOnClickListener {
@@ -140,8 +141,8 @@ internal class TeA2uiRenderer(
         }
         play.addView(TePixelIconView(activity).apply {
             val playing = store.resolve(surfaceId, c.opt("playing")) == true
-            setIcon(if (playing) "pause" else "play", TeTokens.INK)
-            background = rounded(TeTokens.ORANGE, TeTokens.R_KEY); setPadding(dp(8), dp(8), dp(8), dp(8))
+            setIcon(if (playing) "pause" else "play", palette.inkOnSignal)
+            background = rounded(palette.orange, TeTokens.R_KEY); setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
         })
         val wave = LinearLayout(activity).apply {
@@ -151,13 +152,13 @@ internal class TeA2uiRenderer(
         val heights = intArrayOf(8, 18, 12, 24, 10, 20, 14, 26, 16, 10, 22, 14, 8, 18, 12, 24, 10, 16, 8, 12)
         heights.forEachIndexed { i, h ->
             wave.addView(View(activity).apply {
-                background = rounded(if (i % 4 == 1) TeTokens.ORANGE else if (i % 4 == 3) TeTokens.TEAL else TeTokens.INK, 1)
+                background = rounded(if (i % 4 == 1) palette.orange else if (i % 4 == 3) palette.teal else palette.onCard, 1)
                 layoutParams = LinearLayout.LayoutParams(dp(3), dp(h)).apply { marginEnd = dp(2) }
             })
         }
         play.addView(wave)
-        play.addView(txt(store.text(surfaceId, c, "duration").ifBlank { "0:00" }, 11, TeTokens.INK, true).apply { typeface = Typeface.MONOSPACE })
-        play.addView(txt(if (store.resolve(surfaceId, c.opt("playing")) == true) "SPEAKING" else store.text(surfaceId, c, "playLabel").ifBlank { "REPLAY" }, 9, TeTokens.INK, true).apply {
+        play.addView(txt(store.text(surfaceId, c, "duration").ifBlank { "0:00" }, 11, palette.onCard, true).apply { typeface = Typeface.MONOSPACE })
+        play.addView(txt(if (store.resolve(surfaceId, c.opt("playing")) == true) "SPEAKING" else store.text(surfaceId, c, "playLabel").ifBlank { "REPLAY" }, 9, palette.onCard, true).apply {
             typeface = Typeface.MONOSPACE; setPadding(dp(7), 0, 0, 0)
         })
         card.addView(play)
@@ -176,22 +177,22 @@ internal class TeA2uiRenderer(
     private fun draftProposal(surfaceId: String, c: JSONObject): View {
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(0xFFFFF1E1.toInt(), TeTokens.R_CARD, 0xFFFFD9C1.toInt())
+            background = rounded(palette.draftProposalBg, TeTokens.R_CARD, palette.draftProposalStroke)
             elevation = dp(3).toFloat(); setPadding(dp(14), dp(13), dp(14), dp(14))
         }
         val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TePixelIconView(activity).apply {
-            setIcon("edit", TeTokens.INK); background = rounded(TeTokens.ORANGE, TeTokens.R_KEY)
+            setIcon("edit", palette.inkOnSignal); background = rounded(palette.orange, TeTokens.R_KEY)
             setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
         })
         val titles = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(9), 0, 0, 0) }
-        titles.addView(txt(store.text(surfaceId, c, "title").ifBlank { "草稿建议" }, 16, 0xFF5A2F1B.toInt(), true))
+        titles.addView(txt(store.text(surfaceId, c, "title").ifBlank { "草稿建议" }, 16, palette.draftProposalTitle, true))
         val note = store.text(surfaceId, c, "note")
-        if (note.isNotBlank()) titles.addView(txt(note, 11, 0xFF7B513C.toInt()).apply { setPadding(0, dp(3), 0, 0) })
+        if (note.isNotBlank()) titles.addView(txt(note, 11, palette.draftProposalNote).apply { setPadding(0, dp(3), 0, 0) })
         head.addView(titles)
         card.addView(head)
-        card.addView(txt(store.text(surfaceId, c), 22, 0xFF38271F.toInt()).apply {
-            background = rounded(TeTokens.CREAM, TeTokens.R_CARD); setPadding(dp(14), dp(11), dp(14), dp(12))
+        card.addView(txt(store.text(surfaceId, c), 22, palette.draftProposalText).apply {
+            background = rounded(palette.draftProposalField, TeTokens.R_CARD); setPadding(dp(14), dp(11), dp(14), dp(12))
             setLineSpacing(dp(3).toFloat(), 1f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(11) }
         })

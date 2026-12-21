@@ -1,0 +1,59 @@
+{
+  "schema": "shengtan.f300.e2e\/1",
+  "testedAt": "Fri Dec 18 18:56:53 GMT+08:00 2026",
+  "device": {
+    "manufacturer": "HYST",
+    "model": "DOSMONO T2",
+    "device": "tl5086_1_demo",
+    "androidRelease": "7.0",
+    "sdkInt": 24,
+    "supportedAbis": [
+      "armeabi-v7a",
+      "armeabi"
+    ]
+  },
+  "app": {
+    "package": "com.f300.aiptt",
+    "versionName": "0.3.20",
+    "versionCode": 31
+  },
+  "bundledFrpc": {
+    "asset": "assets\/frp\/frpc-arm",
+    "expectedSize": 15794338,
+    "expectedSha256": "2520ECAA6B6A476AFE37BF82837C4249651F35A6A4C22B9D9949897B4C1B1876",
+    "extractedTo": "no_backup\/frp\/frpc",
+    "extractedSize": 15794338,
+    "extractedSha256": "2520ECAA6B6A476AFE37BF82837C4249651F35A6A4C22B9D9949897B4C1B1876",
+    "executable": true,
+    "pid": 11762,
+    "processAlive": true,
+    "phase": "RUNNING",
+    "cmdlineContainsFrpc": true
+  },
+  "tunnel": {
+    "localBindPort": 18102,
+    "visitorPortConnect": true,
+    "healthHttp": 200,
+    "protocol": "a2ui\/1",
+    "plugin": "dsh-shengtan-a2ui-bridge"
+  },
+  "chat": {
+    "httpStatus": 200,
+    "sessionHeader": "session-3b24749e-f426-4f03-a4c6-9b60618cf553",
+    "protocolHeader": "a2ui\/1",
+    "httpContentType": "application\/json; charset=utf-8",
+    "model": "DeepSeek-V4.1-Flash-1214",
+    "envelope": "a2ui\/1",
+    "surfaceId": "dsh-0481d4f4-e38e-4806-bc15-a19cffe283af",
+    "component": "VoiceReply",
+    "label": "声谈 · DSH",
+    "meta": "DSH · eyuai\/DeepSeek-V4.1-Flash-1214",
+    "replyText": "我无法确认测试结果，所以不能回复“声谈 F300 真机 frpc 与 DSH 桥接测试通过”。",
+    "speakMatchesText": true
+  },
+  "androidParser": {
+    "structured": true,
+    "storedSurfaceId": "dsh-0481d4f4-e38e-4806-bc15-a19cffe283af"
+  },
+  "passed": true
+}

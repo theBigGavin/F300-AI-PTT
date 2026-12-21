@@ -51,6 +51,15 @@ internal class AgentRegistry {
         return true
     }
 
+    /** Display names are user-facing only; agentId and tunnel secrets stay stable. */
+    fun rename(agentId: String, newName: String): Boolean {
+        val record = agents[agentId] ?: return false
+        val name = newName.trim()
+        if (name.isEmpty() || name.length > 40) return false
+        agents[agentId] = record.copy(name = name)
+        return true
+    }
+
     /** Removes Agent and its visitor; if it was current, falls back to the first remaining Agent. */
     fun unbind(agentId: String): Boolean {
         if (agents.remove(agentId) == null) return false

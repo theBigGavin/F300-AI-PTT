@@ -1,0 +1,599 @@
+{
+  "schema": "dsh-shengtan-a2ui-bridge/smoke-evidence/1",
+  "testedAt": "2026-12-18T11:05:24.868Z",
+  "bridgeBaseUrl": "http://127.0.0.1:11435",
+  "mode": "live DSH Host plugin with real configured model",
+  "sanitization": "No authorization headers, environment variables or credentials are recorded. Requests contain only harmless test prompts.",
+  "checks": {
+    "health": {
+      "ok": true,
+      "failures": []
+    },
+    "models": {
+      "ok": true,
+      "modelIds": [
+        "dsh-a2ui",
+        "DeepSeek-V4.1-Flash-1214"
+      ],
+      "failures": []
+    },
+    "malformedJson": {
+      "ok": true,
+      "failures": []
+    },
+    "hostStillHealthyAfterMalformedRequests": {
+      "ok": true,
+      "failures": []
+    },
+    "concurrentIsolation": {
+      "ok": true,
+      "sessionIds": [
+        "session-d5bc718b-78ed-4cd9-a9af-8572f79d70cf",
+        "session-50f4539c-bd4d-4195-bc3c-afee6a5acb18",
+        "session-5bff6ef9-46a5-4b45-aa65-591618cb88e9"
+      ],
+      "surfaceIds": [
+        "dsh-40c916d6-625a-4381-9e0f-c2a44555ccab",
+        "dsh-57f02acc-59d9-42d7-bd16-323f18e7799a",
+        "dsh-81f888d3-6142-428b-8613-a4e30f0c4cdd"
+      ],
+      "uniqueSessionIds": true,
+      "uniqueSurfaceIds": true,
+      "distinctRealReplies": true,
+      "failures": []
+    },
+    "primary": {
+      "ok": true,
+      "failures": [],
+      "envelope": {
+        "f300": "a2ui/1",
+        "speak": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "dsh-40c916d6-625a-4381-9e0f-c2a44555ccab",
+              "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "VoiceReply",
+                  "label": "声谈 · DSH",
+                  "meta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+                  "tone": "calm",
+                  "text": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+                  "duration": "0:00",
+                  "playing": false,
+                  "playLabel": "重播",
+                  "playAction": {
+                    "event": {
+                      "name": "replay_reply"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "primaryNonCanned": {
+      "ok": true,
+      "failures": []
+    }
+  },
+  "health": {
+    "method": "GET",
+    "route": "/health",
+    "status": 200,
+    "elapsedMs": 106,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-dsh-protocol": null,
+      "x-dsh-session-id": null
+    },
+    "json": {
+      "status": "ok",
+      "protocol": "a2ui/1",
+      "plugin": "dsh-shengtan-a2ui-bridge",
+      "version": "1.0.0",
+      "model": {
+        "id": "dsh-a2ui",
+        "provider": "eyuai",
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "source": "agentDefaultModel"
+      }
+    }
+  },
+  "models": {
+    "method": "GET",
+    "route": "/v1/models",
+    "status": 200,
+    "elapsedMs": 10,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-dsh-protocol": null,
+      "x-dsh-session-id": null
+    },
+    "json": {
+      "object": "list",
+      "data": [
+        {
+          "id": "dsh-a2ui",
+          "object": "model",
+          "created": 1797591924,
+          "owned_by": "dsh"
+        },
+        {
+          "id": "DeepSeek-V4.1-Flash-1214",
+          "object": "model",
+          "created": 1797591924,
+          "owned_by": "eyuai"
+        }
+      ]
+    }
+  },
+  "malformedJson": {
+    "method": "POST",
+    "route": "/v1/chat/completions",
+    "status": 400,
+    "elapsedMs": 12,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-dsh-protocol": "a2ui/1",
+      "x-dsh-session-id": null
+    },
+    "json": {
+      "error": {
+        "message": "Request body must be valid JSON.",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "invalid_json"
+      }
+    }
+  },
+  "validation": {
+    "missingMessages": {
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 400,
+        "elapsedMs": 5,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": null
+        },
+        "json": {
+          "error": {
+            "message": "\"messages\" must be an array of chat messages.",
+            "type": "invalid_request_error",
+            "param": null,
+            "code": "invalid_messages"
+          }
+        }
+      },
+      "ok": true,
+      "failures": []
+    },
+    "missingUserMessage": {
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 400,
+        "elapsedMs": 3,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": null
+        },
+        "json": {
+          "error": {
+            "message": "\"messages\" must contain at least one user message.",
+            "type": "invalid_request_error",
+            "param": null,
+            "code": "missing_user_message"
+          }
+        }
+      },
+      "ok": true,
+      "failures": []
+    },
+    "emptyPrompt": {
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 400,
+        "elapsedMs": 3,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": null
+        },
+        "json": {
+          "error": {
+            "message": "The last user message must contain non-blank text.",
+            "type": "invalid_request_error",
+            "param": null,
+            "code": "empty_user_message"
+          }
+        }
+      },
+      "ok": true,
+      "failures": []
+    },
+    "nonTextPart": {
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 400,
+        "elapsedMs": 8,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": null
+        },
+        "json": {
+          "error": {
+            "message": "User message content parts must be objects with type \"text\" and a string \"text\" field.",
+            "type": "invalid_request_error",
+            "param": null,
+            "code": "unsupported_content_part"
+          }
+        }
+      },
+      "ok": true,
+      "failures": []
+    },
+    "streamingRequested": {
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 400,
+        "elapsedMs": 3,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": null
+        },
+        "json": {
+          "error": {
+            "message": "Streaming is not supported; omit \"stream\" or set it to false.",
+            "type": "invalid_request_error",
+            "param": null,
+            "code": "streaming_not_supported"
+          }
+        }
+      },
+      "ok": true,
+      "failures": []
+    }
+  },
+  "wrongMethod": {
+    "response": {
+      "method": "GET",
+      "route": "/v1/chat/completions",
+      "status": 405,
+      "elapsedMs": 3,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-dsh-protocol": null,
+        "x-dsh-session-id": null
+      },
+      "json": {
+        "error": {
+          "message": "Use POST for /v1/chat/completions.",
+          "type": "invalid_request_error",
+          "param": null,
+          "code": "method_not_allowed"
+        }
+      }
+    },
+    "ok": true,
+    "failures": []
+  },
+  "unknownRoute": {
+    "response": {
+      "method": "GET",
+      "route": "/not-a-bridge-route",
+      "status": 404,
+      "elapsedMs": 3,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-dsh-protocol": null,
+        "x-dsh-session-id": null
+      },
+      "json": {
+        "error": {
+          "message": "No such bridge endpoint.",
+          "type": "not_found_error",
+          "param": null,
+          "code": "not_found"
+        }
+      }
+    },
+    "ok": true,
+    "failures": []
+  },
+  "healthAfterErrors": {
+    "method": "GET",
+    "route": "/health",
+    "status": 200,
+    "elapsedMs": 4,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-dsh-protocol": null,
+      "x-dsh-session-id": null
+    },
+    "json": {
+      "status": "ok",
+      "protocol": "a2ui/1",
+      "plugin": "dsh-shengtan-a2ui-bridge",
+      "version": "1.0.0",
+      "model": {
+        "id": "dsh-a2ui",
+        "provider": "eyuai",
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "source": "agentDefaultModel"
+      }
+    }
+  },
+  "primary": {
+    "prompt": "请用一句中文回答：声谈测试是否成功？",
+    "response": {
+      "method": "POST",
+      "route": "/v1/chat/completions",
+      "status": 200,
+      "elapsedMs": 1786,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-dsh-protocol": "a2ui/1",
+        "x-dsh-session-id": "session-d5bc718b-78ed-4cd9-a9af-8572f79d70cf"
+      },
+      "json": {
+        "id": "chatcmpl-2ad5263c-d418-4439-a4b8-b554fd1be4c3",
+        "object": "chat.completion",
+        "created": 1797591926,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"f300\":\"a2ui/1\",\"speak\":\"我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。\",\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"dsh-40c916d6-625a-4381-9e0f-c2a44555ccab\",\"catalogId\":\"https://f300.aiptt.local/catalogs/voice/v1/catalog.json\",\"components\":[{\"id\":\"root\",\"component\":\"VoiceReply\",\"label\":\"声谈 · DSH\",\"meta\":\"DSH · eyuai/DeepSeek-V4.1-Flash-1214\",\"tone\":\"calm\",\"text\":\"我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。\",\"duration\":\"0:00\",\"playing\":false,\"playLabel\":\"重播\",\"playAction\":{\"event\":{\"name\":\"replay_reply\"}}}]}}]}"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 5443,
+          "completion_tokens": 123,
+          "total_tokens": 5566,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      }
+    },
+    "validation": {
+      "ok": true,
+      "failures": [],
+      "envelope": {
+        "f300": "a2ui/1",
+        "speak": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "dsh-40c916d6-625a-4381-9e0f-c2a44555ccab",
+              "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "VoiceReply",
+                  "label": "声谈 · DSH",
+                  "meta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+                  "tone": "calm",
+                  "text": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+                  "duration": "0:00",
+                  "playing": false,
+                  "playLabel": "重播",
+                  "playAction": {
+                    "event": {
+                      "name": "replay_reply"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "sessionId": "session-d5bc718b-78ed-4cd9-a9af-8572f79d70cf",
+    "realReply": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+    "responseModel": "DeepSeek-V4.1-Flash-1214",
+    "meta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+    "usage": {
+      "prompt_tokens": 5443,
+      "completion_tokens": 123,
+      "total_tokens": 5566,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    }
+  },
+  "concurrent": {
+    "arithmetic": {
+      "prompt": "请只用阿拉伯数字回答：17 加 25 等于多少？",
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 200,
+        "elapsedMs": 16301,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": "session-50f4539c-bd4d-4195-bc3c-afee6a5acb18"
+        },
+        "json": {
+          "id": "chatcmpl-dc1989ca-d6a0-48b7-a626-dea7e3581f5d",
+          "object": "chat.completion",
+          "created": 1797591943,
+          "model": "DeepSeek-V4.1-Flash-1214",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "{\"f300\":\"a2ui/1\",\"speak\":\"42\",\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"dsh-57f02acc-59d9-42d7-bd16-323f18e7799a\",\"catalogId\":\"https://f300.aiptt.local/catalogs/voice/v1/catalog.json\",\"components\":[{\"id\":\"root\",\"component\":\"VoiceReply\",\"label\":\"声谈 · DSH\",\"meta\":\"DSH · eyuai/DeepSeek-V4.1-Flash-1214\",\"tone\":\"calm\",\"text\":\"42\",\"duration\":\"0:00\",\"playing\":false,\"playLabel\":\"重播\",\"playAction\":{\"event\":{\"name\":\"replay_reply\"}}}]}}]}"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 5446,
+            "completion_tokens": 47,
+            "total_tokens": 5493,
+            "prompt_tokens_details": {
+              "cached_tokens": 5248
+            }
+          }
+        }
+      },
+      "validation": {
+        "ok": true,
+        "failures": [],
+        "envelope": {
+          "f300": "a2ui/1",
+          "speak": "42",
+          "messages": [
+            {
+              "version": "1.0",
+              "createSurface": {
+                "surfaceId": "dsh-57f02acc-59d9-42d7-bd16-323f18e7799a",
+                "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+                "components": [
+                  {
+                    "id": "root",
+                    "component": "VoiceReply",
+                    "label": "声谈 · DSH",
+                    "meta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+                    "tone": "calm",
+                    "text": "42",
+                    "duration": "0:00",
+                    "playing": false,
+                    "playLabel": "重播",
+                    "playAction": {
+                      "event": {
+                        "name": "replay_reply"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "englishTextParts": {
+      "prompt": "请只回答一个英文单词：苹果的英文是什么？",
+      "response": {
+        "method": "POST",
+        "route": "/v1/chat/completions",
+        "status": 200,
+        "elapsedMs": 20581,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-dsh-protocol": "a2ui/1",
+          "x-dsh-session-id": "session-5bff6ef9-46a5-4b45-aa65-591618cb88e9"
+        },
+        "json": {
+          "id": "chatcmpl-1684ccae-4ddb-47c6-9687-8fcc5d4794ab",
+          "object": "chat.completion",
+          "created": 1797591947,
+          "model": "DeepSeek-V4.1-Flash-1214",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "{\"f300\":\"a2ui/1\",\"speak\":\"Apple\",\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"dsh-81f888d3-6142-428b-8613-a4e30f0c4cdd\",\"catalogId\":\"https://f300.aiptt.local/catalogs/voice/v1/catalog.json\",\"components\":[{\"id\":\"root\",\"component\":\"VoiceReply\",\"label\":\"声谈 · DSH\",\"meta\":\"DSH · eyuai/DeepSeek-V4.1-Flash-1214\",\"tone\":\"calm\",\"text\":\"Apple\",\"duration\":\"0:00\",\"playing\":false,\"playLabel\":\"重播\",\"playAction\":{\"event\":{\"name\":\"replay_reply\"}}}]}}]}"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 5443,
+            "completion_tokens": 2,
+            "total_tokens": 5445,
+            "prompt_tokens_details": {
+              "cached_tokens": 4096
+            }
+          }
+        }
+      },
+      "validation": {
+        "ok": true,
+        "failures": [],
+        "envelope": {
+          "f300": "a2ui/1",
+          "speak": "Apple",
+          "messages": [
+            {
+              "version": "1.0",
+              "createSurface": {
+                "surfaceId": "dsh-81f888d3-6142-428b-8613-a4e30f0c4cdd",
+                "catalogId": "https://f300.aiptt.local/catalogs/voice/v1/catalog.json",
+                "components": [
+                  {
+                    "id": "root",
+                    "component": "VoiceReply",
+                    "label": "声谈 · DSH",
+                    "meta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+                    "tone": "calm",
+                    "text": "Apple",
+                    "duration": "0:00",
+                    "playing": false,
+                    "playLabel": "重播",
+                    "playAction": {
+                      "event": {
+                        "name": "replay_reply"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "summary": {
+    "primaryReply": "我无法确认“声谈测试”是否成功，因为当前我只收到文字消息，没有可核验的语音通话记录或结果。",
+    "primarySessionId": "session-d5bc718b-78ed-4cd9-a9af-8572f79d70cf",
+    "primaryModel": "DeepSeek-V4.1-Flash-1214",
+    "primaryMeta": "DSH · eyuai/DeepSeek-V4.1-Flash-1214",
+    "arithmeticReply": "42",
+    "arithmeticSessionId": "session-50f4539c-bd4d-4195-bc3c-afee6a5acb18",
+    "englishReply": "Apple",
+    "englishSessionId": "session-5bff6ef9-46a5-4b45-aa65-591618cb88e9"
+  },
+  "allPassed": true
+}

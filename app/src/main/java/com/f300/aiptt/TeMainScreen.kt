@@ -1,22 +1,32 @@
 package com.f300.aiptt
 
 import android.app.Activity
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.BatteryManager
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Native TE main screen. This is the app shell; assistant replies inside [thread] are rendered
- * by TeA2uiRenderer from A2UI surfaces, while user text/draft stay fixed app code.
+ * Native TE main screen and official ShengTan shell. Assistant replies inside [thread] are
+ * rendered by TeA2uiRenderer from A2UI surfaces, while the user bubble, voice draft and hardware
+ * keys stay fixed app code. No Agent-supplied view or script is executed here.
  */
 internal class TeMainScreen(
     private val activity: Activity,
     private val listener: Listener,
     private val store: A2uiStore,
+    private val palette: TePalette = TePalettes.putty,
 ) {
     interface Listener {
         fun onAgentClick()
@@ -28,132 +38,370 @@ internal class TeMainScreen(
         fun onSend()
         fun onReplay()
         fun onNewChat()
+        /**
+         * Reverts the last draft edit. Hosts without an undo history (e.g. the debug preview)
+         * keep the no-op default; [MainActivity] overrides it and drives [setUndoAvailable].
+         */
+        fun onUndo() {}
         fun onSurfaceAction(surfaceId: String, event: A2uiEvent)
     }
 
     val root: LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(TeTokens.PUTTY_LIGHT, TeTokens.PUTTY_DEEP))
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(palette.pageTop, palette.pageBottom))
     }
     private val thread = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
-    private val draftView = TextView(activity)
+    private val threadScroll = ScrollView(activity).apply {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        isFillViewport = true
+    }
+    private val draftView = TeDraftView(activity, palette)
     private val agentView = TextView(activity)
-    private val renderer = TeA2uiRenderer(activity, store) { id, event -> listener.onSurfaceAction(id, event) }
+    private val noticeView = TextView(activity)
+    private val emptyView = TextView(activity)
+    private lateinit var undoButton: View
+    private lateinit var asrBadge: TextView
+    private lateinit var ttsBadge: TextView
+    private lateinit var batteryText: TextView
+    private lateinit var wifiIcon: TePixelIconView
+    private lateinit var signalIcon: TePixelIconView
+    private lateinit var batteryIcon: TePixelIconView
+    private val renderer = TeA2uiRenderer(activity, store, palette) { id, event -> listener.onSurfaceAction(id, event) }
+    private val renderedSurfaceIds = LinkedHashSet<String>()
+
+    /** Composer authority: same pure editing semantics as the original IM shell. */
+    private var composer = ComposerState()
 
     init {
         root.addView(statusBar())
         root.addView(header())
         root.addView(agentLine())
-        root.addView(thread, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        threadScroll.addView(thread, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(threadScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(actions())
-        root.addView(draftDock())
+        noticeView.apply {
+            textSize = 12.5f; setTextColor(palette.noticeInk); gravity = Gravity.CENTER_VERTICAL
+            background = rounded(palette.noticeBg, TeTokens.R_CARD); setPadding(dp(11), dp(7), dp(11), dp(7))
+            visibility = View.GONE
+        }
+        root.addView(noticeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(18); rightMargin = dp(18); bottomMargin = dp(8)
+        })
+        root.addView(draftDock(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(8)
+        })
+        emptyView.apply {
+            text = "按住左侧 PTT 说话\n松开后文字写入草稿，核对后按 B 发送。\n语音不会自动发送，也不会离开本机。"
+            textSize = 16f; setTextColor(palette.onPageSoft); setLineSpacing(dp(4).toFloat(), 1f)
+            background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
+            setPadding(dp(15), dp(14), dp(15), dp(15))
+            tag = "empty"
+        }
+        thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        renderDraft()
+        refreshSystemStatus()
     }
 
-    fun clearThread() = thread.removeAllViews()
+    fun clearThread() {
+        thread.removeAllViews()
+        renderedSurfaceIds.clear()
+        thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+    }
 
     fun addUserMessage(text: String) {
+        thread.removeView(emptyView)
         thread.addView(TextView(activity).apply {
-            this.text = text; textSize = 22f; setTextColor(TeTokens.CREAM); setBackgroundColor(TeTokens.INK)
+            this.text = text; textSize = 22f; setTextColor(palette.card); setBackgroundColor(palette.onPage)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(15), dp(9), dp(15), dp(10)); setLineSpacing(dp(2).toFloat(), 1f)
+            tag = "user"
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END; bottomMargin = dp(12); leftMargin = dp(48)
         })
+        scrollToLatest()
     }
 
-    /** Rebuilds A2UI surfaces in order and keeps plain user text untouched. */
+    /**
+     * Appends surfaces that have not been drawn yet. Keeping the rendered-id set preserves the
+     * interleaving of user bubbles and assistant cards across turns; clearing the thread resets it.
+     */
     fun renderSurfaces() {
-        for (i in thread.childCount - 1 downTo 0) {
-            val child = thread.getChildAt(i)
-            if (child.tag == "a2ui") thread.removeViewAt(i)
-        }
         for (surface in store.surfaces()) {
+            if (surface.id in renderedSurfaceIds) continue
             val view = renderer.render(surface.id) ?: continue
             view.tag = "a2ui"
+            renderedSurfaceIds.add(surface.id)
+            thread.removeView(emptyView)
             thread.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        }
+        if (thread.childCount == 0) {
+            thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
+        scrollToLatest()
+    }
+
+    /** Plain-text assistant replies (legacy/local models) remain readable without A2UI. */
+    fun addPlainAssistantReply(text: String) {
+        thread.removeView(emptyView)
+        thread.addView(TextView(activity).apply {
+            this.text = text; textSize = 20f; setTextColor(palette.onCard)
+            background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
+            setPadding(dp(14), dp(13), dp(14), dp(14)); setLineSpacing(dp(3).toFloat(), 1f)
+            tag = "plain-assistant"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        scrollToLatest()
+    }
+
+    private fun scrollToLatest() {
+        threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    fun setNotice(message: String) {
+        if (message.isBlank()) {
+            noticeView.visibility = View.GONE
+        } else {
+            noticeView.text = message
+            noticeView.visibility = View.VISIBLE
         }
     }
 
-    fun setDraft(text: String) {
-        draftView.text = text.ifBlank { "按住左侧 PTT 说话" }
-        draftView.setTextColor(if (text.isBlank()) TeTokens.CREAM_DIM else TeTokens.CREAM)
+    /**
+     * The dock's undo entry only exists while the host can actually restore a draft snapshot.
+     * Called from every MainActivity.render(), so delete / voice edits / A2UI writes / undo /
+     * new chat / restored conversations all share one source of truth (the undo stack).
+     */
+    fun setUndoAvailable(enabled: Boolean) {
+        if (!::undoButton.isInitialized) return
+        val target = if (enabled) View.VISIBLE else View.GONE
+        if (undoButton.visibility != target) undoButton.visibility = target
     }
 
-    fun setCurrentAgent(name: String, id: String) { agentView.text = "● $name  $id  ▾" }
+    /** Compatibility entry used by the native preview. */
+    fun setDraft(text: String) {
+        restoreComposer(ComposerState(text, text.length, text.length))
+    }
+
+    fun composerSnapshot(): ComposerState = composer.copy()
+
+    fun applyRecognizedText(rawText: String, selection: ComposerSelection): Boolean {
+        val edit = ComposerText.insert(
+            composer.copy(selectionStart = selection.start, selectionEnd = selection.end),
+            rawText,
+        )
+        if (!edit.changed) return false
+        restoreComposer(edit.state)
+        return true
+    }
+
+    fun deleteBackward(): Boolean {
+        val edit = ComposerText.deleteBackward(composer)
+        if (!edit.changed) return false
+        restoreComposer(edit.state)
+        return true
+    }
+
+    fun restoreComposer(state: ComposerState) {
+        val start = state.selectionStart.coerceIn(0, state.text.length)
+        val end = state.selectionEnd.coerceIn(0, state.text.length)
+        composer = ComposerState(state.text, start, end)
+        renderDraft()
+    }
+
+    fun clearComposer() = restoreComposer(ComposerState())
+
+    fun setCurrentAgent(name: String, id: String) {
+        agentView.text = "● $name  $id  ▾"
+    }
+
+    /** TE status strip: ASR input uses orange, TTS output uses teal; idle is neutral. */
+    fun setServiceState(asr: String, tts: String) {
+        if (!::asrBadge.isInitialized) return
+        styleBadge(asrBadge, "ASR", asr, active = asr == "LISTEN" || asr == "DECODE", color = palette.orangeHi)
+        styleBadge(ttsBadge, "TTS", tts, active = tts == "SPEAK", color = palette.tealHi)
+    }
+
+    fun refreshSystemStatus() {
+        if (!::batteryText.isInitialized) return
+        val context = activity.applicationContext
+        val battery = try { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) { null }
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val percent = StatusLevels.batteryPercent(level, scale)
+        batteryText.text = if (level < 0) "--%" else "$percent%"
+        val charging = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_CHARGING
+        batteryIcon.setIcon("battery", if (charging) palette.orange else palette.onPage)
+        val connected = try {
+            @Suppress("DEPRECATION")
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            @Suppress("DEPRECATION")
+            cm?.activeNetworkInfo?.isConnected == true
+        } catch (_: Throwable) { false }
+        wifiIcon.setIcon("wifi", if (connected) palette.onPage else palette.muted)
+        signalIcon.setIcon("signal", if (connected) palette.onPage else palette.muted)
+    }
+
+    private fun styleBadge(view: TextView, name: String, state: String, active: Boolean, color: Int) {
+        view.text = "$name ● $state"
+        view.setTextColor(if (active) palette.inkOnSignal else palette.muted)
+        view.background = if (active) rounded(color, TeTokens.R_TAG) else null
+    }
+
+    private fun renderDraft() {
+        val text = composer.text
+        draftView.caret = -1
+        if (text.isEmpty()) {
+            draftView.text = "按住左侧 PTT 说话"
+            draftView.setTextColor(palette.onDockSoft)
+            return
+        }
+        val start = minOf(composer.selectionStart, composer.selectionEnd).coerceIn(0, text.length)
+        val end = maxOf(composer.selectionStart, composer.selectionEnd).coerceIn(0, text.length)
+        val styled = SpannableString(text)
+        if (end > start) {
+            styled.setSpan(BackgroundColorSpan((palette.teal and 0x00FFFFFF) or 0x66000000), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        draftView.text = styled
+        draftView.setTextColor(palette.onDock)
+        draftView.caret = composer.selectionEnd.coerceIn(0, text.length)
+        draftView.invalidate()
+    }
+
+    private fun offsetAt(x: Float, y: Float): Int {
+        val layout = draftView.layout ?: return composer.text.length
+        val tx = (x - draftView.totalPaddingLeft).coerceAtLeast(0f)
+        val ty = (y - draftView.totalPaddingTop).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
+        val line = layout.getLineForVertical(ty)
+        return layout.getOffsetForHorizontal(line, tx).coerceIn(0, composer.text.length)
+    }
 
     private fun statusBar(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), dp(6), dp(16), dp(4))
-        addView(mono("F300 // 声谈", 9, TeTokens.INK_SOFT).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-        addView(mono("WIFI", 9, TeTokens.INK_SOFT).apply { setPadding(dp(6), 0, dp(6), 0) })
-        addView(icon("signal", 16, TeTokens.INK)); addView(mono("4G", 9, TeTokens.INK_SOFT).apply { setPadding(dp(3), 0, dp(6), 0) })
-        addView(icon("battery", 17, TeTokens.INK)); addView(mono("84%", 9, TeTokens.INK, true).apply { setPadding(dp(3), 0, 0, 0) })
+        setPadding(dp(12), dp(5), dp(12), dp(3))
+        addView(mono("F300 // 声谈", 9, palette.onPageSoft, true))
+        asrBadge = mono("ASR ● IDLE", 9, palette.muted, true).apply { setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        addView(asrBadge)
+        ttsBadge = mono("TTS ● IDLE", 9, palette.muted, true).apply { setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        addView(ttsBadge)
+        addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+        wifiIcon = icon("wifi", 15, palette.onPage); addView(wifiIcon)
+        addView(mono("4G", 9, palette.onPageSoft).apply { setPadding(dp(2), 0, dp(2), 0) })
+        signalIcon = icon("signal", 15, palette.onPage); addView(signalIcon)
+        batteryIcon = icon("battery", 16, palette.onPage); addView(batteryIcon)
+        batteryText = mono("--%", 9, palette.onPage, true).apply { setPadding(dp(2), 0, 0, 0) }
+        addView(batteryText)
     }
 
     private fun header(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(4), dp(18), dp(10))
         addView(TePixelIconView(activity).apply {
-            setIcon("mic", TeTokens.INK); background = rounded(TeTokens.ORANGE_HI, TeTokens.R_CARD); setPadding(dp(10), dp(10), dp(10), dp(10))
+            setIcon("mic", palette.inkOnSignal); background = rounded(palette.orange, TeTokens.R_CARD); setPadding(dp(10), dp(10), dp(10), dp(10))
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0)
-            addView(txt("声谈", 31, TeTokens.INK, true))
-            addView(mono("OFFLINE VOICE / F300 / REV 3.16", 9, TeTokens.MUTED, true).apply { setPadding(0, dp(4), 0, 0) })
+            addView(txt("声谈", 31, palette.onPage, true))
+            addView(mono("OFFLINE VOICE / F300 / REV 3.16", 9, palette.muted, true).apply { setPadding(0, dp(4), 0, 0) })
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(hardKey("keys", TeTokens.CREAM, TeTokens.INK) { listener.onKeysClick() })
-        addView(hardKey("sliders", TeTokens.TEAL_HI, TeTokens.INK) { listener.onSettingsClick() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(8) })
+        addView(hardKey("keys", palette.card, palette.onPage) { listener.onKeysClick() })
+        addView(hardKey("sliders", palette.tealHi, palette.inkOnSignal) { listener.onSettingsClick() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(8) })
     }
 
     private fun agentLine(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), 0, dp(18), dp(8))
-        addView(mono("CH.01", 9, TeTokens.CREAM, true).apply {
-            background = rounded(TeTokens.INK, TeTokens.R_TAG); setPadding(dp(6), dp(4), dp(6), dp(4))
+        addView(mono("CH.01", 9, palette.card, true).apply {
+            background = rounded(palette.onPage, TeTokens.R_TAG); setPadding(dp(6), dp(4), dp(6), dp(4))
         })
-        addView(txt("当前对话", 11, TeTokens.INK_SOFT, true).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(txt("当前对话", 11, palette.onPageSoft, true).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(agentView.apply {
-            textSize = 11f; setTextColor(TeTokens.INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = rounded(TeTokens.CREAM, TeTokens.R_KEY, TeTokens.PUTTY_DEEP); setPadding(dp(8), dp(5), dp(8), dp(5))
+            textSize = 11f; setTextColor(palette.onPage); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = rounded(palette.card, TeTokens.R_KEY, palette.onPageSoft); setPadding(dp(8), dp(5), dp(8), dp(5))
+            contentDescription = "切换当前 Agent"
             setOnClickListener { listener.onAgentClick() }
         })
     }
 
     private fun actions(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(8))
-        addView(actionButton("play", TeTokens.ORANGE, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
-        addView(actionButton("plus", TeTokens.TEAL, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        addView(actionButton("play", palette.orange, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
+        addView(actionButton("plus", palette.tealLo, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(40), 1f))
     }
 
     private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): View = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; background = rounded(TeTokens.CREAM, TeTokens.R_CARD, TeTokens.CREAM_DIM)
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
         addView(TePixelIconView(activity).apply { setIcon(iconName, color); layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)) })
-        addView(txt(label, 15, TeTokens.INK, true).apply { setPadding(dp(6), 0, 0, 0) })
+        addView(txt(label, 15, palette.onCard, true).apply { setPadding(dp(6), 0, 0, 0) })
+        contentDescription = label
         setOnClickListener { click() }
     }
 
     private fun draftDock(): View = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL; background = rounded(TeTokens.GRAPHITE_2, TeTokens.R_CARD, TeTokens.GRAPHITE)
+        orientation = LinearLayout.VERTICAL; background = rounded(palette.dock, TeTokens.R_CARD, palette.dockStroke)
         setPadding(dp(13), dp(9), dp(13), dp(9))
-        (layoutParams as? LinearLayout.LayoutParams)?.let { it.leftMargin = dp(12); it.rightMargin = dp(12); it.bottomMargin = dp(8) }
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(mono("DRAFT // 草稿", 10, TeTokens.CREAM, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(mono("B SEND · A DEL", 9, TeTokens.CREAM_DIM))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(mono("DRAFT // 草稿", 10, palette.onDock, true).apply { gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(mono("B SEND · A DEL", 9, palette.onDockSoft).apply { gravity = Gravity.CENTER_VERTICAL })
+            undoButton = undoEntry().also {
+                addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
+            }
         })
         draftView.apply {
             textSize = 21f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setLineSpacing(dp(2).toFloat(), 1f)
-            setBackground(rounded(TeTokens.GRAPHITE, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
-            setOnClickListener { listener.onPttDown() }
+            setBackground(rounded(palette.dockField, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
+            includeFontPadding = false
+            isSingleLine = true
+            contentDescription = "草稿输入框，点按移动光标，拖动框选文字"
+            setOnTouchListener { _, event ->
+                if (composer.text.isEmpty()) return@setOnTouchListener true
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val anchor = offsetAt(event.x, event.y)
+                        composer = ComposerState(composer.text, anchor, anchor)
+                        draftView.anchor = anchor
+                        renderDraft()
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val focus = offsetAt(event.x, event.y)
+                        val anchor = draftView.anchor.coerceIn(0, composer.text.length)
+                        composer = ComposerState(composer.text, anchor, focus)
+                        renderDraft()
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                    else -> false
+                }
+            }
         }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(7) }) }
     }
 
-    private fun hardKey(iconName: String, color: Int, tint: Int, click: () -> Unit): View = TePixelIconView(activity).apply {
-        setIcon(iconName, tint); background = rounded(color, TeTokens.R_CARD, TeTokens.PUTTY_DEEP); setPadding(dp(11), dp(11), dp(11), dp(11)); setOnClickListener { click() }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)) }
-
-    private fun keycap(label: String, color: Int, tint: Int, click: () -> Unit): TextView = mono(label, 10, tint, true).apply {
-        gravity = Gravity.CENTER; background = rounded(color, TeTokens.R_KEY, TeTokens.INK); setPadding(dp(10), 0, dp(10), 0)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(25)); setOnClickListener { click() }
+    /**
+     * Small "撤销" capsule that sits in the dock title row to the right of "B SEND · A DEL".
+     * It is 48dp tall (and ~66dp wide at 13sp) so the touch target stays comfortable on the
+     * 480x800 panel without adding another row or restoring the old PTT/B/A keycaps. GONE until
+     * the host reports an undoable edit, so the idle dock keeps its original height.
+     */
+    private fun undoEntry(): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = rounded(palette.orangeHi, TeTokens.R_ROUND)
+        setPadding(dp(11), 0, dp(12), 0)
+        addView(TePixelIconView(activity).apply {
+            setIcon("back", palette.inkOnSignal)
+            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
+        })
+        addView(txt("撤销", 13, palette.inkOnSignal, true).apply { setPadding(dp(4), 0, 0, 0) })
+        contentDescription = "撤销上一步"
+        isFocusable = true
+        visibility = View.GONE
+        setOnClickListener { listener.onUndo() }
     }
+
+    private fun hardKey(iconName: String, color: Int, tint: Int, click: () -> Unit): View = TePixelIconView(activity).apply {
+        setIcon(iconName, tint); background = rounded(color, TeTokens.R_CARD, palette.insetStroke); setPadding(dp(11), dp(11), dp(11), dp(11))
+        contentDescription = if (iconName == "keys") "按键说明" else "设置"
+        setOnClickListener { click() }
+    }.also { it.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)) }
 
     private fun icon(name: String, sizeDp: Int, color: Int): TePixelIconView = TePixelIconView(activity).apply {
         setIcon(name, color); layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
@@ -162,7 +410,9 @@ internal class TeMainScreen(
         text = value; textSize = sp.toFloat(); setTextColor(color); includeFontPadding = false
         typeface = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
     }
-    private fun mono(value: String, sp: Int, color: Int, medium: Boolean = false): TextView = txt(value, sp, color, medium).apply { typeface = Typeface.create(if (medium) "monospace" else "monospace", Typeface.NORMAL) }
+    private fun mono(value: String, sp: Int, color: Int, medium: Boolean = false): TextView = txt(value, sp, color, medium).apply {
+        typeface = Typeface.create(if (medium) "monospace" else "monospace", if (medium) Typeface.BOLD else Typeface.NORMAL)
+    }
     private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE; setColor(color); cornerRadius = dp(radiusDp).toFloat(); if (stroke != null) setStroke(dp(1), stroke)
     }
