@@ -10,6 +10,12 @@ def generatedPiperJniDir = file("$buildDir/generated/piperStreamingJniLibs")
 def piperJniOutput = file("$generatedPiperJniDir/armeabi-v7a/libpiper_streaming_jni.so")
 def localProps = new Properties()
 rootProject.file("local.properties").withInputStream { localProps.load(it) }
+// Release signing material is deliberately kept outside git. keystore.properties is ignored and
+// points at .keystore/f300-release.jks; without it release/kiosk/standalone are unsigned.
+def releaseKeystoreProps = new Properties()
+def releaseKeystoreFile = rootProject.file("keystore.properties")
+def hasReleaseKeystore = releaseKeystoreFile.exists()
+if (hasReleaseKeystore) releaseKeystoreFile.withInputStream { releaseKeystoreProps.load(it) }
 def androidSdkDir = file(localProps.getProperty("sdk.dir"))
 def ndkIsWindows = System.getProperty("os.name").toLowerCase().contains("windows")
 def ndkHostTag = ndkIsWindows ? "windows-x86_64" : "linux-x86_64"
@@ -52,11 +58,25 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        versionCode 31
-        versionName '0.3.20'
+        versionCode 32
+        versionName '0.4.0'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
+        // The split-decoder Piper streaming candidate, its models/JNI and benchmark-only
+        // assets are packaged only in the debug variant. Production variants keep them out.
+        buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'
         ndk { abiFilters 'armeabi-v7a' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile rootProject.file(releaseKeystoreProps.getProperty("storeFile"))
+                storePassword releaseKeystoreProps.getProperty("storePassword")
+                keyAlias releaseKeystoreProps.getProperty("keyAlias")
+                keyPassword releaseKeystoreProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -64,20 +84,27 @@ android {
             // Test devices use one package only: instrumentation target is the real app ID.
             applicationIdSuffix ''
             buildConfigField 'boolean', 'KIOSK_DEFAULT', 'true'
-        }
-        standalone {
-            initWith debug
-            applicationIdSuffix ''
-            buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
+            buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'true'
         }
         release {
+            if (hasReleaseKeystore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'
+        }
+        // Production variants are release builds: non-debuggable, signed with the project release
+        // key, and without candidate/benchmark assets or debug-only Activities.
+        standalone {
+            initWith release
+            applicationIdSuffix ''
+            buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
+            buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'
         }
         kiosk {
-            initWith debug
+            initWith release
             applicationIdSuffix ''
             buildConfigField 'boolean', 'KIOSK_DEFAULT', 'true'
+            buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'
         }
     }
 
@@ -94,9 +121,19 @@ android {
     kotlinOptions { jvmTarget = '1.8' }
 
     sourceSets {
-        main {
+        debug {
+            // FP32 benchmark models and the candidate frontend dictionary are debug-only.
+            assets.srcDirs += ['src/benchmark/assets']
+            // Candidate JNI is packaged only in debug; kiosk/standalone never load it.
             jniLibs.srcDirs += [generatedPiperJniDir]
         }
+    }
+
+    lint {
+        // This is a dedicated, sideloaded Android 7 (API 24) device app. targetSdk 28 is
+        // intentional and validated on that firmware; raising it for Play Store policy would
+        // change storage/notification/background behaviour and is not a production requirement.
+        disable 'ExpiredTargetSdkVersion'
     }
 }
 

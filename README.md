@@ -2,9 +2,11 @@
 
 面向汉王 F300 的单一用途 AI 语音客户端。针对 Android 7.0、ARMv7、480×800 小屏设计，中文语音识别与语音合成全部在本机运行；只有用户明确确认后的文字才会发送给兼容 OpenAI Chat Completions 的接口。
 
-## 当前正式界面：TE 原生壳（0.3.20 集成）
+## 当前正式界面：TE 原生壳（0.4.0 集成）
 
 `MainActivity` 已改为直接启动原生 `TeMainScreen`，不再渲染旧 `VoiceUi`。暖灰 PUTTY / 石墨 GRAPHITE 两套 TE 角色色板覆盖主界面、全屏录音页、设置、按键说明、Agents 列表与扫码页；`TeRecordingOverlay` 使用真实计时、麦克风电平驱动的声纹与实时离线 ASR 预览，首启按键说明和设置入口都进入 TE 原生页面。详细架构、真机证据与限制见 [docs/te-native-dsh.md](docs/te-native-dsh.md)。
+
+0.4.0 起构建分三层：`debug` 用于真机调试/仪器测试（debug 签名，包含 Piper split-decoder 候选与 FP32 基准资产）；`kiosk`/`standalone`/`release` 为生产变体（release 签名、不可调试，不包含候选模型/JNI、基准模型、候选词典或 `TePreviewActivity`）。生产变体仍保留旧 `VoiceUi`/`SettingsActivity` 死代码用于历史测试夹具，正式入口不可达。
 
 - 录音页：全屏深色 TE 录音界面；按住 PTT 出现，虚拟 BACK 仍被消费，松开后进入本机识别态；文字只写入草稿，A 删除、B 确认发送；松开后可在草稿 Dock 点“撤销”回退本次或此前的草稿修改。
 - 设置：外观 PUTTY/GRAPHITE、Agent 列表入口、离线播报试听、网络、Kiosk、更新、字体大小；主题切换后主界面重建并保留草稿。
@@ -28,23 +30,25 @@
 
 - Android 7.0（API 24）或更高版本
 - `armeabi-v7a`
-- 建议至少 2 GB RAM；0.3.x 集成 Piper 英文模型后的调试 APK 约 380 MB
+- 建议至少 2 GB RAM；0.4.0 debug APK 约 426 MB，release/kiosk/standalone 约 283–285 MB（已剥离基准/候选资产）
 - JDK 17、Android SDK 35、Build Tools 35.0.0
 - Gradle 8.9（使用仓库内 wrapper）
 
 离线引擎使用 sherpa-onnx 2.0.4 Kotlin 绑定和 ARMv7 原生库。ASR 使用 Paraformer 中文 int8 模型。自 0.3.0 起 ASR、TTS 分别是 `:asr`、`:tts` 独立进程的前台服务，由开机广播启动预热，App 仅通过 AIDL/Binder 调用；播放仍在 UI 进程的低延迟音频线程。0.3.2 起中文由 Matcha + Vocos 合成，英文片段由 Piper `en_US-lessac-low` 合成；Piper 模型与紧凑英文词典在 `:tts` 服务中常驻内存。来源及许可说明见 `THIRD_PARTY_NOTICES.txt`。
 
-2026-12-18 TTS 连续性专项后：中文声学 `model-steps-3-int8.onnx` 与 Vocos `vocos-16khz-univ-int8.onnx` 为动态 int8，Vocos 推理约减半；Matcha 原生 `maxNumSentences=8` 将同段中文多句合批。英文仍用 FP32 Piper，线程2→4。`SpeechPlayer` 预取队列32块并在首次播放前自适应预缓冲（纯中3.0 s / 纯英4.5 s / 混合5.5 s），真机实际 AudioTrack 在中文多句、英文多句、句级与词级切换四场景均实测 0 欠载；详细数据、质量回听与首音延迟代价见 [docs/tts-continuity-2026-12-18.md](docs/tts-continuity-2026-12-18.md)。静态 int8 Piper 因特定句 SIGBUS 未采用；原始 RTF 仍大于1，首音等待9–20秒是尚未解决的体验债。
+当前生产 TTS（0.4.0，以 `VoiceEngine.kt` 为准）：中文声学 `model-steps-2-int8.onnx` + Vocos `vocos-16khz-univ-int8.onnx`，`maxNumSentences=8`；英文 FP32 Piper `en_US-lessac-low`（4 线程）。混合语言由单个 `f300-tts-mixed-serial-worker` 按原文顺序串行合成（避免 Matcha/Piper 同时抢四核导致 RTF 翻倍）；纯中文长回复（>180 字）使用 `splitChinese` 多窗口并在部分场景插入缓存 filler 垫音（当前无用户开关，属已知体验债）。`SpeechPlayer` 预取队列 32 块，首次播放前自适应预缓冲（纯中 3.0 s / 纯英 4.5 s / 混合 5.5 s）。RTF 仍大于 1、首音等待与英文质量仍是未解体验债；历史数据见 [docs/tts-continuity-2026-12-18.md](docs/tts-continuity-2026-12-18.md)（该文档记录到 Round 6/steps-3 时期，当前实现已切到 steps-2 + pacing）。
+
+Piper split-decoder streaming 候选仅存在于 debug 变体（`BuildConfig.PIPER_STREAMING_CANDIDATE=true`），默认 `MODE_OFF`；`kiosk`/`standalone`/`release` 不打包候选模型、JNI，并通过 `requireCandidate()` 拒绝候选/基准 Binder 调用。P3 结论仍为“未晋级生产”；不要把候选压测数据当作默认生产路径的验收。
 
 ## 低性能设备调度
 
 - F300 是四核 Cortex-A7 同构 CPU，不使用大小核假设。ASR 与 TTS 固定使用四个推理线程，避免系统空闲热插拔时 `availableProcessors()` 误报单核；普通 interactive 调度下已验证，无需长期锁定性能模式。
 - App 启动不再等待模型：`:asr`、`:tts` 在后台预热，界面立即进入对话；服务未就绪时按 PTT 只显示非阻塞提示。标点模型在 ASR 服务中后台预热。
 - 离线 Paraformer 的实时预览覆盖从录音开始到当前的完整音频并自动换行滚动；松开 PTT 后仍对完整录音做最终识别。实时文字只在预览阶段计算，长录音的耗时会随音频长度增加。
-- 界面图标统一使用 Material Icons Round 字体图标；设置与按键说明共用 `AppPage` / `AppTokens` 页面框架，空闲就绪横幅不占空间。
-- 全界面圆角统一由 `AppShape` 管理，采用 Material 3 圆角尺度 4/8/12/16/28 dp 与 full 胶囊：设置卡片、输入区、引导卡和转写卡为 16dp；消息气泡为 16dp；输入框为 12dp；提示条为 12dp；按钮、标签和圆形图标按钮为 full；28dp 只用于按键示意图机身和特殊大形状。
-- 两套主题的卡片、控件、气泡与文字均经过 WCAG 对比度约束测试：瓷韵白使用更深的天蓝—薄荷渐变、白卡片和蓝灰控件填充；星夜黑使用更深背景、抬亮的蓝黑卡片与独立浮层色，避免卡片与背景融在一起。
-- Matcha 使用原生句批回调输出，容量为 2 的有界内存队列提供背压；每次回复共用一条 16 kHz AudioTrack，仅在最后排空一次。该机制是句级流水，不是帧级实时流式；长回复是否欠载以真机报告为准。
+- 正式界面图标使用自绘 1-bit 像素图标（`TePixelIconView`/`TeIcons`）；旧 Material Icons Round 字体仅被旧 `VoiceUi`/`SettingsActivity` 遗留代码使用。设置与按键说明使用 TE 原生页面框架（`TeUiKit`/`TeKeyGuideActivity`）。
+- TE 圆角令牌：主卡片/气泡/输入区/录音文字卡 8dp，键帽/内部控件 6dp，极小标签 4dp；状态圆点保持圆形。旧 `AppShape`/`AppTheme` 的 Material 3 圆角与瓷韵白/星夜黑色板只属于旧 `VoiceUi` 遗留与历史测试，不再代表正式界面。
+- 主题为 PUTTY（暖灰）/ GRAPHITE（石墨），定义在 `TeTheme.kt`；主界面/设置/Agents/扫码页随主题切换，录音覆盖层固定深色 PUTTY 调色板（README 旧版“两套色板覆盖录音页”已过时）。对比度审计仍发现 PUTTY 多处状态文字与 GRAPHITE 音量键不达标，属待修项。
+- TTS 输出经 `SpeechPlayer` 的 32 块有序预取与 16 kHz 单条 AudioTrack 播放；服务端用 4 个预取许可、每请求 `poll(50ms)` 的消费循环与 `synthesisLock` 串行化 native 调用，取消/打断后必须投递终态并允许下一条请求继续。该机制是句级/窗口级流水，不是帧级实时流式；长文是否欠载以真机报告为准。
 - 录音和播放线程使用音频优先级，AI 网络与标点预加载使用后台优先级。最长 60 秒的 PCM 与模型保留在内存，冷对话记录仍使用现有文件存储，不把热点 PCM 或模型主动换出到闪存。
 
 Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。报告记录首音时间、逐句合成耗时和 AudioTrack 欠载，不把测试完成等同于零停顿，也不代表主观听感验收。
@@ -67,7 +71,9 @@ gradlew.bat testDebugUnitTest assembleDebug
 
 调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。为消除测试包与正式包的设备所有者/Kiosk 调度差异，0.3.16 起调试包、Kiosk 包和仪器测试目标统一使用正式应用 ID `com.f300.aiptt`；仪器测试包为 `com.f300.aiptt.test`。测试机只需保留这一套包，不再安装 `.candidate` 候选包。
 
-普通版刷机包使用 `./gradlew assembleStandalone` 生成的全包名、非 Kiosk 调试签名 APK（`app/build/outputs/apk/standalone/app-standalone.apk`，应用 ID `com.f300.aiptt`）；专用 Kiosk 刷机包使用 `./gradlew assembleKiosk` 生成的 `app/build/outputs/apk/kiosk/app-kiosk.apk`（同样为 `com.f300.aiptt`，默认开启 Kiosk）。
+普通版生产包使用 `./gradlew assembleStandalone` 生成（`app/build/outputs/apk/standalone/app-standalone.apk`，应用 ID `com.f300.aiptt`，非 Kiosk，release 签名、不可调试）；专用 Kiosk 包使用 `./gradlew assembleKiosk`（`app/build/outputs/apk/kiosk/app-kiosk.apk`，默认开启 Kiosk，release 签名、不可调试）；`assembleRelease` 生成通用 release 包。生产变体不包含候选/基准资产与 `TePreviewActivity`。
+
+生产签名材料不进入 Git：根目录 `keystore.properties` 指向 `.keystore/f300-release.jks`（两者均被 `.gitignore` 忽略）。没有 `keystore.properties` 时生产变体不签名，不能作为发布包。当前项目 release 证书为 `CN=F300 ShengTan Release`（SHA-256 `238906f6…19c252ed`）；该密钥由本地生成并保管，正式量产前应转入离线密钥管理/备份，并重新评估是否继续使用同一证书。debug 变体仍使用 Android Debug 证书（`CN=Android Debug`，SHA-256 `0a33c978…6fcb2db`），不可作为发布包。
 
 ## 配置 AI 接口
 
@@ -96,7 +102,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w -r com.f300.aiptt.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-当前普通版与 Kiosk 版各有 56 项桌面单测通过；设备回归包括官方中文音频识别、Matcha 离线合成、连续中文与中英混读、播放取消和 IM 输入框编辑。F9／F10／F11 已通过系统按键注入回归，实体键和真实麦克风已完成初步手工验证。真实 AI 服务需在用户提供有效接口配置后验证；连续播报与英文音色仍建议由使用者做最终听感验收。
+当前 `testDebugUnitTest` 为 28 suites / 113 tests / 0 failures（debug 变体；kiosk/standalone/release 的独立 JVM 测试尚无结果）。0.4.0 新增真机回归：`TtsCancellationInstrumentedTest` 2/2（长回复合成中取消后下一条仍完成；取消后全新 TtsClient 不被同号 token 毒化），已在 0.4.0 kiosk 变体复跑 2/2；`TeUiInstrumentedTest` 的主流程删除→真实点击撤销、A2UI `DraftProposal` 整段替换→撤销恢复均通过。设备回归仍包括官方中文音频识别、Matcha 离线合成、连续中文与中英混读、播放取消与草稿编辑；F9／F10／F11 通过系统按键注入回归，实体键和真实麦克风为初步手工验证。真实 AI 服务需在用户提供有效接口配置后验证；连续播报与英文音色仍建议由使用者做最终听感验收。
 
 ## 0.2.1 Kiosk 与常驻修正
 
@@ -108,4 +114,4 @@ Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统�
 
 ## 发布说明
 
-当前交付为调试构建，不是应用商店发布包。模型再分发权限未由本项目独立担保；公开或商业分发前，请自行审查上游模型与数据集条款。源码包不包含本地密钥、JDK、Android SDK、Gradle 缓存或构建输出。
+0.4.0 的 `release`/`kiosk`/`standalone` 已使用项目 release 证书签名且不可调试；debug 构建仅用于真机调试/仪器测试，不是发布包。生产签名密钥、`keystore.properties`、JDK、Android SDK、Gradle 缓存与构建输出不在源码仓库中。模型再分发权限未由本项目独立担保；公开或商业分发前，请自行审查上游模型与数据集条款。**生产就绪度仍未闭环**：DSH 单轮/超时错配、Agent 侧 frpc/二维码签发、二维码长期凭据与 TLS 证书校验、DSH 桥认证、长文 180 s 超时、filler/pacing、UI 对比度/触控/无障碍、全应用长稳/能效与目标 F300 整机验证等仍待完成；详见 `verification/audit-2026-12-21/PRODUCTION-READINESS.md`（审计目录被 gitignore，仅本地保留）。

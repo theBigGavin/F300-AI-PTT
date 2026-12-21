@@ -17,6 +17,8 @@ test-evidence/
 __pycache__/
 *.pyc
 .vscode/
+.keystore/
+keystore.properties
 !tools/dsh-a2ui-bridge/test-evidence/
 !tools/dsh-a2ui-bridge/test-evidence/**
 verification/*

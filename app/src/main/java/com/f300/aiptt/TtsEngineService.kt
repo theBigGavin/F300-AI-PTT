@@ -108,25 +108,35 @@ class TtsEngineService : Service() {
         }
 
         override fun configureForBenchmark(maxCallbackSamples: Int, maxChars: Int) {
+            requireCandidate()
             callbackLimit = maxCallbackSamples.coerceIn(1024, 65_536)
             englishMaxChars = maxChars.coerceIn(24, 2000)
         }
 
         override fun configurePiperStreaming(mode: Int) {
+            requireCandidate()
             piperStreaming.configure(mode)
         }
 
-        override fun preloadPiperStreaming(): String = piperStreaming.preload()
+        override fun preloadPiperStreaming(): String {
+            requireCandidate()
+            return piperStreaming.preload()
+        }
 
-        override fun getPiperStreamingDiagnostics(): String = piperStreaming.diagnosticsJson()
+        override fun getPiperStreamingDiagnostics(): String =
+            if (BuildConfig.PIPER_STREAMING_CANDIDATE) piperStreaming.diagnosticsJson() else "{}"
 
         override fun setPiperStreamingTestFault(fault: Int) {
-            if (BuildConfig.DEBUG) piperStreaming.setTestFault(fault)
+            if (BuildConfig.PIPER_STREAMING_CANDIDATE) piperStreaming.setTestFault(fault)
         }
 
         override fun setPiperStreamingTestThermal(cpuC: Double, batteryC: Double) {
-            if (BuildConfig.DEBUG) piperStreaming.setTestThermalOverride(cpuC, batteryC)
+            if (BuildConfig.PIPER_STREAMING_CANDIDATE) piperStreaming.setTestThermalOverride(cpuC, batteryC)
         }
+    }
+
+    private fun requireCandidate() {
+        check(BuildConfig.PIPER_STREAMING_CANDIDATE) { "Piper streaming candidate is available only in debug builds" }
     }
 
     private data class Utterance(val english: Boolean, val text: String)
