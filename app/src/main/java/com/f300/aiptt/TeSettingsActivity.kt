@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -127,10 +128,14 @@ class TeSettingsActivity : Activity() {
                 // (cancelled, or blocked by a vendor whitelist / device policy). Do not keep claiming
                 // that the installer is opening.
                 refreshUpdateInfo(
-                    "系统安装未完成",
-                    "系统安装界面已返回，但声谈仍是当前版本（v${BuildConfig.VERSION_NAME} / BUILD ${BuildConfig.VERSION_CODE}）。" +
-                        "可能取消了安装，或设备厂商白名单/系统策略阻止了侧载安装。已校验的更新包仍保存在本机，" +
-                        "可点「再次打开安装」重试；仍失败时请联系管理员，或通过电脑 adb 安装同一更新包。",
+                    OtaInstallGuidance.TITLE,
+                    OtaInstallGuidance.incompleteMessage(
+                        BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE,
+                        Build.MANUFACTURER.orEmpty(),
+                        Build.MODEL.orEmpty(),
+                        Build.BRAND.orEmpty(),
+                    ),
                 )
             }
         }
