@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -49,6 +50,8 @@ class TeSettingsActivity : Activity() {
     private val previewPlayer = SpeechPlayer()
     private lateinit var previewTtsClient: TtsClient
     private var previewBusy = false
+    private var wrongPinAttempts = 0
+    private var pinLockoutUntil = 0L
     private var previewGeneration = 0
     private var availableManifest: UpdateManifest? = null
     private var downloadedUpdate: File? = null
@@ -328,17 +331,25 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    /** Leaving dedicated Kiosk mode is an operator action: require the configured PIN when set. */
+    /**
+     * Leaving dedicated Kiosk mode is an operator action. Default deny: without a valid
+     * kioskExitPin in the private config the UI refuses to leave Kiosk. With a PIN, five
+     * consecutive wrong entries trigger a 30-second cooldown.
+     */
     private fun requestKioskExit() {
         val pin = KioskExitPolicy.pinFromConfig(AppConfig.load(this).kioskExitPin)
         if (pin.isEmpty()) {
             AlertDialog.Builder(this)
-                .setTitle("退出 Kiosk？")
-                .setMessage("尚未配置退出 PIN（config.json 的 kioskExitPin）。退出后将解除单应用锁定并恢复系统界面；生产设备建议配置 4–8 位数字 PIN。")
-                .setPositiveButton("继续退出") { _, _ -> performKioskExit() }
-                .setNegativeButton("取消", null)
+                .setTitle("无法退出 Kiosk")
+                .setMessage("尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。")
+                .setPositiveButton("知道了", null)
                 .show()
             return
+        }
+        // A cooldown that elapsed while the dialog was closed starts a fresh set of attempts.
+        if (pinLockoutUntil > 0L && pinLockoutUntil <= SystemClock.elapsedRealtime()) {
+            pinLockoutUntil = 0L
+            wrongPinAttempts = 0
         }
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -349,20 +360,55 @@ class TeSettingsActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("退出 Kiosk")
-            .setMessage("请输入 4–8 位管理员 PIN 以解除单应用锁定。")
+            .setMessage("请输入 4–8 位管理员 PIN 以解除单应用锁定。连续 5 次错误将锁定 30 秒。")
             .setView(input)
             .setPositiveButton("确认退出", null)
             .setNegativeButton("取消", null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val tick: Runnable = object : Runnable {
+                override fun run() {
+                    val remaining = ((pinLockoutUntil - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0)
+                    if (remaining > 0) {
+                        positive.isEnabled = false
+                        positive.text = "已锁定（${remaining}s）"
+                        input.error = "尝试次数过多，请 ${remaining} 秒后再试"
+                        handler.postDelayed(this, 1000)
+                    } else {
+                        pinLockoutUntil = 0L
+                        wrongPinAttempts = 0
+                        positive.isEnabled = true
+                        positive.text = "确认退出"
+                        input.error = null
+                    }
+                }
+            }
+            if (pinLockoutUntil > SystemClock.elapsedRealtime()) {
+                tick.run()
+            }
+            dialog.setOnDismissListener { handler.removeCallbacks(tick) }
+            positive.setOnClickListener {
+                if (pinLockoutUntil > SystemClock.elapsedRealtime()) {
+                    return@setOnClickListener
+                }
                 val entered = input.text.toString().trim()
                 if (KioskExitPolicy.verify(pin, entered)) {
+                    wrongPinAttempts = 0
+                    pinLockoutUntil = 0L
+                    handler.removeCallbacks(tick)
                     dialog.dismiss()
                     performKioskExit()
                 } else {
-                    input.error = "PIN 不正确"
+                    wrongPinAttempts++
+                    val lockSeconds = KioskExitPolicy.lockoutSeconds(wrongPinAttempts)
                     input.setText("")
+                    if (lockSeconds > 0) {
+                        pinLockoutUntil = SystemClock.elapsedRealtime() + lockSeconds * 1000L
+                        tick.run()
+                    } else {
+                        input.error = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
+                    }
                 }
             }
         }

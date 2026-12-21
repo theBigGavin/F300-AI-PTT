@@ -32,4 +32,15 @@ class KioskExitPolicyTest {
         assertFalse(KioskExitPolicy.verify("482913", "482914"))
         assertFalse(KioskExitPolicy.verify("482913", ""))
     }
+
+    @Test
+    fun fiveConsecutiveWrongAttemptsTriggerAThirtySecondCooldown() {
+        assertEquals(5, KioskExitPolicy.attemptsRemaining(0))
+        assertEquals(1, KioskExitPolicy.attemptsRemaining(4))
+        assertEquals(0, KioskExitPolicy.attemptsRemaining(5))
+        assertEquals(0, KioskExitPolicy.lockoutSeconds(0))
+        assertEquals(0, KioskExitPolicy.lockoutSeconds(4))
+        assertEquals(30, KioskExitPolicy.lockoutSeconds(5))
+        assertEquals(30, KioskExitPolicy.lockoutSeconds(7))
+    }
 }
