@@ -123,8 +123,11 @@ private class TeKeyMapView(context: Activity, private val palette: TePalette) : 
         key(canvas, RectF(body.left - dp(14f), dp(111f), body.left + dp(5f), dp(159f)), palette.orange, "PTT", palette.inkOnSignal, 8f, vertical = true)
         key(canvas, RectF(body.left - dp(12f), dp(164f), body.left + dp(5f), dp(198f)), palette.teal, "B", palette.inkOnSignal, 7f, vertical = true)
         key(canvas, RectF(body.left - dp(12f), dp(207f), body.left + dp(5f), dp(242f)), palette.yellow, "A", palette.inkOnSignal, 7f, vertical = true)
-        key(canvas, RectF(body.right - dp(5f), dp(128f), body.right + dp(14f), dp(164f)), palette.card, "＋", palette.inkOnSignal, 7f, vertical = false)
-        key(canvas, RectF(body.right - dp(5f), dp(169f), body.right + dp(14f), dp(205f)), palette.card, "－", palette.inkOnSignal, 7f, vertical = false)
+        // The volume symbols sit on the palette.card keycaps. In GRAPHITE those keycaps are dark,
+        // so inkOnSignal (dark ink) was invisible (~1.17:1); onCard is cream there and dark ink in
+        // PUTTY, keeping both themes readable.
+        key(canvas, RectF(body.right - dp(5f), dp(128f), body.right + dp(14f), dp(164f)), palette.card, "＋", palette.onCard, 7f, vertical = false)
+        key(canvas, RectF(body.right - dp(5f), dp(169f), body.right + dp(14f), dp(205f)), palette.card, "－", palette.onCard, 7f, vertical = false)
         key(canvas, RectF(cx - dp(17f), dp(36f), cx + dp(17f), dp(55f)), palette.dock, "PWR", palette.onDock, 6f, vertical = false)
 
         callout(canvas, body.left - dp(27f), dp(135f), "1", palette.orange, palette.inkOnSignal)

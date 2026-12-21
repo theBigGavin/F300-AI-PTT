@@ -107,4 +107,14 @@ class TeContrastTest {
             require("$label selected font chip onDock/dock", p.onDock, p.dock)
         }
     }
+
+    @Test
+    fun keyGuideVolumeSymbolsUseOnCardInkOnCardKeycaps() {
+        // TeKeyMapView draws the ＋/－ volume keycaps with palette.card as background. Legacy
+        // inkOnSignal on GRAPHITE.card was ~1.17:1; onCard is cream on graphite card and dark ink on
+        // putty card.
+        for ((label, p) in listOf("putty" to TePalettes.putty, "graphite" to TePalettes.graphite)) {
+            require("$label volume key onCard/card", p.onCard, p.card)
+        }
+    }
 }
