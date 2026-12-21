@@ -1,0 +1,9 @@
+{
+  "versionCode": 32,
+  "versionName": "0.4.0",
+  "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.0-kiosk.apk",
+  "sha256": "16fca7e512c73cf05dd269c6dfdac1420b47c657d814a43aec969a593e46a1f2",
+  "size": 296800409,
+  "notes": "示例更新清单：仅用于验证发布签名格式，主机为占位域名，不是可用更新源。",
+  "signature": "NSH1nC8PxcMnsy+KhAjaeSiFLSuaK+X2dadhce3uTOM/BwKPJ15spADRkb/J1dPhblCWFyhNRz00b7NkeMGkLRLWxZmyd7QDypaohUsRlxtCcyW3ifC0l+AK3+AbEnqBae3p1V3maAdO0rBQwm2ZAVPKqB9ev8kzN04ROJok9uW8C19e1Q2b1AURNX/isRzgLMeUvzlVKCacGb2peE+3JtLedBkeiFNAGxTElYXtMn0x5Tml84JYMU/oLXLLYiyeTgnkGF/tTQ6lsdUl/uyIkIg+CQPSADHmo801W+CXKjHezcenK9ZlWWoo53PprBs/l58R+cejg3KUFS95tJFHMQ=="
+}

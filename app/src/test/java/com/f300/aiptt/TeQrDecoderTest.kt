@@ -72,6 +72,17 @@ class TeQrDecoderTest {
         }
     }
 
+    @Test
+    fun zxingHandlesQuarterTurnedDenseQrWithoutExtraRotatedPasses() {
+        val raw = AgentInviteCodec.encode(invite)
+        val landscape = qrInVgaFrame(raw, 640, 480, qrSize = 300)
+        val rotated = TeQrDecoder.rotateLuma90(landscape, 640, 480, 90)
+        // Camera1 back-camera callbacks arrive in sensor orientation (QR appears sideways).
+        // ZXing's detector finds it without rotating the luma plane, which avoids two extra
+        // full-frame decodes per preview frame on the device.
+        assertEquals(raw, TeQrDecoder.decodeNv21(rotated.first, rotated.second, rotated.third, tryHarder = false, tryRotated = false))
+    }
+
     private fun qrToNv21(text: String, width: Int, height: Int): ByteArray {
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, width, height, mapOf(EncodeHintType.MARGIN to 2))
         val out = ByteArray(width * height * 3 / 2)

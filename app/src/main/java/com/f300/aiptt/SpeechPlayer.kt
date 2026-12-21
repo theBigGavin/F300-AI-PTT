@@ -96,6 +96,7 @@ class SpeechPlayer(
                         text,
                         1.0f,
                         active,
+                        timeoutMs = TtsTimeout.forText(text),
                         onChunk = { samples ->
                             val synthesizedAtMs = SystemClock.elapsedRealtime()
                             producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))

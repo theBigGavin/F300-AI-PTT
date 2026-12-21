@@ -73,6 +73,8 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
     private var cameraStartAt = 0L
     @Volatile private var framesSeen = 0
     @Volatile private var decodedFrames = 0
+    @Volatile private var rawHits = 0
+    @Volatile private var hardAttempts = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -147,7 +149,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         stepsView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         content.addView(stepsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(ui.txt("扫描 Agent 上的二维码", 23, palette.onPage, true).apply { setPadding(0, ui.dp(10), 0, 0) })
-        content.addView(ui.txt("在 Agent 端打开「绑定声谈」，把一次性邀请二维码对准摄像头；无需键盘，也无需手动输入地址。", 12.5f, palette.onPageSoft).apply {
+        content.addView(ui.txt("在 DSH 对话区点「声谈配对」显示二维码，再对准摄像头；无需键盘，也无需手动输入地址。", 12.5f, palette.onPageSoft).apply {
             setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(0, ui.dp(6), 0, 0)
         })
 
@@ -163,7 +165,13 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         scanner.addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overlay = TeScanOverlayView(this)
         scanner.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        content.addView(scanner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(248)).apply { topMargin = ui.dp(11) })
+        // Camera1 rotates the 4:3 landscape sensor frame to portrait (3:4) for display. Keep the
+        // SurfaceView at exactly 3:4 (300x400 dp) so the preview is not stretched into a wide
+        // strip; the overlay viewfinder is centred inside this portrait viewport.
+        content.addView(scanner, LinearLayout.LayoutParams(ui.dp(300), ui.dp(400)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = ui.dp(11)
+        })
 
         scanHint = ui.txt("", 12.5f, palette.onPageSoft, true)
         content.addView(scanHint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(9) })
@@ -282,6 +290,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
             cameraId = id
             val params = opened.parameters
             val size = pickPreviewSize(params.supportedPreviewSizes)
+            Log.i("F300Scan", "supported preview sizes=" + params.supportedPreviewSizes.orEmpty().joinToString(",") { "${it.width}x${it.height}" })
             params.setPreviewSize(size.width, size.height)
             params.setPreviewFormat(ImageFormat.NV21)
             val focusModes = params.supportedFocusModes
@@ -338,9 +347,16 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
 
     private fun pickPreviewSize(sizes: List<Camera.Size>?): PreviewSize {
         if (sizes.isNullOrEmpty()) return PreviewSize(640, 480)
-        // QR decoding only needs a moderate preview; settling near 640x480 keeps ZXing cheap on A7.
-        val chosen = sizes.filter { it.width >= 480 && it.height >= 320 && it.width <= 1280 && it.height <= 960 }
-            .minWithOrNull(compareBy<Camera.Size>({ abs(it.width - 640) + abs(it.height - 480) }, { it.width * it.height }))
+        // The SurfaceView is a 3:4 portrait viewport; the rotated preview must have the same
+        // aspect ratio or the image is visibly squashed. Prefer 4:3 sensor sizes: 960x720 gives
+        // 1.5x the pixels of 640x480 for dense v16 QR codes without the CPU cost of 1280-wide
+        // previews. A 16:9-only camera still falls back below, but the common device list has 4:3.
+        for ((w, h) in listOf(960 to 720, 1280 to 960, 640 to 480)) {
+            if (sizes.any { it.width == w && it.height == h }) return PreviewSize(w, h)
+        }
+        val fourByThree = sizes.filter { it.width >= 480 && it.height >= 320 && it.width <= 1280 && it.height <= 960 && abs(it.width * 3 - it.height * 4) <= 8 }
+        val pool = fourByThree.ifEmpty { sizes.filter { it.width >= 480 && it.height >= 320 && it.width <= 1280 && it.height <= 960 } }
+        val chosen = pool.minWithOrNull(compareBy<Camera.Size>({ abs(it.width - 960) + abs(it.height - 720) }, { it.width * it.height }))
             ?: sizes.minByOrNull { it.width * it.height }
             ?: return PreviewSize(640, 480)
         return PreviewSize(chosen.width, chosen.height)
@@ -381,8 +397,23 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         try { cam.addCallbackBuffer(data) } catch (_: Throwable) {}
         decodeExecutor.execute {
             try {
-                val raw = TeQrDecoder.decodeNv21(copy, width, height, tryHarder = false, tryRotated = true)
+                val startedAt = SystemClock.elapsedRealtime()
+                // Fast path: one decode of the original luma plane. ZXing handles quarter-turn
+                // rotation itself, so the old tryRotated=true path (up to 3 decodes/frame) is only
+                // used as a fallback for blurred or low-contrast frames.
+                var raw = TeQrDecoder.decodeNv21(copy, width, height, tryHarder = false, tryRotated = false)
+                var mode = "fast"
+                val attempt = decodedFrames + 1
+                if (raw == null && attempt % 3 == 0) {
+                    hardAttempts++
+                    raw = TeQrDecoder.decodeNv21(copy, width, height, tryHarder = true, tryRotated = true)
+                    mode = "hard"
+                }
                 decodedFrames++
+                if (raw != null) rawHits++
+                if (raw != null || attempt % 15 == 0) {
+                    Log.i("F300Scan", "decode frames=$framesSeen attempts=$attempt hits=$rawHits mode=$mode ms=${SystemClock.elapsedRealtime() - startedAt} hard=$hardAttempts hit=${raw != null}")
+                }
                 if (raw != null && raw.startsWith("f300://pair?")) {
                     handler.post { if (!isDestroyed && gen == generation) acceptRaw(raw) }
                 }
@@ -460,7 +491,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
     }
 
     /** Non-secret runtime facts for on-device verification (no invite text or tunnel credentials). */
-    internal fun diagnostics(): String = "cameraId=$cameraId preview=${previewWidth}x$previewHeight frames=$framesSeen decoded=$decodedFrames open=${camera != null} found=${foundInvite != null} error=${cameraError.orEmpty()}"
+    internal fun diagnostics(): String = "cameraId=$cameraId preview=${previewWidth}x$previewHeight frames=$framesSeen decoded=$decodedFrames hits=$rawHits hard=$hardAttempts open=${camera != null} found=${foundInvite != null} error=${cameraError.orEmpty()}"
 
     companion object { private const val REQUEST_CAMERA = 71 }
 }

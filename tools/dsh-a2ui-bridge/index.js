@@ -19,6 +19,7 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import qrcode from './vendor/qrcode.mjs';
 
 const PLUGIN_NAME = 'dsh-shengtan-a2ui-bridge';
 const PROTOCOL = 'a2ui/1';
@@ -44,6 +45,7 @@ const DEFAULTS = Object.freeze({
   authToken: '',
   allowedHosts: [],
   allowedOrigins: [],
+  pairingConfigPath: '',
 });
 
 /** Cordis waits for required services before invoking apply. */
@@ -112,6 +114,7 @@ function normalizeConfig(raw) {
   const authToken = value('authToken');
   const allowedHostsRaw = value('allowedHosts');
   const allowedOriginsRaw = value('allowedOrigins');
+  const pairingConfigPath = value('pairingConfigPath');
 
   if (typeof host !== 'string' || host.trim() === '') {
     throw new TypeError(`${PLUGIN_NAME}: config.host must be a non-empty string`);
@@ -166,6 +169,9 @@ function normalizeConfig(raw) {
     throw new TypeError(`${PLUGIN_NAME}: config.allowedHosts is required when host is not loopback`);
   }
   const allowedOrigins = normalizeList(allowedOriginsRaw, 'allowedOrigins', /^https?:\/\/[A-Za-z0-9.\-\[\]:]{1,255}$/, 'http(s)://origin[:port]');
+  if (typeof pairingConfigPath !== 'string') {
+    throw new TypeError(`${PLUGIN_NAME}: config.pairingConfigPath must be a string`);
+  }
 
   const provider = raw.provider;
   const model = raw.model;
@@ -193,6 +199,7 @@ function normalizeConfig(raw) {
     allowedHosts,
     allowLoopbackHosts,
     allowedOrigins,
+    pairingConfigPath: pairingConfigPath.trim(),
     routeOverride: hasRouteOverride
       ? Object.freeze({
         provider: provider.trim(),
@@ -613,6 +620,182 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // DSH-side pairing UI support (GET /pairing/invite)
+  // -------------------------------------------------------------------------
+  function pairingCorsHeaders(req) {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (origin !== '' && config.allowedOrigins.includes(origin.toLowerCase())) {
+      return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
+    }
+    return {};
+  }
+
+  function pairingError(code, message, status = 503) {
+    return new BridgeError(status, code, message, status === 503 ? 'server_error' : 'invalid_request_error');
+  }
+
+  function requirePairingText(cfg, key, { min = 1, max = 512, pattern = null } = {}) {
+    const value = cfg[key];
+    if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max
+      || (pattern !== null && !pattern.test(value.trim()))) {
+      throw pairingError('pairing_config_invalid', `配对配置无效：${key}`);
+    }
+    return value.trim();
+  }
+
+  function requirePairingInt(cfg, key, min, max, fallback) {
+    const value = cfg[key] === undefined ? fallback : cfg[key];
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw pairingError('pairing_config_invalid', `配对配置无效：${key}`);
+    }
+    return value;
+  }
+
+  function loadPairingConfig() {
+    if (config.authToken === '') {
+      throw pairingError('pairing_not_configured', '请先配置桥接 authToken；声谈配对使用它作为每设备 Bearer 凭据。');
+    }
+    if (config.pairingConfigPath === '') {
+      throw pairingError('pairing_not_configured', '尚未配置配对信息；请在插件配置中设置 pairingConfigPath。');
+    }
+    let raw;
+    try {
+      raw = readFileSync(config.pairingConfigPath, 'utf8');
+    } catch {
+      throw pairingError('pairing_not_configured', '读取配对配置失败；请检查 pairingConfigPath。');
+    }
+    let cfg;
+    try {
+      cfg = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    } catch {
+      throw pairingError('pairing_config_invalid', '配对配置不是有效的 JSON。');
+    }
+    if (!isRecord(cfg)) throw pairingError('pairing_config_invalid', '配对配置必须是 JSON 对象。');
+    const agentId = requirePairingText(cfg, 'agentId', { max: 64, pattern: /^[A-Za-z0-9._-]+$/ });
+    const name = requirePairingText(cfg, 'name', { max: 64 });
+    const serverName = requirePairingText(cfg, 'serverName', { max: 128, pattern: /^[A-Za-z0-9._-]+$/ });
+    const secretKey = requirePairingText(cfg, 'secretKey', { min: 16, max: 256 });
+    const bindPort = requirePairingInt(cfg, 'bindPort', 1024, 65535);
+    const fingerprint = requirePairingText(cfg, 'fingerprint', { min: 16, max: 128, pattern: /^[0-9A-Fa-f :\-]+$/ });
+    const frpsAddr = requirePairingText(cfg, 'frpsAddr', { max: 255, pattern: /^[A-Za-z0-9.:-]+$/ });
+    const frpsPort = requirePairingInt(cfg, 'frpsPort', 1, 65535);
+    const frpsToken = requirePairingText(cfg, 'frpsToken', { min: 8, max: 256 });
+    const apiBasePath = typeof cfg.apiBasePath === 'string' && cfg.apiBasePath.trim() !== '' ? cfg.apiBasePath.trim() : '/v1';
+    if (!apiBasePath.startsWith('/') || apiBasePath.length > 64) throw pairingError('pairing_config_invalid', '配对配置无效：apiBasePath');
+    const ttlSeconds = requirePairingInt(cfg, 'ttlSeconds', 60, 604800, 900);
+    const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const apiToken = config.authToken;
+    const fields = [
+      ['v', '1'],
+      ['agentId', agentId],
+      ['name', name],
+      ['serverName', serverName],
+      ['secretKey', secretKey],
+      ['bindPort', String(bindPort)],
+      ['fingerprint', fingerprint],
+      ['expiresAt', String(expiresAt)],
+      ['apiBasePath', apiBasePath],
+      ['frpsAddr', frpsAddr],
+      ['frpsPort', String(frpsPort)],
+      ['frpsToken', frpsToken],
+      ['apiToken', apiToken],
+    ];
+    const uri = 'f300://pair?' + fields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    return {
+      agentId, name, serverName, bindPort, apiBasePath,
+      frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds, uri,
+    };
+  }
+
+  function renderQrSvg(text) {
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    const margin = 4;
+    const scale = 8;
+    const size = (count + margin * 2) * scale;
+    let path = '';
+    for (let y = 0; y < count; y++) {
+      for (let x = 0; x < count; x++) {
+        if (qr.isDark(y, x)) path += `M${(x + margin) * scale} ${(y + margin) * scale}h${scale}v${scale}h-${scale}z`;
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path d="${path}" fill="#000000"/></svg>`;
+  }
+
+  function handlePairingInvite(req, res) {
+    const cors = pairingCorsHeaders(req);
+    try {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /pairing/invite.', 'invalid_request_error')), { Allow: 'GET', ...cors });
+        return;
+      }
+      const pairing = loadPairingConfig();
+      const svg = renderQrSvg(pairing.uri);
+      sendJson(res, 200, {
+        status: 'ok',
+        agentId: pairing.agentId,
+        name: pairing.name,
+        serverName: pairing.serverName,
+        bindPort: pairing.bindPort,
+        apiBasePath: pairing.apiBasePath,
+        frpsAddr: pairing.frpsAddr,
+        frpsPort: pairing.frpsPort,
+        fingerprint: pairing.fingerprint,
+        expiresAt: pairing.expiresAt,
+        ttlSeconds: pairing.ttlSeconds,
+        uriLength: pairing.uri.length,
+        pairingUri: pairing.uri,
+        qrDataUrl: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
+      }, cors);
+    } catch (error) {
+      const bridge = error instanceof BridgeError
+        ? error
+        : new BridgeError(500, 'pairing_failed', '配对邀请生成失败。', 'server_error');
+      if (bridge.status >= 500) logWarn(`pairing request failed code=${bridge.code}`);
+      sendJson(res, bridge.status, openAIError(bridge), cors);
+    }
+  }
+
+  // Same-origin route on the DSH WebServer for the DSH client UI. The browser cannot (and should
+  // not) call the bridge's private port directly: this route is served by DSH itself with
+  // `auth: 'required'`, so the normal DSH browser cookie/Peer policy applies and there is no CORS
+  // or CSP exception. Only GET is answered; secrets stay in the JSON/QR returned to the page.
+  function servePairingRoute(req, res) {
+    try {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', Allow: 'GET', 'Cache-Control': 'no-store', 'Content-Length': '0' });
+        res.end();
+        return;
+      }
+      const pairing = loadPairingConfig();
+      const svg = renderQrSvg(pairing.uri);
+      sendJson(res, 200, {
+        status: 'ok',
+        agentId: pairing.agentId,
+        name: pairing.name,
+        serverName: pairing.serverName,
+        bindPort: pairing.bindPort,
+        apiBasePath: pairing.apiBasePath,
+        frpsAddr: pairing.frpsAddr,
+        frpsPort: pairing.frpsPort,
+        fingerprint: pairing.fingerprint,
+        expiresAt: pairing.expiresAt,
+        ttlSeconds: pairing.ttlSeconds,
+        uriLength: pairing.uri.length,
+        qrDataUrl: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
+      });
+    } catch (error) {
+      const bridge = error instanceof BridgeError
+        ? error
+        : new BridgeError(500, 'pairing_failed', '配对邀请生成失败。', 'server_error');
+      if (bridge.status >= 500) logWarn(`pairing route failed code=${bridge.code}`);
+      sendJson(res, bridge.status, openAIError(bridge));
+    }
+  }
+
   async function runCompletion(prompt, entry, res) {
     const { selection } = resolveSelection();
     const sessionId = `session-${randomUUID()}`;
@@ -866,6 +1049,10 @@ export async function apply(ctx, rawConfig) {
         sendJson(res, 200, { object: 'list', data });
         return;
       }
+      if (pathname === '/pairing/invite') {
+        handlePairingInvite(req, res);
+        return;
+      }
       if (pathname === '/v1/chat/completions') {
         if (req.method !== 'POST') {
           sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use POST for /v1/chat/completions.', 'invalid_request_error')), { Allow: 'POST' });
@@ -977,6 +1164,21 @@ export async function apply(ctx, rawConfig) {
     closing = true;
     try { server.closeAllConnections?.(); server.close(); } catch { /* ignore */ }
     throw error;
+  }
+
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['webServer'], (scope) => {
+        scope.effect(() => scope.webServer.register({
+          kind: 'exact',
+          path: '/shengtan/pairing/invite',
+          auth: 'required',
+          handler: servePairingRoute,
+        }), `${PLUGIN_NAME}.pairing-route()`);
+      });
+    } catch (error) {
+      logWarn(`DSH same-origin pairing route unavailable (${safeErrorCode(error)})`);
+    }
   }
 
   const address = server.address();

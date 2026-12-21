@@ -4,8 +4,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { apply } from '../index.js';
 
@@ -529,6 +530,95 @@ await test('rejects weak authToken and non-loopback host without explicit allowe
   const exposed = makeHarness({ createAgent() { throw new Error('unused'); } });
   await assert.rejects(apply(exposed.ctx, { port, host: '0.0.0.0' }), /allowedHosts/);
   return { weakTokenRejected: true, nonLoopbackWithoutAllowedHostsRejected: true };
+});
+
+await test('pairing invite endpoint returns a dense QR only to the allowed DSH origin and loopback Host', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-pairing-'));
+  const pairingPath = path.join(dir, 'pairing.json');
+  await writeFile(pairingPath, JSON.stringify({
+    agentId: 'DSH-LOCAL',
+    name: 'DSH 桌面 Agent',
+    serverName: 'f300-dsh-local',
+    bindPort: 18102,
+    apiBasePath: '/v1',
+    frpsAddr: 'frps.example',
+    frpsPort: 50193,
+    frpsToken: 'frps-token-0123456789abcdef',
+    secretKey: 'stcp-secret-0123456789abcdef-0123456789',
+    fingerprint: '3A19AB44D9873BFD31E10F831DCBAF4A63C78E97FFD0E0B413B912AF6246B0A8',
+    ttlSeconds: 900,
+  }), 'utf8');
+  const token = 'f300-pairing-auth-token-0123456789abcdef';
+  const origin = 'http://127.0.0.1:61519';
+  const bridge = await startBridge({
+    config: { authToken: token, allowedOrigins: [origin], pairingConfigPath: pairingPath },
+    createAgent() { throw new Error('pairing must not create an agent'); },
+  });
+  try {
+    const before = Math.floor(Date.now() / 1000);
+    const allowed = await fetch(`${bridge.url}/pairing/invite`, { headers: { Origin: origin } });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers.get('access-control-allow-origin'), origin);
+    assert.match(allowed.headers.get('vary') ?? '', /Origin/i);
+    const invite = await allowed.json();
+    assert.equal(invite.agentId, 'DSH-LOCAL');
+    assert.equal(invite.name, 'DSH 桌面 Agent');
+    assert.equal(invite.serverName, 'f300-dsh-local');
+    assert.equal(invite.bindPort, 18102);
+    assert.equal(invite.apiBasePath, '/v1');
+    assert.equal(invite.fingerprint, '3A19AB44D9873BFD31E10F831DCBAF4A63C78E97FFD0E0B413B912AF6246B0A8');
+    assert.ok(invite.expiresAt >= before + 900 && invite.expiresAt <= before + 905, 'expiry must be issued afresh');
+    assert.ok(invite.uriLength > 400, `expected dense invite, got ${invite.uriLength}`);
+    assert.match(invite.qrDataUrl, /^data:image\/svg\+xml;base64,/);
+    const svg = Buffer.from(invite.qrDataUrl.split(',')[1], 'base64').toString('utf8');
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    assert.ok(svg.length > 2000, 'QR SVG must contain modules');
+    const uri = new URL(invite.pairingUri);
+    assert.equal(uri.protocol, 'f300:');
+    assert.equal(uri.hostname, 'pair');
+    const fields = uri.searchParams;
+    assert.equal(fields.get('v'), '1');
+    assert.equal(fields.get('agentId'), 'DSH-LOCAL');
+    assert.equal(fields.get('name'), 'DSH 桌面 Agent');
+    assert.equal(fields.get('serverName'), 'f300-dsh-local');
+    assert.equal(fields.get('secretKey'), 'stcp-secret-0123456789abcdef-0123456789');
+    assert.equal(fields.get('bindPort'), '18102');
+    assert.equal(fields.get('fingerprint'), '3A19AB44D9873BFD31E10F831DCBAF4A63C78E97FFD0E0B413B912AF6246B0A8');
+    assert.equal(fields.get('expiresAt'), String(invite.expiresAt));
+    assert.equal(fields.get('apiBasePath'), '/v1');
+    assert.equal(fields.get('frpsAddr'), 'frps.example');
+    assert.equal(fields.get('frpsPort'), '50193');
+    assert.equal(fields.get('frpsToken'), 'frps-token-0123456789abcdef');
+    assert.equal(fields.get('apiToken'), token);
+
+    const evilOrigin = await fetch(`${bridge.url}/pairing/invite`, { headers: { Origin: 'https://evil.example' } });
+    assert.equal(evilOrigin.status, 403);
+    assert.equal((await evilOrigin.json()).error.code, 'forbidden_origin');
+    const forgedHost = await rawGet(bridge.port, '/pairing/invite', { Host: 'evil.example:11435' });
+    assert.equal(forgedHost.status, 403);
+    assert.equal(forgedHost.json.error.code, 'forbidden_host');
+    assert.equal(bridge.state.creations.length, 0);
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { allowedOrigin: 200, evilOrigin: 403, forgedHost: 403, qrDataUrlPrefix: 'data:image/svg+xml;base64,', inviteUriLength: 438 };
+});
+
+await test('pairing invite reports not configured without exposing secrets', async () => {
+  const token = 'f300-pairing-auth-token-0123456789abcdef';
+  const bridge = await startBridge({
+    config: { authToken: token },
+    createAgent() { throw new Error('pairing must not create an agent'); },
+  });
+  try {
+    const response = await fetch(`${bridge.url}/pairing/invite`);
+    assert.equal(response.status, 503);
+    const body = await response.text();
+    assert.equal(JSON.parse(body).error.code, 'pairing_not_configured');
+    assert.ok(!body.includes(token));
+  } finally { await bridge.stop(); }
+  return { status: 503, code: 'pairing_not_configured', tokenLeaked: false };
 });
 
 // ---------------------------------------------------------------------------

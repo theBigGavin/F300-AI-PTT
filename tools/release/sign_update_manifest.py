@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Sign a ShengTan update manifest with the offline release private key.
+
+Canonical payload (UTF-8, fields separated by LF, no trailing newline):
+  f300-update-v1
+  <versionCode>
+  <versionName.strip()>
+  <apkUrl.strip()>
+  <sha256.strip().lower()>
+  <size>
+  <notes.strip()[:300]>
+
+This matches UpdateSigning.canonicalPayload in the Android app. The resulting manifest carries
+`signature` = base64(RSA PKCS#1 v1.5 SHA-256 of the canonical payload). Keep the private key
+offline; the committed example uses a placeholder host and is for format verification only.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import pathlib
+import subprocess
+import tempfile
+
+PREFIX = "f300-update-v1"
+
+
+def canonical_payload(fields: dict) -> bytes:
+    notes = str(fields.get("notes", "")).strip()[:300]
+    lines = [
+        PREFIX,
+        str(int(fields["versionCode"])),
+        str(fields["versionName"]).strip(),
+        str(fields["apkUrl"]).strip(),
+        str(fields["sha256"]).strip().lower(),
+        str(int(fields["size"])),
+        notes,
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--manifest", required=True, help="unsigned manifest JSON (signature field ignored)")
+    parser.add_argument("--key", required=True, help="RSA private key PEM exported offline from the release keystore")
+    parser.add_argument("--out", required=True, help="signed manifest JSON output")
+    parser.add_argument("--openssl", default="openssl", help="openssl executable (default: openssl on PATH)")
+    parser.add_argument("--public-key", help="optional public key PEM to self-verify the signature")
+    args = parser.parse_args()
+
+    source = json.loads(pathlib.Path(args.manifest).read_text(encoding="utf-8-sig"))
+    if not isinstance(source, dict):
+        raise SystemExit("manifest must be a JSON object")
+    source.pop("signature", None)
+    for key in ("versionCode", "versionName", "apkUrl", "sha256", "size"):
+        if key not in source:
+            raise SystemExit(f"missing manifest field: {key}")
+    payload = canonical_payload(source)
+    with tempfile.TemporaryDirectory(prefix="f300-sign-") as tmp:
+        tmpdir = pathlib.Path(tmp)
+        payload_path = tmpdir / "payload.bin"
+        sig_path = tmpdir / "signature.bin"
+        payload_path.write_bytes(payload)
+        result = subprocess.run(
+            [args.openssl, "dgst", "-sha256", "-sign", args.key, "-out", str(sig_path), str(payload_path)],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise SystemExit("openssl signing failed: " + (result.stderr.strip() or result.stdout.strip()))
+        signature = sig_path.read_bytes()
+        if args.public_key:
+            verified = subprocess.run(
+                [args.openssl, "dgst", "-sha256", "-verify", args.public_key, "-signature", str(sig_path), str(payload_path)],
+                capture_output=True, text=True,
+            )
+            if verified.returncode != 0:
+                raise SystemExit("public key self-verification failed: " + verified.stderr.strip())
+    source["signature"] = base64.b64encode(signature).decode("ascii")
+    out = pathlib.Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"signed manifest -> {out}")
+    print(f"canonical_payload_sha256={hashlib.sha256(payload).hexdigest()}")
+    print(f"signature_base64_len={len(source['signature'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

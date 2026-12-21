@@ -25,7 +25,14 @@ internal data class UpdateManifest(
 )
 
 internal object UpdateManifestParser {
-    fun parse(json: String, manifestUrl: String): UpdateManifest {
+    fun parse(
+        json: String,
+        manifestUrl: String,
+        publicKeyPem: String = UpdateSigning.RELEASE_PUBLIC_KEY_PEM,
+    ): UpdateManifest {
+        if (!UpdateSigning.isSecureHttpUrl(manifestUrl)) {
+            throw IOException("更新清单地址必须使用 HTTPS（仅本机回环测试允许 HTTP）")
+        }
         val root = try {
             JSONObject(json)
         } catch (error: Exception) {
@@ -42,13 +49,19 @@ internal object UpdateManifestParser {
         if (apk.isBlank()) throw IOException("更新清单缺少 apkUrl")
         if (!Regex("^[0-9a-f]{64}$").matches(sha256)) throw IOException("更新清单缺少有效的 SHA-256")
         if (size <= 0L) throw IOException("更新清单缺少有效的安装包大小")
+        val signature = root.optString("signature").trim()
+        if (signature.isEmpty()) throw IOException("更新清单缺少维护者签名")
+        if (!UpdateSigning.verify(versionCode, versionName, apk, sha256, size, notes, signature, publicKeyPem)) {
+            throw IOException("更新清单签名验证失败：内容可能被篡改或不是声谈官方发布")
+        }
         val resolved = try {
             URI(manifestUrl).resolve(apk).toString()
         } catch (error: Exception) {
             throw IOException("更新清单中的 apkUrl 无效")
         }
-        val scheme = try { URI(resolved).scheme?.lowercase() } catch (_: Exception) { null }
-        if (scheme != "http" && scheme != "https") throw IOException("更新包地址只支持 http 或 https")
+        if (!UpdateSigning.isSecureHttpUrl(resolved)) {
+            throw IOException("更新包地址必须使用 HTTPS（仅本机回环测试允许 HTTP）")
+        }
         return UpdateManifest(versionCode, versionName, resolved, sha256, size, notes)
     }
 }
@@ -79,7 +92,7 @@ internal class AppUpdater(private val context: Context, private val listener: Li
             return
         }
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            listener.onUpdateCheckFailed("更新地址必须以 http:// 或 https:// 开头")
+            listener.onUpdateCheckFailed("更新地址必须使用 HTTPS（本机回环测试可用 HTTP）")
             return
         }
         disconnectActive()

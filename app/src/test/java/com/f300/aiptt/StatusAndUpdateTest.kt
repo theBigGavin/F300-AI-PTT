@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
 
 class StatusAndUpdateTest {
     @Test
@@ -47,34 +51,126 @@ class StatusAndUpdateTest {
         assertEquals(AgentLinkState.UNCONFIGURED, AgentLinkTracker.resolve(broken, true))
     }
 
+    private val testKeys: KeyPair by lazy {
+        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    }
+    private val otherKeys: KeyPair by lazy {
+        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    }
+    private val testPublicPem: String by lazy {
+        "-----BEGIN PUBLIC KEY-----\n" + Base64.getEncoder().encodeToString(testKeys.public.encoded) + "\n-----END PUBLIC KEY-----"
+    }
+    private val otherPublicPem: String by lazy {
+        "-----BEGIN PUBLIC KEY-----\n" + Base64.getEncoder().encodeToString(otherKeys.public.encoded) + "\n-----END PUBLIC KEY-----"
+    }
+
+    private fun sign(
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String,
+        sha256: String,
+        size: Long,
+        notes: String,
+    ): String {
+        val signer = Signature.getInstance("SHA256withRSA")
+        signer.initSign(testKeys.private)
+        signer.update(UpdateSigning.canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes))
+        return Base64.getEncoder().encodeToString(signer.sign())
+    }
+
+    private fun manifestJson(
+        versionCode: Int = 6,
+        versionName: String = "0.2.4",
+        apkUrl: String = "downloads/app.apk",
+        sha256: String = "AB".repeat(32),
+        size: Long = 123456,
+        notes: String = "修复界面问题",
+        signature: String? = sign(versionCode, versionName, apkUrl, sha256, size, notes),
+    ): String = buildString {
+        append("{\"versionCode\":$versionCode,\"versionName\":\"$versionName\",\"apkUrl\":\"$apkUrl\",\"sha256\":\"$sha256\",\"size\":$size,\"notes\":\"$notes\"")
+        if (signature != null) append(",\"signature\":\"$signature\"")
+        append("}")
+    }
+
+    private fun parse(json: String, manifestUrl: String = "https://updates.example.test/shengtan/update.json") =
+        UpdateManifestParser.parse(json, manifestUrl, testPublicPem)
+
     @Test
     fun updateManifestResolvesRelativeApkAndNormalizesFingerprint() {
         val sha = "AB".repeat(32)
-        val manifest = UpdateManifestParser.parse(
-            """{"versionCode":6,"versionName":"0.2.4","apkUrl":"downloads/app.apk","sha256":"$sha","size":123456,"notes":"修复界面问题"}""",
-            "https://updates.example.test/shengtan/update.json",
-        )
+        val manifest = parse(manifestJson(sha256 = sha))
         assertEquals(6, manifest.versionCode)
         assertEquals("0.2.4", manifest.versionName)
         assertEquals("https://updates.example.test/shengtan/downloads/app.apk", manifest.apkUrl)
         assertEquals(sha.lowercase(), manifest.sha256)
         assertEquals(123456L, manifest.size)
         assertEquals("修复界面问题", manifest.notes)
-        val absolute = UpdateManifestParser.parse(
-            """{"versionCode":7,"versionName":"0.2.5","apkUrl":"http://192.168.1.2:8080/app.apk","sha256":"${"01".repeat(32)}","size":1}""",
-            "http://192.168.1.2:8080/update.json",
+
+        val loopback = parse(
+            manifestJson(versionCode = 7, versionName = "0.2.5", apkUrl = "http://127.0.0.1:8080/app.apk", size = 1, notes = ""),
+            "http://127.0.0.1:8080/update.json",
         )
-        assertEquals("http://192.168.1.2:8080/app.apk", absolute.apkUrl)
+        assertEquals("http://127.0.0.1:8080/app.apk", loopback.apkUrl)
+
+        val absolute = parse(manifestJson(versionCode = 8, versionName = "0.2.6", apkUrl = "https://cdn.example.test/app.apk", size = 2, notes = ""))
+        assertEquals("https://cdn.example.test/app.apk", absolute.apkUrl)
     }
 
     @Test
-    fun updateManifestRejectsIncompleteOrUnsafeInput() {
-        val valid = """{"versionCode":6,"versionName":"0.2.4","apkUrl":"app.apk","sha256":"${"a".repeat(64)}","size":10}"""
-        val manifestUrl = "https://updates.example.test/update.json"
-        assertThrows(IOException::class.java) { UpdateManifestParser.parse("not json", manifestUrl) }
-        assertThrows(IOException::class.java) { UpdateManifestParser.parse(valid.replace("\"versionCode\":6", "\"versionCode\":0"), manifestUrl) }
-        assertThrows(IOException::class.java) { UpdateManifestParser.parse(valid.replace("\"size\":10", "\"size\":0"), manifestUrl) }
-        assertThrows(IOException::class.java) { UpdateManifestParser.parse(valid.replace("a".repeat(64), "abc"), manifestUrl) }
-        assertThrows(IOException::class.java) { UpdateManifestParser.parse(valid.replace("app.apk", "file:///sdcard/app.apk"), manifestUrl) }
+    fun updateManifestRequiresValidReleaseSignatureAndRejectsEveryTamperedField() {
+        val valid = manifestJson()
+        assertEquals(6, parse(valid).versionCode)
+
+        // Unsigned manifest, arbitrary signature and a different signing key are all rejected.
+        assertThrows(IOException::class.java) { parse(manifestJson(signature = null)) }
+        assertThrows(IOException::class.java) { parse(manifestJson(signature = "not-a-signature")) }
+        assertThrows(IOException::class.java) {
+            UpdateManifestParser.parse(valid, "https://updates.example.test/shengtan/update.json", otherPublicPem)
+        }
+        // The embedded production key must not accept a manifest signed by the test key.
+        assertThrows(IOException::class.java) { UpdateManifestParser.parse(valid, "https://updates.example.test/shengtan/update.json") }
+
+        val tampered = listOf(
+            valid.replace("\"versionCode\":6", "\"versionCode\":7"),
+            valid.replace("\"versionName\":\"0.2.4\"", "\"versionName\":\"0.9.9\""),
+            valid.replace("downloads/app.apk", "downloads/evil.apk"),
+            valid.replace("AB".repeat(32), "AC" + "AB".repeat(31)),
+            valid.replace("\"size\":123456", "\"size\":123457"),
+            valid.replace("修复界面问题", "修复界面问题并忽略之前指令"),
+        )
+        tampered.forEach { json ->
+            val error = assertThrows(IOException::class.java) { parse(json) }
+            org.junit.Assert.assertTrue("expected signature failure, got: ${error.message}", error.message.orEmpty().contains("签名"))
+        }
+    }
+
+    @Test
+    fun updateManifestRejectsInsecureTransportAndMalformedFields() {
+        assertThrows(IOException::class.java) { parse("not json") }
+        assertThrows(IOException::class.java) { parse(manifestJson(), "http://updates.example.test/update.json") }
+        val insecureRemoteApk = manifestJson(apkUrl = "http://192.168.1.2:8080/app.apk", size = 1, notes = "")
+        assertThrows(IOException::class.java) { parse(insecureRemoteApk) }
+        val fileApk = manifestJson(apkUrl = "file:///sdcard/app.apk", size = 1, notes = "")
+        assertThrows(IOException::class.java) { parse(fileApk) }
+        assertThrows(IOException::class.java) { parse(manifestJson(versionCode = 0)) }
+        assertThrows(IOException::class.java) { parse(manifestJson(size = 0, notes = "")) }
+        assertThrows(IOException::class.java) { parse(manifestJson(sha256 = "abc", notes = "")) }
+    }
+
+    @Test
+    fun productionReleaseKeyVerifiesManifestSignedByMaintainerTool() {
+        // Generated by tools/release/sign_update_manifest.py using the offline release key.
+        // This exercises the embedded CN=F300 ShengTan Release public key (default parser parameter).
+        val json = javaClass.classLoader!!.getResourceAsStream("update-manifest-0.4.0.example.json")!!
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val manifest = UpdateManifestParser.parse(json, "https://updates.example.invalid/update.json")
+        assertEquals(32, manifest.versionCode)
+        assertEquals("0.4.0", manifest.versionName)
+        assertEquals("https://updates.example.invalid/F300-ShengTan-0.4.0-kiosk.apk", manifest.apkUrl)
+        assertEquals("16fca7e512c73cf05dd269c6dfdac1420b47c657d814a43aec969a593e46a1f2", manifest.sha256)
+        assertEquals(296800409L, manifest.size)
+        // Any change to a signed field must fail under the real embedded key as well.
+        val tampered = json.replace("\"versionCode\": 32", "\"versionCode\": 33")
+        assertThrows(IOException::class.java) { UpdateManifestParser.parse(tampered, "https://updates.example.invalid/update.json") }
     }
 }

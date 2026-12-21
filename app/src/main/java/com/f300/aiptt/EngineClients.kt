@@ -162,7 +162,7 @@ class TtsClient(context: Context) : ServiceConnection {
         text: String,
         speed: Float,
         isActive: () -> Boolean,
-        timeoutMs: Long = 180_000,
+        timeoutMs: Long = TtsTimeout.forText(text),
         onChunk: (FloatArray) -> Unit,
     ) = generateMixed(
         text, speed, isActive, timeoutMs, onChunk,
@@ -178,7 +178,7 @@ class TtsClient(context: Context) : ServiceConnection {
         text: String,
         speed: Float,
         isActive: () -> Boolean,
-        timeoutMs: Long = 180_000,
+        timeoutMs: Long = TtsTimeout.forText(text),
         onChunk: (FloatArray) -> Unit,
         onPcm16: (ShortArray) -> Unit,
     ) {

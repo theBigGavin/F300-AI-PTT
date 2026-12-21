@@ -1,5 +1,7 @@
 # Agent 配对邀请签发（Agent 侧）
 
+> **DSH 用户无需本工具**：`dsh-shengtan-a2ui-bridge` v1.1.0 已在 DSH 内提供「声谈配对」按钮与居中模态二维码（Host 端从 `pairingConfigPath` 读取同一份私有配置）。本脚本保留给非 DSH 的 Agent、离线预生成二维码/邀请文件或排查问题。
+
 `issue_invite.py` 在 Agent 主机上生成：
 
 - `f300://pair?...` 一次性配对 URI（含 frps 入口/凭据、stcp secretKey、每设备 `apiToken`、绑定端口、指纹、过期时间）；

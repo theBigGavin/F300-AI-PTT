@@ -15,6 +15,11 @@
 - **Agent 邀请与 Bearer 贯通**：`f300://pair?...` 新增必填 `apiToken`（>=24 字符）；`AgentRegistry` 持久化并传给 `OpenAiClient` 作为 `Authorization: Bearer`。新增 `tools/agent-pairing/issue_invite.py`（从私有 JSON 读取密钥；生成邀请 URI、QR PNG/SVG、Agent 侧 frpc stcp proxy 配置与无密钥摘要）和 `deploy/frp/agent-invite.example.json`。本机已生成 DSH 邀请并启动 Agent 侧 frpc proxy `f300-dsh-local`；已通过公网 frps 的 stcp visitor 验证：无 token/错 token 401、有效 token 200（真实模型 `VoiceReply`，2.19 s）、伪造 Host 403、浏览器 Origin 403。
 - **Agent 配置 Keystore 加密**：新增 `AgentVault`（AndroidKeyStore AES-256-GCM，随机 IV）；`TeAgentRuntime` 的 `agents.xml` 改为只写 `state_enc` 密文，不再写 `state_json` 明文。首次加载旧版 `state_json` 自动迁移为密文并删除明文；解密失败（如跨设备恢复备份）安全回退为空 registry，需重新配对。真机验证：旧 867 B `state_json` 迁移为 809 B `state_enc`，`agents.xml` 不含 frpsToken/secretKey/apiToken/bridge token 明文，绑定与隧道继续正常；`AgentVaultInstrumentedTest` 在 release 目标 OK。
 - **密集 QR 解码验证**：当前 438 字符邀请为 QR v16（81 模块）；JVM 测试在 640×480 NV21 帧中仅放 300px QR、旋转 90°/270°、生产参数 `tryHarder=false` 下仍可解码（合成清晰图；真实摄像头对焦/反光/距离仍需真机实测）。
+- **DSH 内「声谈配对」UI（v1.1.0）**：插件从 Host-only 升级为 Host + Web Client bundle。对话输入区下方新增「声谈配对」入口，点击后在 DSH 应用根覆盖层 `shell.overlay` 显示**居中模态对话框**：实时 QR（qrcode-generator 2.0.4，MIT，vendored）、Agent 名/ID/端口、有效期倒计时、安全指纹、刷新、关闭/完成；支持 Esc/遮罩关闭、Tab 焦点循环、打开时焦点移入、关闭后焦点返回、背景滚动锁定。Host 端在 DSH WebServer 注册同源鉴权路由 `GET /shengtan/pairing/invite`（`auth: required`，沿用 DSH 浏览器会话），Client 不再跨域访问桥端口，无需放宽 CORS/CSP。桥自带 `GET /pairing/invite` 仍供本机工具/测试；新增 `pairingConfigPath` 配置。修复了首版两个 UI 问题：① 弹窗误渲染在 composer dock 内，受宿主 transform/clip 影响跑到右下角且超出窗口；② 「完成」主按钮误用 `--dsw-alias-brand-primary` token 导致白底白字。现主按钮固定品牌橙，实测模态 bounds `[669,342,645,1067]` 居中于 1982×1752 DSH 窗口。
+- **扫码预览比例修复**：原 SurfaceView 为约 448×248dp 横向条，竖屏预览被压扁；现改用 4:3 `960×720` 预览 + 居中 `300×400dp` 竖屏 3:4 视口、240dp 方形取景框；快路径单次解码原始亮度面（ZXing 自行处理 90° 旋转），每 3 次尝试做一次 `tryHarder=true + 旋转` 回退，并记录 `F300Scan` 预览尺寸/attempts/hits/ms。真机日志 `preview=960x720 orientation=90`。
+- **真实摄像头扫码 + 正式对话已通过**：用户用 F300 对准 DSH 弹窗二维码完成候选→指纹确认→绑定；`agents.xml`/`frpc.toml` mtime 18:17，DSH 新会话 18:17:58、18:18:24。随后在 release-signed 正式 App 中用语音提出两条真实问题（“你好”“你会什么技能”），DSH 返回 39 字/372 字真实回复；原生 A2UI 卡片渲染并自动播放，`Remote TTS reply finished`：短回复 chunks=6（约 10 s）、长回复 chunks=62（约 77 s，全程 18:17:59–18:19:41 约 102 s），TTS 回 IDLE。
+- **更新清单签名 + HTTPS（P1-2 安全）**：`UpdateSigning` 内置发布公钥（CN=F300 ShengTan Release，RSA-2048）；更新清单新增必需 `signature`（base64 RSA PKCS#1 v1.5 SHA-256），签名覆盖规范载荷 `f300-update-v1\nversionCode\nversionName\napkUrl\nsha256\nsize\nnotes`；未签名、错误密钥、任何字段篡改均拒绝。清单 URL 与解析后的 APK URL 必须 HTTPS，仅 `127.0.0.1`/`localhost`/`[::1]` 允许 HTTP。新增 `tools/release/sign_update_manifest.py`、README 与用真实发布密钥签名的示例 `deploy/update/update-manifest-0.4.0.example.json`；JVM 用内置生产公钥验证该示例。下载后的 size/sha256/包名/versionCode 校验保留。**未部署真实 HTTPS 更新源，OTA 端到端未测。**
+- **TTS 长回复超时策略**：`TtsTimeout.forText` 短回复保持 180 s 下限，按 `90 s + 350 ms/字符` 增长，上限 900 s（2038 字样本为 803 s，替代固定 180 s 截断）；`SpeechPlayer` 与 `TtsClient` 默认使用该策略。真实 372 字长回复约 102 s 完整播放结束。
 - **历史集成入库**：TE 原生 UI、A2UI 渲染器、Camera1+ZXing、内嵌 ARMv7 frpc、DSH a2ui/1 Host 桥、Piper streaming 候选（默认 OFF）及证据已提交到 `origin/main`。
 
 ### 构建/发布
@@ -30,10 +35,10 @@
 
 | 产物 | 大小 | SHA-256 | 签名/调试 |
 |---|---:|---|---|
-| `F300-ShengTan-0.4.0-kiosk.apk` | 283.05 MB | `16fca7e512c73cf05dd269c6dfdac1420b47c657d814a43aec969a593e46a1f2` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-standalone.apk` | 283.05 MB | `3cb9765ce581116f650168599459f897018e59abb523d0a2c58abb7696bd5598` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-release.apk` | 283.05 MB | `5e3ce1e131741ec79f3a70fb21d3425421990cc917d43b0a19f57992b730dc48` | Release / 不可调试 |
-| `F300-ShengTan-0.4.0-debug.apk` | 426.72 MB | `32ebd68e7373e30fda50271aed1fa24b7a65f904ecc962ff8584ab596e4523e5` | Android Debug / 可调试 |
+| `F300-ShengTan-0.4.0-kiosk.apk` | 283.05 MB | `e354a8a911cd1cd1f7a5df0602b826056079e17a87ff66de709b2a4faacf1efc` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-standalone.apk` | 283.05 MB | `8e8fe601b59c97031b1b895c39e61d17e42d3790349fc225fa7d50542d40b316` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-release.apk` | 283.05 MB | `662c91999db9bfffb2b55a2bee3ed7b0ad295d46683ee654635c0ce1df2c6bba` | Release / 不可调试 |
+| `F300-ShengTan-0.4.0-debug.apk` | 426.73 MB | `1f729b2ab9501950dc6d64406a493068640179b0f305d0a9083b6dd97dc9afe5` | Android Debug / 可调试 |
 | `F300-ShengTan-0.4.0-debug-androidTest.apk` | 0.97 MB | `40c18666eb7638256895e88e8b73782ffb50fa70692e0975f7f5625e08fdd748` | Android Debug |
 | `F300-ShengTan-0.4.0-release-androidTest.apk` | 0.98 MB | `1abd9ecaeefe0e5b9f54456b2619a6a25aa811febaf6352ea27c56cfde5941dc` | Release（用于 release 目标 instrumentation） |
 
@@ -41,8 +46,8 @@
 
 ## 3. 已执行验证
 
-- `gradlew testDebugUnitTest` / `testKioskUnitTest`：**29 suites / 115 tests / 0 failures / 0 skipped**（新增 Python 邀请生成器兼容性与密集 QR v16 解码测试）。
-- `tools/dsh-a2ui-bridge/scripts/bridge-unit.mjs`：**10/10 passed**（新增 Host/Origin/Bearer/弱 token/非回环配置测试；证据 `test-evidence/bridge-unit-results.json`）。
+- `gradlew testDebugUnitTest` / `testKioskUnitTest`：**30 suites / 120 tests / 0 failures / 0 skipped**（新增更新清单验签/篡改/HTTPS/生产公钥示例、TTS 超时策略、ZXing 旋转快路径、邀请生成器兼容与密集 QR 用例）。
+- `tools/dsh-a2ui-bridge/scripts/bridge-unit.mjs`：**12/12 passed**（Host/Origin/Bearer/弱 token/非回环配置 + 配对邀请端点允许/拒绝 Origin、Host、QR SVG、字段、未配置 503；证据 `test-evidence/bridge-unit-results.json`）。
 - `gradlew assembleDebug assembleRelease assembleKiosk assembleStandalone assembleDebugAndroidTest`：成功（release 变体 lintVital 通过）。
 - 签名：`apksigner verify --print-certs` 确认 `kiosk`/`standalone`/`release` 均由 `CN=F300 ShengTan Release` 签名；`aapt dump badging` 确认三者无 `application-debuggable`；`debug` 仍为 `CN=Android Debug` 且可调试。
 - 包内容（ZIP 检查）：`kiosk`/`standalone` 不含 `model-steps-3.onnx`、`vocos-16khz-univ.onnx`、`lexicon-en-us.matcha.txt`、`tts-piper-streaming-a12`、`libpiper_streaming_jni.so`；包含 `model-steps-2-int8.onnx`、`vocos-16khz-univ-int8.onnx`。`debug` 包含基准/候选资产。
@@ -59,15 +64,16 @@
     - E2E 后设备保留绑定 `DSH-LOCAL`、恢复 `kiosk_enabled=true`、Kiosk `LOCKED`、Device Owner 保留；主界面当前显示用户消息、A2UI `VoiceReply` 卡（“F300真机Agent链路测试通过。”）、`● DSH 桌面 Agent DSH-LOCAL ▾`；内置 frpc 进程 `no_backup/frp/frpc` 运行，`127.0.0.1:18102` 在设备上 LISTEN；临时外部 `e2e-invite.txt` 已删除。截图：`verification/audit-2026-12-21/round4-main-dsh.png`。
   - 注意：release 构建不可 `run-as`；以上 release 验证通过 release-signed instrumentation、UI 自动化、logcat、root 文件检查与 APK 哈希完成。Round 4 结束时设备安装的 release kiosk 哈希已核对为 `aec92d6d…b1c2c1fa`，与当时 dist kiosk 一致；Round 5 升级后的哈希见下条。
   - Round 5 更新（Keystore vault）：同一 release 密钥 `adb install -r` 原地升级（`lastUpdateTime=2026-12-21 17:31:34`），base.apk 拉回 SHA-256 `16fca7e5…e46a1f2` 与当前 dist kiosk 一致；Kiosk `LOCKED`、Device Owner、DSH-LOCAL 绑定、frpc visitor、三进程均保留；主界面仍显示真实 A2UI 回复卡。`agents.xml` 从 867 B `state_json` 迁移为 809 B `state_enc`，raw 文件中 frpsToken/secretKey/apiToken/bridge token 明文均为 `False`。`AgentVaultInstrumentedTest` 在 release-signed 目标 **OK (1 test)**，4.22 s（测试使用独立 `agents_vault_test` prefs 与测试别名，不触碰真实绑定；AES-GCM 往返、迁移、密文不含明文、密文 >80 字符均通过）。升级后 `TtsCancellationInstrumentedTest` / `TeAgentE2EInstrumentedTest` 未重复运行（改动仅在 Agent 持久化层；绑定恢复、frpc 连接、UI 卡与隧道运行已实测）。
+  - Round 6–8 更新（updater 验签 / TTS 超时 / DSH 配对 UI / 扫码比例 / 真实扫码对话）：同一 release 密钥 `adb install -r` 升级至 `lastUpdateTime=2026-12-21 18:15:52`；设备 base.apk 拉回 SHA-256 `e354a8a9…4cf1efc` 与当前 dist kiosk 一致；Kiosk `LOCKED`、Device Owner、DSH-LOCAL 绑定（`agents.xml` 仍仅 `state_enc`）、三进程与 frpc visitor 保留。DSH 侧 `dsh-shengtan-a2ui-bridge` v1.1.0：bridge **12/12**、JVM **30/120**；DSH 模态实测居中、QR 图片加载成功、指纹 `3A19 AB44 D987 3BFD`、有效期约 6 天 23 小时。真实用户测试见上文本版内容；证据 `round8-main-dsh-reply.{xml,png}`、`.cache/conversation-r8.xml`（本地）。
 
 ## 4. 仍未解决（不能称生产就绪）
 
-- **安全**：二维码仍携带长期共享 `frpsToken`+`secretKey` 与 `apiToken`（短 TTL 仅限制扫码，扫码后长期有效；无一次性兑换/nonce/签名/撤销）；frpc 仍仅 `transport.tls.enable=true`、无受信 CA/证书钉扎（实测公网 frps 使用自签且无 SAN 的随机证书，无法直接通过标准校验，需要 frps 侧换稳定证书/私有 CA）；`agents.xml` 已由 Keystore AES-GCM 加密，但运行中的 `no_backup/frp/frpc.toml` 仍为明文（0600，停止/重载时删除）、`conversation.xml` 与 DSH 会话日志仍明文；DSH 桥已支持可选 Bearer + Host/Origin 防护，但桥本身仍无 TLS；`config.json` 首次外部导入窗口仍在（导入后私有化）；Kiosk 退出无鉴权；生产签名密钥保管仍为本地文件。
-- **Agent 链路**：Agent 侧邀请生成器与 frpc proxy 配置已提供，公网 stcp→DSH→A2UI→TTS→重播已在 release 构建通过（但邀请通过 staged 文件绑定，**真实摄像头扫码→确认仍未验证**；已补合成 VGA 帧下 v16 密集 QR 解码测试）；DSH 单轮、丢 systemPrompt、仅 `VoiceReply`；客户端 60s vs 桥 120s 超时错配；A2UI 跨轮 update/delete、ChoicePicker/Button 等仍待修；`apiToken` 当前是静态长期 token（需一次性/可撤销）。
-- **体验/可靠性**：180s 整请求超时截断长文；filler/pacing 仅纯中文且无开关/无测试；冷启动 37.7s 且预热期徽标 IDLE；触控目标/对比度/TalkBack/大字体/长草稿；发送中无反馈、播报中发送丢新回复语音；生产路径无热保护；能效/全应用长稳/目标 F300 品牌整机验证缺失。
-- **工程**：release-signed kiosk 已通过 TTS 取消回归 2/2 与 Agent E2E 1/1，但 `standalone`/`release` 尚未单独真机回归；ASR/麦克风/扫码/重启/长稳未在 release 构建完整验收；旧 `MainActivityInstrumentedTest`/`KioskInstrumentedTest` 仍针对旧 UI；CI/干净克隆可复现构建仍缺；第三方许可/README 仍有历史残留待清理。
+- **安全**：二维码仍携带长期共享 `frpsToken`+`secretKey` 与 `apiToken`（短 TTL 仅限制二维码，扫码后长期有效；无一次性兑换/nonce/签名/撤销）；frpc 仍仅 `transport.tls.enable=true`、无受信 CA/证书钉扎（实测公网 frps 使用自签且无 SAN 的随机证书，无法直接通过标准校验，需要 frps 侧换稳定证书/私有 CA）；`agents.xml` 已由 Keystore AES-GCM 加密，但运行中的 `no_backup/frp/frpc.toml` 仍为明文（0600，停止/重载时删除）、`conversation.xml` 与 DSH 会话日志仍明文；DSH 桥已支持可选 Bearer + Host/Origin 防护，但桥本身仍无 TLS；DSH 配对 UI 的 `pairingConfigPath` 仍需运维在 profile 中配置，尚无 DSH 内置的凭据输入/轮换向导；`config.json` 首次外部导入窗口仍在（导入后私有化）；Kiosk 退出无鉴权；生产签名密钥保管仍为本地文件；更新清单签名/HTTPS 已实现但无真实 HTTPS 更新源/OTA 端到端验证，旧版 App 不验签。
+- **Agent 链路**：真实摄像头扫码→确认→正式 App 对话→A2UI→自动 TTS 已通过（用户用 DSH 弹窗二维码实测；`chunks=62` 长回复完整播完）；staged 邀请→frpc→DSH→TTS→重播 E2E 仍保留为自动化回归。DSH 单轮、丢 systemPrompt、仅 `VoiceReply`；客户端 60s vs 桥 120s 超时错配仍存（本轮只把 TTS 自身超时改为按长度扩展）；A2UI 跨轮 update/delete、ChoicePicker/Button、`playing/duration` 写回仍待修；`apiToken` 当前是静态长期 token（需一次性/可撤销/轮换）。
+- **体验/可靠性**：TTS 180 s 截断已改为长度自适应（上限 900 s；真实 372 字 102 s 完成），但 >900 s 超长文本/卡死仍会超时；filler/pacing 仅纯中文且无开关/无测试；冷启动约 38 s 且预热期徽标 IDLE；触控目标/对比度/TalkBack/大字体/长草稿；发送中无反馈、播报中发送丢新回复语音；生产路径无热保护；能效/全应用长稳/目标 F300 品牌整机验证缺失；长回复（372 字）TTS 全程约 102 s，实时感仍需评估。
+- **工程**：release-signed kiosk 已通过 TTS 取消回归 2/2、AgentVault 1/1、Agent E2E 1/1 与真实扫码对话；`standalone`/`release` 尚未单独真机回归；ASR/实体麦克风、重启/长稳、Kiosk 退出/设置全路径未完整验收；旧 `MainActivityInstrumentedTest`/`KioskInstrumentedTest` 仍针对旧 UI；CI/干净克隆可复现构建仍缺；第三方许可/README 仍有历史残留待清理（qrcode-generator MIT 已 vendored 到插件并保留版权头）。
 
 ## 5. 升级/部署注意
 
 - debug 签名设备不能直接覆盖安装 release 签名包；需卸载旧包（会清除 config、agents、conversation、Kiosk 偏好与 Device Owner），重新安装并重新 provision Device Owner/Kiosk。本次迁移已按此路径在测试机完成，应用数据/DO XML 备份位于本地 `.cache/device-backup-0.4.0-debug/`。
-- 设备当前已是 **release 签名 kiosk 0.4.0**，并已绑定 `DSH-LOCAL`；若要对 release 目标做仪器测试，用 release 密钥重签 `app-debug-androidTest.apk` 后安装（本次已用 `.cache/app-release-androidTest.apk` 验证）。若要回到 debug 包，需卸载重装并重建 Device Owner。发布签名包上的 ASR/麦克风/扫码仍待后续轮次验收；`dist/F300-ShengTan-0.4.0/` 目前仍是内部候选产物，不应发放给真实用户。
+- 设备当前已是 **release 签名 kiosk 0.4.0**（`lastUpdateTime=2026-12-21 18:15:52`，kiosk SHA-256 `e354a8a9…4cf1efc`），并已绑定 `DSH-LOCAL`；若要对 release 目标做仪器测试，用 release 密钥重签 `app-debug-androidTest.apk` 后安装（本次已用 `.cache/app-release-androidTest.apk` 验证）。若要回到 debug 包，需卸载重装并重建 Device Owner。真实扫码对话已验收；ASR/实体麦克风/重启/长稳等仍待后续轮次验收；`dist/F300-ShengTan-0.4.0/` 目前仍是内部候选产物，不应发放给真实用户。

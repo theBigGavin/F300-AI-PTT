@@ -162,7 +162,7 @@ def main() -> int:
     now = int(time.time()) if args.now is None else args.now
     cfg_path = Path(args.config)
     try:
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
     except Exception as error:  # noqa: BLE001
         fail(f"cannot read config JSON: {error}")
     if not isinstance(cfg, dict):
