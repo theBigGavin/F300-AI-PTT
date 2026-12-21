@@ -1,6 +1,6 @@
 {
   "name": "dsh-shengtan-a2ui-bridge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Local OpenAI-compatible bridge that runs a real DeepSeek Harness Host Agent session per chat request and returns its final reply as a Shengtan a2ui/1 VoiceReply envelope.",
   "type": "module",

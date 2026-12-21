@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useRef } = React;
 
     const PAIRING_URL = '/shengtan/pairing/invite';
+    const SETUP_URL = '/shengtan/pairing/setup';
     const C = {
       text: 'var(--dsw-alias-label-primary, CanvasText)',
       muted: 'var(--dsw-alias-label-secondary, GrayText)',
@@ -116,6 +117,16 @@ window.__ModuleLoader__.load({
         minHeight: '38px', padding: '7px 16px', cursor: 'pointer', font: 'inherit', fontSize: '13px',
       },
       error: { margin: '10px 0', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(220,80,80,.55)', fontSize: '13px', lineHeight: 1.55 },
+      form: { display: 'grid', gap: '10px', marginTop: '14px' },
+      field: { display: 'grid', gap: '4px' },
+      fieldLabel: { fontSize: '12px', fontWeight: 600, lineHeight: 1.4 },
+      fieldHint: { fontSize: '11px', lineHeight: 1.45, color: C.muted },
+      input: {
+        width: '100%', boxSizing: 'border-box', minHeight: '40px', padding: '8px 10px',
+        borderRadius: '8px', border: `1px solid ${C.border}`, background: C.inset, color: C.text,
+        font: 'inherit', fontSize: '14px',
+      },
+      row2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' },
     };
 
     function QrIcon() {
@@ -136,6 +147,13 @@ window.__ModuleLoader__.load({
       const [data, setData] = useState(null);
       const [error, setError] = useState('');
       const [loading, setLoading] = useState(false);
+      const [setupOpen, setSetupOpen] = useState(false);
+      const [setupBusy, setSetupBusy] = useState(false);
+      const [setupError, setSetupError] = useState('');
+      const [setup, setSetup] = useState({
+        agentId: 'DSH-LOCAL', name: 'DSH 桌面 Agent', serverName: '',
+        frpsAddr: '', frpsPort: '7000', frpsToken: '', bindPort: '18102',
+      });
       const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
       const requestRef = useRef(0);
       const abortRef = useRef(null);
@@ -164,8 +182,13 @@ window.__ModuleLoader__.load({
             const message = body && body.error && body.error.message ? body.error.message : `配对路由返回 HTTP ${response.status}`;
             setData(null);
             setError(message);
+            // A fresh install without a pairing file goes straight to the setup form; other
+            // errors (bad file, frps down) keep the error box and offer "重新配置".
+            setSetupOpen(Boolean(body && body.error && body.error.code === 'pairing_not_configured'));
           } else {
             setData(body);
+            setSetupOpen(false);
+            setSetupError('');
             setNow(Math.floor(Date.now() / 1000));
           }
         } catch (err) {
@@ -178,6 +201,43 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
+      const updateSetup = useCallback((key) => (event) => {
+        const value = event && event.target ? event.target.value : '';
+        setSetup((previous) => ({ ...previous, [key]: value }));
+      }, []);
+
+      const submitSetup = useCallback(async (event) => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        if (setupBusy) return;
+        setSetupBusy(true);
+        setSetupError('');
+        try {
+          const response = await fetch(SETUP_URL, {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agentId: setup.agentId.trim(), name: setup.name.trim(), serverName: setup.serverName.trim(),
+              frpsAddr: setup.frpsAddr.trim(), frpsPort: Number(setup.frpsPort), frpsToken: setup.frpsToken,
+              bindPort: Number(setup.bindPort),
+            }),
+          });
+          let body = null;
+          try { body = await response.json(); } catch (_) { body = null; }
+          if (!response.ok || !body || body.status !== 'ok') {
+            const message = body && body.error && body.error.message ? body.error.message : `保存配对设置失败（HTTP ${response.status}）`;
+            setSetupError(message);
+            return;
+          }
+          setSetupOpen(false);
+          setSetup((previous) => ({ ...previous, frpsToken: '' }));
+          await load();
+        } catch (err) {
+          setSetupError('无法保存配对设置。请确认 dsh-shengtan-a2ui-bridge 插件已启用，并检查 frps 地址/端口与网络。');
+        } finally {
+          setSetupBusy(false);
+        }
+      }, [setup, setupBusy, load]);
+
       const close = useCallback(() => {
         abortRef.current?.abort?.();
         requestRef.current += 1;
@@ -189,6 +249,8 @@ window.__ModuleLoader__.load({
           previousFocusRef.current = document.activeElement;
           setData(null);
           setError('');
+          setSetupError('');
+          setSetupOpen(false);
           load();
         } else {
           abortRef.current?.abort?.();
@@ -217,7 +279,7 @@ window.__ModuleLoader__.load({
             return;
           }
           if (event.key === 'Tab' && cardRef.current) {
-            const focusables = [...cardRef.current.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')];
+            const focusables = [...cardRef.current.querySelectorAll('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')];
             if (focusables.length === 0) return;
             const first = focusables[0];
             const last = focusables[focusables.length - 1];
@@ -246,6 +308,17 @@ window.__ModuleLoader__.load({
 
       const remaining = data && data.expiresAt ? data.expiresAt - now : 0;
       const expired = data && data.expiresAt ? remaining <= 0 : false;
+      const showSetup = setupOpen && !data;
+      const field = (id, label, key, options = {}) => h('label', { style: styles.field, htmlFor: `shengtan-setup-${id}` },
+        h('span', { style: styles.fieldLabel }, label),
+        h('input', {
+          id: `shengtan-setup-${id}`, type: options.type || 'text', inputMode: options.inputMode,
+          value: setup[key], onChange: updateSetup(key), placeholder: options.placeholder || '',
+          autoComplete: options.autoComplete || 'off', spellCheck: false, required: Boolean(options.required),
+          style: styles.input, 'data-testid': `shengtan-setup-${id}`, 'aria-describedby': options.hint ? `shengtan-setup-${id}-hint` : undefined,
+        }),
+        options.hint ? h('span', { id: `shengtan-setup-${id}-hint`, style: styles.fieldHint }, options.hint) : null,
+      );
 
       return h('div', {
         style: styles.backdrop, role: 'presentation', 'data-testid': 'shengtan-pairing-backdrop',
@@ -262,10 +335,31 @@ window.__ModuleLoader__.load({
         ),
         h('button', { ref: closeRef, type: 'button', style: styles.close, onClick: close, 'aria-label': '关闭配对弹窗' }, '关闭'),
       ),
-      loading && !data ? h('p', { style: { ...styles.sub, marginTop: '18px' }, role: 'status' }, '正在生成配对二维码…') : null,
-      error ? h('div', { style: styles.error, role: 'alert' },
+      loading && !data && !showSetup ? h('p', { style: { ...styles.sub, marginTop: '18px' }, role: 'status' }, '正在生成配对二维码…') : null,
+      error && !showSetup ? h('div', { style: styles.error, role: 'alert', 'data-testid': 'shengtan-pairing-error' },
         h('div', { style: { fontWeight: 700, marginBottom: '4px' } }, '暂时无法显示二维码'),
         h('div', null, error),
+      ) : null,
+      showSetup ? h('form', { style: styles.form, onSubmit: submitSetup, noValidate: true, 'data-testid': 'shengtan-pairing-setup-form' },
+        h('p', { style: { ...styles.sub, margin: '0' } }, '首次使用：填写本机 Agent 与 frps 连接信息，保存后自动生成配对二维码。'),
+        field('name', 'Agent 名称 *', 'name', { required: true, placeholder: '例如：DSH 桌面 Agent' }),
+        field('agent-id', 'Agent ID *', 'agentId', { required: true, placeholder: '例如：DSH-LOCAL', hint: '显示在声谈 Agents 页，仅字母、数字、点、短横线、下划线，最长 64 字符。' }),
+        field('server-name', 'frpc 代理名（可选）', 'serverName', { placeholder: '默认同 Agent ID 小写', hint: '必须与 Agent 侧 frpc 配置中的代理名一致。' }),
+        h('div', { style: styles.row2 },
+          field('frps-addr', 'frps 地址 *', 'frpsAddr', { required: true, placeholder: '域名或 IP' }),
+          field('frps-port', 'frps 端口 *', 'frpsPort', { required: true, inputMode: 'numeric', placeholder: '7000' }),
+        ),
+        field('frps-token', 'frps 登录 token *', 'frpsToken', { required: true, type: 'password', autoComplete: 'new-password', placeholder: '与 frps 配置一致' }),
+        field('bind-port', '本机回连端口 *', 'bindPort', { required: true, inputMode: 'numeric', placeholder: '18102', hint: '声谈经隧道回连本机的端口，默认 18102。' }),
+        setupError ? h('div', { style: styles.error, role: 'alert', 'data-testid': 'shengtan-pairing-setup-error' },
+          h('div', { style: { fontWeight: 700, marginBottom: '4px' } }, '无法保存配对设置'),
+          h('div', null, setupError),
+        ) : null,
+        h('p', { style: styles.note }, '保存时 Host 会连接 frps 读取 TLS 证书指纹（约数秒），并写入本机配对文件（0600）。Agent 侧 frpc 仍需自行保持运行，代理名与上方一致并指向本机 DSH 桥；重新保存会轮换 secretKey，已配对设备需重新扫码（apiToken 保留）。'),
+        h('div', { style: { ...styles.actions, marginTop: '4px' } },
+          h('button', { type: 'button', style: styles.secondary, onClick: close, disabled: setupBusy }, '取消'),
+          h('button', { type: 'submit', style: styles.primary, disabled: setupBusy, 'data-testid': 'shengtan-pairing-setup-submit' }, setupBusy ? '保存并生成二维码…' : '保存并生成二维码'),
+        ),
       ) : null,
       data ? h(React.Fragment, null,
         h('div', { style: styles.agentRow },
@@ -288,10 +382,11 @@ window.__ModuleLoader__.load({
         ),
         h('p', { style: styles.note }, '二维码含本机配对凭据，仅用于本机声谈；请勿截图外传。二维码过期后点「刷新二维码」重新生成（frpc 与 DSH 桥需保持运行）。'),
       ) : null,
-      h('div', { style: { ...styles.actions, marginTop: data || error ? '12px' : '18px' } },
+      !showSetup ? h('div', { style: { ...styles.actions, marginTop: data || error ? '12px' : '18px' } },
+        error && !data ? h('button', { type: 'button', style: styles.secondary, onClick: () => { setSetupError(''); setSetupOpen(true); }, 'data-testid': 'shengtan-pairing-reconfigure' }, '重新配置') : null,
         h('button', { type: 'button', style: styles.secondary, onClick: load, disabled: loading }, loading ? '生成中…' : '刷新二维码'),
         h('button', { type: 'button', style: styles.primary, onClick: close }, '完成'),
-      ),
+      ) : null,
       ));
     }
 
