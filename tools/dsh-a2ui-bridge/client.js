@@ -127,6 +127,12 @@ window.__ModuleLoader__.load({
         font: 'inherit', fontSize: '14px',
       },
       row2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' },
+      tokenRow: { display: 'flex', gap: '8px', alignItems: 'center' },
+      tokenToggle: {
+        flex: '0 0 auto', minHeight: '40px', padding: '0 12px', borderRadius: '8px',
+        border: `1px solid ${C.border}`, background: 'transparent', color: C.text,
+        cursor: 'pointer', font: 'inherit', fontSize: '12px', fontWeight: 600,
+      },
     };
 
     function QrIcon() {
@@ -150,6 +156,7 @@ window.__ModuleLoader__.load({
       const [setupOpen, setSetupOpen] = useState(false);
       const [setupBusy, setSetupBusy] = useState(false);
       const [setupError, setSetupError] = useState('');
+      const [showToken, setShowToken] = useState(false);
       const [setup, setSetup] = useState({
         agentId: 'DSH-LOCAL', name: 'DSH 桌面 Agent', serverName: '',
         frpsAddr: '', frpsPort: '7000', frpsToken: '', bindPort: '18102',
@@ -229,6 +236,7 @@ window.__ModuleLoader__.load({
             return;
           }
           setSetupOpen(false);
+          setShowToken(false);
           setSetup((previous) => ({ ...previous, frpsToken: '' }));
           await load();
         } catch (err) {
@@ -251,6 +259,7 @@ window.__ModuleLoader__.load({
           setError('');
           setSetupError('');
           setSetupOpen(false);
+          setShowToken(false);
           load();
         } else {
           abortRef.current?.abort?.();
@@ -349,7 +358,23 @@ window.__ModuleLoader__.load({
           field('frps-addr', 'frps 地址 *', 'frpsAddr', { required: true, placeholder: '域名或 IP' }),
           field('frps-port', 'frps 端口 *', 'frpsPort', { required: true, inputMode: 'numeric', placeholder: '7000' }),
         ),
-        field('frps-token', 'frps 登录 token *', 'frpsToken', { required: true, type: 'password', autoComplete: 'new-password', placeholder: '与 frps 配置一致' }),
+        h('div', { style: styles.field },
+          h('label', { htmlFor: 'shengtan-setup-frps-token', style: styles.fieldLabel }, 'frps 登录 token *'),
+          h('div', { style: styles.tokenRow },
+            h('input', {
+              id: 'shengtan-setup-frps-token', type: showToken ? 'text' : 'password', value: setup.frpsToken,
+              onChange: updateSetup('frpsToken'), placeholder: '与 frps 配置一致',
+              autoComplete: showToken ? 'off' : 'new-password', spellCheck: false, required: true,
+              style: { ...styles.input, flex: '1 1 auto' }, 'data-testid': 'shengtan-setup-frps-token',
+            }),
+            h('button', {
+              type: 'button', style: styles.tokenToggle, 'data-testid': 'shengtan-setup-toggle-token',
+              'aria-label': showToken ? '隐藏 frps token' : '显示 frps token', 'aria-pressed': showToken ? 'true' : 'false',
+              onClick: (event) => { event.preventDefault(); setShowToken((value) => !value); },
+            }, showToken ? '隐藏' : '显示'),
+          ),
+          h('span', { style: styles.fieldHint }, '仅保存在本机配对文件（0600）；默认隐藏输入内容。'),
+        ),
         field('bind-port', '本机回连端口 *', 'bindPort', { required: true, inputMode: 'numeric', placeholder: '18102', hint: '声谈经隧道回连本机的端口，默认 18102。' }),
         setupError ? h('div', { style: styles.error, role: 'alert', 'data-testid': 'shengtan-pairing-setup-error' },
           h('div', { style: { fontWeight: 700, marginBottom: '4px' } }, '无法保存配对设置'),
