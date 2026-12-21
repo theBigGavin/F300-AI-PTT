@@ -412,7 +412,13 @@ class TeSettingsActivity : Activity() {
             pinLockoutUntilElapsed = 0L
             pinGuardBootCount = -1
             savePinGuard()
+            audit("lockout_expired", "remaining_s=0 source=open")
         }
+    }
+
+    /** Append a non-sensitive Kiosk event to files/kiosk_audit.log (never includes a PIN). */
+    private fun audit(event: String, detail: String = "") {
+        KioskAuditLog.record(File(filesDir, KioskAuditLog.FILE_NAME), event, detail)
     }
 
     private fun savePinGuard() {
@@ -435,6 +441,7 @@ class TeSettingsActivity : Activity() {
         val exitConfig = AppConfig.load(this)
         if (!KioskExitPolicy.hasPin(exitConfig)) {
             resetPinGuard()
+            audit("exit_denied", "reason=no_pin")
             AlertDialog.Builder(this)
                 .setTitle("无法退出 Kiosk")
                 .setMessage("尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。")
@@ -472,6 +479,9 @@ class TeSettingsActivity : Activity() {
                         input.error = "尝试次数过多，请 ${remaining} 秒后再试"
                         if (!lockoutAnnounced) {
                             lockoutAnnounced = true
+                            // Initial tick only: records the lockout state (fresh or persisted across
+                            // a force-stop/reboot). Per-second countdown ticks are not logged.
+                            audit("lockout_active", "remaining_s=$remaining")
                             input.announceForAccessibility("尝试次数过多，已锁定 ${remaining} 秒，请稍后再试。")
                         }
                         handler.postDelayed(this, 1000)
@@ -484,6 +494,7 @@ class TeSettingsActivity : Activity() {
                         input.error = null
                         if (wasLocked) {
                             lockoutAnnounced = false
+                            audit("lockout_expired", "remaining_s=0 source=tick")
                             input.announceForAccessibility("已解除锁定，可以重新输入 PIN。")
                         }
                     }
@@ -500,6 +511,7 @@ class TeSettingsActivity : Activity() {
                 val entered = input.text.toString().trim()
                 if (KioskExitPolicy.verifyPin(exitConfig, entered)) {
                     resetPinGuard()
+                    audit("exit_granted", "pin=matched")
                     handler.removeCallbacks(tick)
                     dialog.dismiss()
                     performKioskExit()
@@ -512,9 +524,11 @@ class TeSettingsActivity : Activity() {
                         pinLockoutUntilElapsed = SystemClock.elapsedRealtime() + lockSeconds * 1000L
                         pinGuardBootCount = currentBootCount()
                         savePinGuard()
+                        audit("lockout_start", "seconds=$lockSeconds attempts=$wrongPinAttempts")
                         tick.run()
                     } else {
                         savePinGuard()
+                        audit("pin_wrong", "attempts=$wrongPinAttempts remaining=${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)}")
                         val message = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
                         input.error = message
                         input.announceForAccessibility(message)

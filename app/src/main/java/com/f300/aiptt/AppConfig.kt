@@ -59,6 +59,7 @@ data class AppConfig(
                 val plainPin = root.optString("kioskExitPin", "").trim()
                 var pinValue = plainPin
                 var pinHash = root.optString("kioskExitPinHash", "").trim()
+                val hadExistingHash = KioskPinHash.isHashed(pinHash)
             // Provisioning/rotation accepts a plaintext kioskExitPin; persist only its salted
             // PBKDF2 hash in the private config immediately (replacing any older hash). If the
             // rewrite fails we keep the plaintext value in memory so the operator can still
@@ -72,6 +73,11 @@ data class AppConfig(
                     if (migrated != null) {
                         pinValue = ""
                         pinHash = migrated
+                        KioskAuditLog.record(
+                            File(privateFile.parentFile, KioskAuditLog.FILE_NAME),
+                            "pin_migrated",
+                            "replaced_existing_hash=$hadExistingHash",
+                        )
                     }
                 }
                 AppConfig(

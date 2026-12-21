@@ -71,13 +71,30 @@ UI 不提供绕过或“忘记 PIN”后门，这是设计目标。恢复路径�
 - 若误写入 UTF-16 备份，应用会解析失败（看似“配置丢失”）；重新用 UTF-8 无 BOM 写入正确 JSON 并重启即可恢复。Round 36 测试中曾误用 PowerShell `>` 生成 106 B UTF-16 备份，已识别并改写为 47 B UTF-8 无 BOM 后恢复；最终设备配置为 `{"testMode":true,"fillerEnabled":true}`（0600）。
 - 恢复无 PIN 配置后，`kiosk_guard.xml` 可能以空 `<map />` 保留，不影响行为；下一次写入/清理会复用该文件。
 
-## 7. TalkBack 与错误反馈（Round 36）
+## 7. 本地审计日志（Round 37）
+
+- 文件：`/data/data/com.f300.aiptt/files/kiosk_audit.log`（应用私有，`-rw-------` 0600）。只追加、不记录任何 PIN 或输入内容；点击取消/关闭对话框不写日志。
+- 格式：每行一条 UTF-8 文本 `<UTC时间>|<event>|<detail>`，时间格式 `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`（UTC，比本地时间早 8 小时；如本地 01:10 记录为前一日 17:10Z）。`event` 仅保留字母/数字/下划线，`detail` 中的换行/竖线会被替换，长度上限 240 字符；写入失败静默忽略，绝不影响退出/锁定逻辑。
+- 事件：
+  - `pin_migrated|replaced_existing_hash=false`：首次明文 provision 成功迁移为 hash；`true` 表示轮换覆盖了已有 hash（AppConfig 启动迁移时记录）。
+  - `pin_wrong|attempts=N remaining=M`：一次错误 PIN（尚未触发锁定），N 为本次连续错误次数，M 为剩余尝试次数。
+  - `lockout_start|seconds=30 attempts=5`：第 5 次错误触发 30 秒冷却（写 guard 后记录）。
+  - `lockout_active|remaining_s=30`：进入锁定对话框/触发锁定后的首个 tick 记录一次（fresh 锁定会同时有 `lockout_start` 与 `lockout_active`；force-stop/重启后打开已锁定对话框只记录 `lockout_active`）。
+  - `lockout_expired|remaining_s=0 source=tick`：锁定倒计时到期由 tick 恢复；`source=open` 表示打开对话框时 `loadPinGuard()` 发现旧截止已过期并清理。
+  - `exit_granted|pin=matched`：正确 PIN 验证通过并退出 Kiosk。
+  - `exit_denied|reason=no_pin`：未配置 PIN 时点击退出 Kiosk（默认拒绝）。
+- 容量与轮换：最大 **64 KiB**；超过时丢弃最旧的**完整行**，保留最新行（不会留下半行）；以临时文件+rename 写回并保持 0600。
+- 查看：`adb shell "su -c 'cat /data/data/com.f300.aiptt/files/kiosk_audit.log'"`；重装/清除应用数据会一并删除该日志；运维可在归档后手动删除/清空文件（应用会在下次事件自动重建）。日志仅在本机，不上传、不写入 logcat。
+- Round 37 真机完整轨迹（本地时间 2026-12-22 01:09–01:12，UTC 17:09–17:12，634 B 0600）：
+  `exit_denied`（无 PIN）→ `pin_migrated|replaced_existing_hash=false` → 4×`pin_wrong`（attempts 1..4, remaining 4..1）→ `lockout_start` → `lockout_active|remaining_s=30` → 约 30 秒后 `lockout_expired|source=tick` → 输入正确 PIN 后 `exit_granted` → 恢复无 PIN 配置后 `exit_denied`。证据 `round37-kiosk-audit.log`。
+
+## 8. TalkBack 与错误反馈（Round 36）
 
 - 退出 Kiosk 对话框：每次错误 PIN 会设置并主动播报「PIN 不正确，还可尝试 N 次」；触发锁定/打开时已在锁定时播报一次「尝试次数过多，已锁定 N 秒，请稍后再试。」；倒计时只更新视觉文本与按钮，不逐秒播报；到期恢复时播报「已解除锁定，可以重新输入 PIN。」。
 - 未做：未在真实 TalkBack 服务下人工听读验证，也未验证不同厂商/语言 TTS 的播报排队；后续仍需无障碍人工验收。
 
-## 8. 安全边界与运维建议
+## 9. 安全边界与运维建议
 
 - PIN 为 4–8 位数字，PBKDF2-SHA1 30,000 次 + 16 B 随机盐；hash 在设备私有存储（0600）。4 位 PIN 空间仅 10,000，仍应使用 6–8 位并避免生日/顺序号；5 次后 30 秒固定冷却可被有物理接触者反复尝试，不能替代强认证或硬件安全模块。
-- 退出 PIN 是每设备/每配置共享的单一运维 PIN，无逐人凭据、无远程撤销/审计日志；离职或交接后按第 3 节立即轮换。
+- 退出 PIN 是每设备/每配置共享的单一运维 PIN，无逐人凭据、无远程撤销；Round 37 起有本机私有 `kiosk_audit.log`（可被 root/重装清除，非集中式/防篡改审计），离职或交接后按第 3 节立即轮换并归档/清理日志。
 - 配置修改需要 root/设备管理权限；没有远程下发或云端恢复通道。请把本文与备份流程纳入运维交接。
