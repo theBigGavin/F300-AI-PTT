@@ -286,6 +286,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         speak(reply)
     }
 
+    override fun onCancelSend() {
+        cancelPendingSend()
+    }
+
     override fun onNewChat() {
         if (recording || recognizing || sending || newChatConfirming) return
         if (store.messages().isEmpty() && screen.composerSnapshot().text.isBlank()) {
@@ -313,6 +317,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         aiClient.cancel()
         requestTicket++
         sending = false
+        screen.setSending(false)
         if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
         store.clear()
         a2uiStore.removeAll()
@@ -490,7 +495,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onDelete() {
         if (sending) {
-            notice = "正在等待回复，暂时不能修改草稿；可按 B 取消发送，或等回复到达后继续编辑。"
+            notice = "正在等待回复，暂时不能修改草稿；可按 B 或点「取消发送」，或等回复到达后继续编辑。"
             render()
             return
         }
@@ -544,6 +549,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     fun isEngineReadyForTest(): Boolean = engineReady
 
     fun isSpeakingForTest(): Boolean = speaking
+
+    fun isSendingForTest(): Boolean = sending
 
     fun speakForTest(text: String) { speak(text) }
 
@@ -600,6 +607,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         aiClient.cancel()
         requestTicket++
         sending = false
+        screen.setSending(false)
         if (::config.isInitialized) AgentLinkTracker.markIdle()
         notice = "已取消发送，草稿已保留；可修改后再按 B 发送。"
         setIdleStatus()
@@ -623,7 +631,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (agent == null && !config.testMode) AgentLinkTracker.markConnecting()
         else if (agent != null) AgentLinkTracker.markConnecting()
         val targetName = agent?.name?.takeIf { it.isNotBlank() } ?: if (config.testMode) "本机测试" else "AI 接口"
-        notice = "正在发送给 $targetName，等待回复…（再按 B 取消）"
+        notice = "正在发送给 $targetName，等待回复…（可按 B 或点「取消发送」）"
+        screen.setSending(true)
         setIdleStatus()
         render()
         aiExecutor.execute {
@@ -640,6 +649,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
+                    screen.setSending(false)
                     if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
                     store.append(ChatMessage("user", text))
                     store.append(ChatMessage("assistant", reply))
@@ -661,6 +671,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     sending = false
+                    screen.setSending(false)
                     if (agent == null && !config.testMode) AgentLinkTracker.markFailed()
                     showError("AI 请求失败，草稿已保留：${readableError(error)}")
                 }

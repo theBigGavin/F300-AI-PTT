@@ -38,6 +38,8 @@ internal class TeMainScreen(
         fun onSend()
         fun onReplay()
         fun onNewChat()
+        /** Cancels the in-flight AI turn from the on-screen send-cancel action. */
+        fun onCancelSend() {}
         /**
          * Reverts the last draft edit. Hosts without an undo history (e.g. the debug preview)
          * keep the no-op default; [MainActivity] overrides it and drives [setUndoAvailable].
@@ -61,6 +63,9 @@ internal class TeMainScreen(
     private val noticeView = TextView(activity)
     private val emptyView = TextView(activity)
     private lateinit var undoButton: View
+    private lateinit var replayAction: View
+    private lateinit var newChatAction: View
+    private lateinit var cancelSendAction: View
     private lateinit var asrBadge: TextView
     private lateinit var ttsBadge: TextView
     private lateinit var batteryText: TextView
@@ -348,8 +353,20 @@ internal class TeMainScreen(
 
     private fun actions(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(8))
-        addView(actionButton("play", palette.orangeInk, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
-        addView(actionButton("plus", palette.tealInk, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        replayAction = actionButton("play", palette.orangeInk, "重播") { listener.onReplay() }
+        newChatAction = actionButton("plus", palette.tealInk, "新建对话") { listener.onNewChat() }
+        cancelSendAction = actionButton("stop", palette.danger, "取消发送") { listener.onCancelSend() }.apply { visibility = View.GONE }
+        addView(replayAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+        addView(newChatAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+        addView(cancelSendAction, LinearLayout.LayoutParams(0, dp(48), 1f))
+    }
+
+    /** Swaps the bottom actions for a full-width CTA while an AI turn is in flight. */
+    fun setSending(active: Boolean) {
+        if (!::cancelSendAction.isInitialized) return
+        replayAction.visibility = if (active) View.GONE else View.VISIBLE
+        newChatAction.visibility = if (active) View.GONE else View.VISIBLE
+        cancelSendAction.visibility = if (active) View.VISIBLE else View.GONE
     }
 
     private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): View = LinearLayout(activity).apply {
