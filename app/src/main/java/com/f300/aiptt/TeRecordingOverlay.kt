@@ -27,7 +27,9 @@ import kotlin.math.sin
  */
 internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
-    private val rec = TePalettes.putty
+    // The overlay always uses the dark graphite surface, so it must use the graphite palette in
+    // both themes (PUTTY's dark text/muted tones were unreadable on this background).
+    private val rec = TePalettes.graphite
     private val handler = Handler(Looper.getMainLooper())
     private val wave = TeWaveView(context)
     private val livePill = TextView(context)
@@ -240,7 +242,7 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
 /** Rounded hardware-style level meter driven by real microphone RMS, not a looping video. */
 private class TeWaveView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private val rec = TePalettes.putty
+    private val rec = TePalettes.graphite
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 4.5f * density
     }

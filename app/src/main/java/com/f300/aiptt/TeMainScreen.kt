@@ -94,6 +94,8 @@ internal class TeMainScreen(
             textSize = 12.5f; setTextColor(palette.noticeInk); gravity = Gravity.CENTER_VERTICAL
             background = rounded(palette.noticeBg, TeTokens.R_CARD); setPadding(dp(11), dp(7), dp(11), dp(7))
             visibility = View.GONE
+            // Notices (sending/cancel/undo/errors) are announced without moving focus.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         root.addView(noticeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = dp(18); rightMargin = dp(18); bottomMargin = dp(8)
@@ -241,6 +243,8 @@ internal class TeMainScreen(
 
     fun setCurrentAgent(name: String, id: String) {
         agentView.text = "● $name  $id  ▾"
+        // The visual dots/arrow are not meaningful to TalkBack; expose the current Agent name.
+        agentView.contentDescription = "切换当前 Agent，当前 $name $id"
     }
 
     /** TE status strip: ASR input uses orange, TTS output uses teal; idle is neutral. */
@@ -282,10 +286,18 @@ internal class TeMainScreen(
         if (text.isEmpty()) {
             draftView.text = "按住左侧 PTT 说话"
             draftView.setTextColor(palette.onDockSoft)
+            draftView.contentDescription = "草稿输入框，当前为空。按住左侧 PTT 说话，松开后文字写入草稿"
             return
         }
         val start = minOf(composer.selectionStart, composer.selectionEnd).coerceIn(0, text.length)
         val end = maxOf(composer.selectionStart, composer.selectionEnd).coerceIn(0, text.length)
+        // Read the actual draft instead of the generic static hint; include caret/selection context.
+        draftView.contentDescription = buildString {
+            append("草稿输入框：")
+            append(text)
+            if (end > start) append("；已选中第 ${start + 1} 到第 $end 个字符")
+            else append("；光标在第 ${start + 1} 个字符位置")
+        }
         val styled = SpannableString(text)
         if (end > start) {
             styled.setSpan(BackgroundColorSpan((palette.teal and 0x00FFFFFF) or 0x66000000), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

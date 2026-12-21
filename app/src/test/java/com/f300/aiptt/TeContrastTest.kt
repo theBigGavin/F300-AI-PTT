@@ -76,4 +76,25 @@ class TeContrastTest {
         require("graphite inkOnSignal/teal", p.inkOnSignal, p.teal)
         require("graphite inkOnSignal/yellow", p.inkOnSignal, p.yellow)
     }
+
+    @Test
+    fun recordingOverlayGraphitePaletteMeetsAaOnItsDarkGradient() {
+        // TeRecordingOverlay always paints the dark instrument gradient and therefore uses the
+        // graphite palette in both themes (using putty's dark text/muted on it was unreadable).
+        val p = TePalettes.graphite
+        for ((name, bg) in listOf("overlayTop" to 0xFF1D211C.toInt(), "overlayBottom" to 0xFF101310.toInt())) {
+            require("overlay muted/$name", p.muted, bg)
+            require("overlay onDockSoft/$name", p.onDockSoft, bg)
+            require("overlay onDock/$name", p.onDock, bg)
+            require("overlay teal/$name", p.teal, bg)
+            require("overlay orangeHi/$name", p.orangeHi, bg)
+            require("overlay danger/$name", p.danger, bg)
+        }
+        require("overlay onCard/card", p.onCard, p.card)
+        require("overlay onCardSoft/card", p.onCardSoft, p.card)
+        require("overlay inkOnSignal/orangeHi", p.inkOnSignal, p.orangeHi)
+        require("overlay inkOnSignal/teal", p.inkOnSignal, p.teal)
+        require("overlay inkOnSignal/tealHi", p.inkOnSignal, p.tealHi)
+        require("overlay inkOnSignal/yellow", p.inkOnSignal, p.yellow)
+    }
 }
