@@ -6,6 +6,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TeQrDecoderTest {
@@ -48,11 +49,46 @@ class TeQrDecoderTest {
         }
     }
 
+    @Test
+    fun denseVersion16InviteDecodesFromVgaPreviewWithProductionTryHarderFalse() {
+        // Mirrors the current DSH invite: 48-char frpsToken/secretKey/apiToken + Chinese name.
+        val dense = AgentInvite(
+            "DSH-LOCAL", "DSH 桌面 Agent", "f300-dsh-local",
+            "stcp-secret-0123456789abcdef-0123456789abcdef-01", 18102,
+            "3A19AB44D9873BFD31E10F831DCBAF4A63C78E97FFD0E0B413B912AF6246B0A8", 1_900_000_000L,
+            frpsAddr = "121.9.219.163", frpsPort = 50193,
+            frpsToken = "frps-secret-token-0123456789abcdef-0123456789ab",
+            apiToken = "bridge-api-token-0123456789abcdef-0123456789ab",
+        )
+        val raw = AgentInviteCodec.encode(dense)
+        assertTrue("expected a dense >400-char invite, got ${raw.length}", raw.length > 400)
+        // Camera1 preview is 640x480 NV21; the QR is displayed on another screen and may fill
+        // only part of the frame. 300px square is a realistic mid-distance capture.
+        val landscape = qrInVgaFrame(raw, 640, 480, qrSize = 300)
+        for (degrees in intArrayOf(90, 270)) {
+            val rotated = TeQrDecoder.rotateLuma90(landscape, 640, 480, degrees)
+            val decoded = TeQrDecoder.decodeNv21(rotated.first, rotated.second, rotated.third, tryHarder = false, tryRotated = true)
+            assertEquals("dense invite failed at rotation $degrees", raw, decoded)
+        }
+    }
+
     private fun qrToNv21(text: String, width: Int, height: Int): ByteArray {
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, width, height, mapOf(EncodeHintType.MARGIN to 2))
         val out = ByteArray(width * height * 3 / 2)
         for (y in 0 until height) for (x in 0 until width) {
             out[y * width + x] = if (matrix.get(x, y)) 0 else 255.toByte()
+        }
+        for (i in width * height until out.size) out[i] = 128.toByte()
+        return out
+    }
+
+    private fun qrInVgaFrame(text: String, width: Int, height: Int, qrSize: Int): ByteArray {
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, qrSize, qrSize, mapOf(EncodeHintType.MARGIN to 2))
+        val out = ByteArray(width * height * 3 / 2) { 255.toByte() }
+        val left = (width - qrSize) / 2
+        val top = (height - qrSize) / 2
+        for (y in 0 until qrSize) for (x in 0 until qrSize) {
+            out[(top + y) * width + left + x] = if (matrix.get(x, y)) 0 else 255.toByte()
         }
         for (i in width * height until out.size) out[i] = 128.toByte()
         return out

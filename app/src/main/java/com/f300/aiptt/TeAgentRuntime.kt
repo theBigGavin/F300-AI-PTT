@@ -9,8 +9,8 @@ import android.os.SystemClock
  */
 internal class TeAgentRuntime(context: Context) {
     private val app = context.applicationContext
-    private val prefs = app.getSharedPreferences("agents", Context.MODE_PRIVATE)
-    val registry: AgentRegistry = AgentRegistry.fromJson(prefs.getString(KEY_STATE, null))
+    private val vault = AgentVault(app)
+    val registry: AgentRegistry = vault.load()
     val frp = EmbeddedFrp(app)
 
     fun current(): AgentRecord? = registry.current()
@@ -40,12 +40,16 @@ internal class TeAgentRuntime(context: Context) {
 
     fun rename(agentId: String, newName: String): Boolean {
         if (!registry.rename(agentId, newName)) return false
-        prefs.edit().putString(KEY_STATE, registry.toJson()).commit()
-        return true
+        return try {
+            vault.save(registry)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun stop() {
-        prefs.edit().putString(KEY_STATE, registry.toJson()).apply()
+        try { vault.save(registry) } catch (_: Throwable) {}
         frp.stop()
     }
 
@@ -63,7 +67,7 @@ internal class TeAgentRuntime(context: Context) {
     }
 
     private fun persistAndReload() {
-        prefs.edit().putString(KEY_STATE, registry.toJson()).commit()
+        vault.save(registry)
         val settings = registry.tunnelSettings()
         if (settings == null) frp.stop() else frp.reload(settings, registry.visitors())
     }
@@ -81,7 +85,6 @@ internal class TeAgentRuntime(context: Context) {
     }
 
     companion object {
-        private const val KEY_STATE = "state_json"
         @Volatile private var instance: TeAgentRuntime? = null
 
         /** One frpc supervisor per app process; every TE page shares the same selected Agent. */
