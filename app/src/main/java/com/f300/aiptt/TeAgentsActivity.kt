@@ -100,7 +100,9 @@ class TeAgentsActivity : Activity() {
             val state = runtime.frpState()
             val reachable = HashSet<String>()
             if (state.phase == "RUNNING") {
-                for (agent in snapshot) if (runtime.frp.probeLocalPort(agent.bindPort, 280)) reachable.add(agent.agentId)
+                // A local visitor port can accept TCP even when frps/host frpc/bridge are down.
+                // Only report online when the DSH bridge answers /health through the tunnel.
+                for (agent in snapshot) if (AgentHealthProbe.check(agent.bindPort, 700)) reachable.add(agent.agentId)
             }
             handler.post {
                 probing = false
@@ -167,7 +169,7 @@ class TeAgentsActivity : Activity() {
         val iconColor = when (index % 3) { 0 -> palette.orange; 1 -> palette.teal; else -> palette.yellow }
         val iconName = when (index % 3) { 0 -> "mic"; 1 -> "chip"; else -> "agent" }
         val status = when {
-            on -> "在线 · 本地隧道已打开"
+            on -> "在线 · 隧道与 DSH 桥健康"
             tunnelPhase == "RUNNING" -> "等待对端在线 · frpc 已登录"
             tunnelPhase == "STARTING" -> "连接中 · $tunnelDetail"
             tunnelPhase == "RESTARTING" -> "重连中 · $tunnelDetail"

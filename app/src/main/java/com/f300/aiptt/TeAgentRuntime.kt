@@ -72,13 +72,13 @@ internal class TeAgentRuntime(context: Context) {
         if (settings == null) frp.stop() else frp.reload(settings, registry.visitors())
     }
 
-    /** Waits for frpc login and checks the selected Agent's local visitor port. */
+    /** Waits for frpc login and then for the DSH bridge to answer /health through the tunnel. */
     fun awaitReady(timeoutMs: Long = 8_000): Boolean {
         val agent = registry.current() ?: return false
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         if (!frp.awaitLogin(minOf(5_000, timeoutMs))) return false
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (frp.probeLocalPort(agent.bindPort, 800)) return true
+            if (AgentHealthProbe.check(agent.bindPort, 800)) return true
             Thread.sleep(250)
         }
         return false
