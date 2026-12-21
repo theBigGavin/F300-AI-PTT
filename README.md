@@ -121,7 +121,7 @@ Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统�
 
 专用版 `MainActivity` 声明 `directBootAware`，避免系统开机时先进入 `FallbackHome` 而短暂露出旧桌面壁纸。用户解锁前只显示不读取用户存储的声谈安全启动页；收到 `ACTION_USER_UNLOCKED` 后才加载配置、会话和语音模型。开发版保持原有启动行为。
 
-无障碍补充（Round 40）：按键说明示意机的 GRAPHITE 音量键 `＋/－` 由深字 `inkOnSignal`（on `#2A2F29`，1.17:1）改为 `onCard`（`#F7F3E8` on `#2A2F29`，12.32:1；PUTTY 15.35:1），真机 GRAPHITE 截图验证字形可见并恢复 PUTTY；`TeContrastTest` 覆盖两主题。Round 41：扫码候选“● FRP-STCP · 待确认”状态文字由 `orangeLo`（GRAPHITE 深卡 2.51:1）改为 `orangeInk`（5.55:1；PUTTY 5.22:1），`TeContrastTest` 覆盖（单测/对比度计算，未实拍候选卡）。
+无障碍补充（Round 40）：按键说明示意机的 GRAPHITE 音量键 `＋/－` 由深字 `inkOnSignal`（on `#2A2F29`，1.17:1）改为 `onCard`（`#F7F3E8` on `#2A2F29`，12.32:1；PUTTY 15.35:1），真机 GRAPHITE 截图验证字形可见并恢复 PUTTY；`TeContrastTest` 覆盖两主题。Round 41：扫码候选“● FRP-STCP · 待确认”状态文字由 `orangeLo`（GRAPHITE 深卡 2.51:1）改为 `orangeInk`（5.55:1；PUTTY 5.22:1），`TeContrastTest` 覆盖（单测/对比度计算，未实拍候选卡）。Round 47：`FontScale` 扩展至 Agents 与按键说明；真机特大（1.32）UI bounds/截图验证 Agents 标题/摘要/DEFAULT/卡片/按钮/说明全部在屏内、不重叠，按键说明标题/图例随字号缩放且 `VOL ＋ / －`/`POWER` 完整可见（示意机画布固定）；扫码页/录音覆盖层/旧 VoiceUi/对话框仍未覆盖，紧凑/大字未单独截图，验证后恢复标准。
 
 ## 发布说明
 

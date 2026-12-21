@@ -22,6 +22,7 @@ class TeAgentsActivity : Activity() {
     private lateinit var palette: TePalette
     private lateinit var ui: TeUiKit
     private lateinit var content: LinearLayout
+    private lateinit var rootView: LinearLayout
     private lateinit var summary: TextView
     private lateinit var defaultLabel: TextView
     private val handler = Handler(Looper.getMainLooper())
@@ -48,6 +49,7 @@ class TeAgentsActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = ui.pageBackground(); tag = "te-agents"
         }
+        rootView = root
         root.addView(ui.header("Agents", "MULTI-AGENT / BOUND DEVICES", "", onBack = { finish() },
             actionIcon = "plus", actionDescription = "绑定新 Agent", onAction = { openScanner() }))
         val meta = LinearLayout(this).apply {
@@ -67,6 +69,7 @@ class TeAgentsActivity : Activity() {
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        FontScale.apply(rootView, AppPreferences.font(this).scale)
         renderList()
     }
 
@@ -158,6 +161,7 @@ class TeAgentsActivity : Activity() {
         content.addView(ui.txt("点按卡片切换当前 Agent · 下一条回复由新 Agent 生成 · 长按解绑/重命名", 11.5f, palette.muted).apply {
             gravity = Gravity.CENTER; setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(8))
         })
+        FontScale.apply(rootView, AppPreferences.font(this).scale)
     }
 
     private fun agentCard(agent: AgentRecord, active: Boolean, index: Int): LinearLayout {

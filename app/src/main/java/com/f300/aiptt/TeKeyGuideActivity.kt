@@ -49,6 +49,7 @@ class TeKeyGuideActivity : Activity() {
         }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        FontScale.apply(root, AppPreferences.font(this).scale)
         setContentView(root)
     }
 
