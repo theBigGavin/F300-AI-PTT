@@ -141,3 +141,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 提交前构建时 debug 旧增量再次出现（`77895ded…`），已在主树主动执行 `gradlew :app:packageDebug --rerun-tasks`（39 tasks，55s）归一为 `e05416ae…`（447,696,645 B / 426.96 MB），`build_release.ps1` 刷新 dist（kiosk `085aad77…`、release `775ec86f…`、standalone `539957ec…`、测试 APK 未变；gate 43/43）。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 19s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=354.3s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据 `round37-clean-clone-pass.log`、`round37-clean-clone-build.log`、`round37-clean-clone-gate.json`、`round37-kiosk-audit.json`。
 - 说明：debug/androidTest 旧增量打包顺序仍可能在增量构建后与干净克隆不同；发布前主动强制重打包 debug 或使用 `build_release.ps1`/干净克隆校验可避免把旧增量哈希写入交付物。
+
+### Round 38 验证（HEAD `d2ca60b54a73f82cfd6e3cd8099484ce465b47a3`，官方 build 34，2026-12-22 01:50–02:08）
+
+- 官方构建号升至 34（versionName 0.4.0；原因见上“Round 38 回环 OTA 实测”与 `round38-ota-e2e.json`）；`verify_release_artifacts.py` 的 versionCode 断言更新为 34。
+- `build_release.ps1` 首次（0.4.0/34）：`BUILD SUCCESSFUL in 2m56s`、bridge 16/16、gate 43/43；为消除旧增量打包顺序，主动执行 `gradlew :app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m16s）：debug 保持 `c0b5ad70…`，debugTest 由旧增量 `3ce8b1c3…` 归一为 `3b8ccb87…`，release-signed `80de6750…`；再次 `build_release.ps1`（BUILD SUCCESSFUL in 4s、gate 43/43）刷新 dist。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 10s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=345.9s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据：`round38-clean-clone-pass.log`、`round38-clean-clone-build.log`、`round38-clean-clone-gate.json`、`round38-ota-e2e.json`。
+- 六项：kiosk `d16d2c03…`、standalone `1dd92ca5…`、release `17bac2a7…`、debug `c0b5ad70…`、debugTest `3b8ccb87…`、release-signed test `80de6750…`；设备运行 kiosk `d16d2c03…`（01:55:35 安装，版本 0.4.0/34）。
