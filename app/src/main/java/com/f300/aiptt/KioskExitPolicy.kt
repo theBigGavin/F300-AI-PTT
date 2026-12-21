@@ -45,4 +45,22 @@ internal object KioskExitPolicy {
         if (lockoutUntilEpochMs <= nowEpochMs) return 0
         return ((lockoutUntilEpochMs - nowEpochMs + 999L) / 1000L).toInt()
     }
+
+    /**
+     * Remaining cooldown with tamper resistance: within the same boot the monotonic elapsed
+     * deadline is authoritative, so changing the wall clock cannot shorten or extend the lock.
+     * After a reboot (or if the elapsed deadline is unavailable) the wall deadline is used but
+     * capped at one full cooldown, so a far-future clock cannot lock the device for long.
+     */
+    fun effectiveRemainingSeconds(
+        lockoutUntilWallMs: Long,
+        wallNowMs: Long,
+        lockoutUntilElapsedMs: Long,
+        elapsedNowMs: Long,
+        sameBoot: Boolean,
+        maxSeconds: Int = LOCKOUT_SECONDS,
+    ): Int {
+        if (sameBoot && lockoutUntilElapsedMs > 0L) return remainingLockoutSeconds(lockoutUntilElapsedMs, elapsedNowMs)
+        return minOf(remainingLockoutSeconds(lockoutUntilWallMs, wallNowMs), maxSeconds)
+    }
 }

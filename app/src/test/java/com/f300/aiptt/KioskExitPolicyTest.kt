@@ -56,4 +56,24 @@ class KioskExitPolicyTest {
         assertEquals(2, KioskExitPolicy.remainingLockoutSeconds(now + 1001, now))
         assertEquals(30, KioskExitPolicy.remainingLockoutSeconds(now + 30_000, now))
     }
+
+    @Test
+    fun monotonicDeadlineResistsWallClockChangesWithinTheSameBoot() {
+        val wallNow = 1_000_000_000L
+        val elapsedNow = 50_000L
+        val elapsedUntil = elapsedNow + 27_000L
+        val wallUntil = wallNow + 27_000L
+        // Wall clock moved forward by an hour: monotonic remaining still wins.
+        assertEquals(27, KioskExitPolicy.effectiveRemainingSeconds(wallUntil, wallNow + 3_600_000L, elapsedUntil, elapsedNow, sameBoot = true))
+        // Wall clock moved back by an hour: still locked.
+        assertEquals(27, KioskExitPolicy.effectiveRemainingSeconds(wallUntil, wallNow - 3_600_000L, elapsedUntil, elapsedNow, sameBoot = true))
+        // Monotonic deadline passed even though wall says far future: lock ends.
+        assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 3_600_000L, wallNow, elapsedUntil, elapsedUntil + 1, sameBoot = true))
+        // Different boot: wall deadline applies but is capped at one full cooldown.
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 3_600_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
+        assertEquals(10, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 10_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
+        assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(wallNow - 5_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
+        // No elapsed deadline recorded: fall back to capped wall even when boot id matches.
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 999_000L, wallNow, 0L, elapsedNow, sameBoot = true))
+    }
 }

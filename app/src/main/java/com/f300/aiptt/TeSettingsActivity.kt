@@ -52,6 +52,8 @@ class TeSettingsActivity : Activity() {
     private var previewBusy = false
     private var wrongPinAttempts = 0
     private var pinLockoutUntil = 0L
+    private var pinLockoutUntilElapsed = 0L
+    private var pinGuardBootCount = -1
     private var previewGeneration = 0
     private var availableManifest: UpdateManifest? = null
     private var downloadedUpdate: File? = null
@@ -331,22 +333,55 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    /** Private guard state survives Activity/process restarts so force-stopping cannot reset cooldown. */
+    private fun currentBootCount(): Int = try {
+        Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
+    } catch (_: Throwable) {
+        -1
+    }
+
+    private fun resetPinGuard() {
+        wrongPinAttempts = 0
+        pinLockoutUntil = 0L
+        pinLockoutUntilElapsed = 0L
+        pinGuardBootCount = -1
+        savePinGuard()
+    }
+
+    /**
+     * Private guard state survives Activity/process restarts so force-stopping cannot reset the
+     * cooldown. Within one boot the monotonic elapsed deadline is authoritative, so changing the
+     * wall clock cannot shorten the lock; after a reboot the wall deadline is capped at 30 s.
+     */
+    private fun pinRemainingSeconds(): Int = KioskExitPolicy.effectiveRemainingSeconds(
+        lockoutUntilWallMs = pinLockoutUntil,
+        wallNowMs = System.currentTimeMillis(),
+        lockoutUntilElapsedMs = pinLockoutUntilElapsed,
+        elapsedNowMs = SystemClock.elapsedRealtime(),
+        sameBoot = pinGuardBootCount >= 0 && pinGuardBootCount == currentBootCount(),
+    )
+
     private fun loadPinGuard() {
         val prefs = getSharedPreferences("kiosk_guard", MODE_PRIVATE)
         wrongPinAttempts = prefs.getInt("wrong_attempts", 0).coerceAtLeast(0)
         pinLockoutUntil = prefs.getLong("lockout_until_wall", 0L)
-        if (pinLockoutUntil > 0L && pinLockoutUntil <= System.currentTimeMillis()) {
+        pinLockoutUntilElapsed = prefs.getLong("lockout_until_elapsed", 0L)
+        pinGuardBootCount = prefs.getInt("boot_count", -1)
+        if ((pinLockoutUntil > 0L || pinLockoutUntilElapsed > 0L) && pinRemainingSeconds() <= 0) {
             wrongPinAttempts = 0
             pinLockoutUntil = 0L
+            pinLockoutUntilElapsed = 0L
+            pinGuardBootCount = -1
             savePinGuard()
         }
     }
 
     private fun savePinGuard() {
         val editor = getSharedPreferences("kiosk_guard", MODE_PRIVATE).edit()
-        if (wrongPinAttempts <= 0 && pinLockoutUntil <= 0L) editor.clear()
-        else editor.putInt("wrong_attempts", wrongPinAttempts).putLong("lockout_until_wall", pinLockoutUntil)
+        if (wrongPinAttempts <= 0 && pinLockoutUntil <= 0L && pinLockoutUntilElapsed <= 0L) editor.clear()
+        else editor.putInt("wrong_attempts", wrongPinAttempts)
+            .putLong("lockout_until_wall", pinLockoutUntil)
+            .putLong("lockout_until_elapsed", pinLockoutUntilElapsed)
+            .putInt("boot_count", pinGuardBootCount)
         editor.commit()
     }
 
@@ -359,9 +394,7 @@ class TeSettingsActivity : Activity() {
     private fun requestKioskExit() {
         val exitConfig = AppConfig.load(this)
         if (!KioskExitPolicy.hasPin(exitConfig)) {
-            wrongPinAttempts = 0
-            pinLockoutUntil = 0L
-            savePinGuard()
+            resetPinGuard()
             AlertDialog.Builder(this)
                 .setTitle("无法退出 Kiosk")
                 .setMessage("尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。")
@@ -388,7 +421,7 @@ class TeSettingsActivity : Activity() {
             val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             val tick: Runnable = object : Runnable {
                 override fun run() {
-                    val remaining = KioskExitPolicy.remainingLockoutSeconds(pinLockoutUntil, System.currentTimeMillis())
+                    val remaining = pinRemainingSeconds()
                     if (remaining > 0) {
                         positive.isEnabled = false
                         positive.text = "已锁定（${remaining}s）"
@@ -396,28 +429,24 @@ class TeSettingsActivity : Activity() {
                         handler.postDelayed(this, 1000)
                     } else {
                         // Expiry (including one that elapsed while the app was stopped) resets attempts.
-                        pinLockoutUntil = 0L
-                        wrongPinAttempts = 0
-                        savePinGuard()
+                        resetPinGuard()
                         positive.isEnabled = true
                         positive.text = "确认退出"
                         input.error = null
                     }
                 }
             }
-            if (pinLockoutUntil > System.currentTimeMillis()) {
+            if (pinRemainingSeconds() > 0) {
                 tick.run()
             }
             dialog.setOnDismissListener { handler.removeCallbacks(tick) }
             positive.setOnClickListener {
-                if (pinLockoutUntil > System.currentTimeMillis()) {
+                if (pinRemainingSeconds() > 0) {
                     return@setOnClickListener
                 }
                 val entered = input.text.toString().trim()
                 if (KioskExitPolicy.verifyPin(exitConfig, entered)) {
-                    wrongPinAttempts = 0
-                    pinLockoutUntil = 0L
-                    savePinGuard()
+                    resetPinGuard()
                     handler.removeCallbacks(tick)
                     dialog.dismiss()
                     performKioskExit()
@@ -427,6 +456,8 @@ class TeSettingsActivity : Activity() {
                     input.setText("")
                     if (lockSeconds > 0) {
                         pinLockoutUntil = System.currentTimeMillis() + lockSeconds * 1000L
+                        pinLockoutUntilElapsed = SystemClock.elapsedRealtime() + lockSeconds * 1000L
+                        pinGuardBootCount = currentBootCount()
                         savePinGuard()
                         tick.run()
                     } else {
