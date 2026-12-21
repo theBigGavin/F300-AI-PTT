@@ -22,33 +22,50 @@ internal class TeA2uiRenderer(
     private val store: A2uiStore,
     private val palette: TePalette = TePalettes.putty,
     private val onAction: (surfaceId: String, event: A2uiEvent) -> Unit,
+    private val onStateChanged: () -> Unit = {},
 ) {
+    private companion object {
+        const val MAX_DEPTH = 12
+        const val MAX_CHILDREN = 32
+    }
+
     fun render(surfaceId: String): View? {
         val surface = store.surface(surfaceId) ?: return null
         val root = surface.components["root"] ?: return null
-        return component(surfaceId, root)
+        return component(surfaceId, root, 0)
     }
 
-    private fun component(surfaceId: String, c: JSONObject): View {
+    private fun component(surfaceId: String, c: JSONObject, depth: Int): View {
+        if (depth > MAX_DEPTH) return txt("…", 14, palette.onPageSoft)
         return when (c.optString("component")) {
             "VoiceReply" -> voiceReply(surfaceId, c)
             "DraftProposal" -> draftProposal(surfaceId, c)
             "Button" -> button(surfaceId, c)
             "ChoicePicker" -> choicePicker(surfaceId, c)
-            "Row" -> container(surfaceId, c, LinearLayout.HORIZONTAL)
-            "Column" -> container(surfaceId, c, LinearLayout.VERTICAL)
-            "List" -> container(surfaceId, c, if (c.optString("direction") == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL)
+            "Row" -> container(surfaceId, c, LinearLayout.HORIZONTAL, depth)
+            "Column" -> container(surfaceId, c, LinearLayout.VERTICAL, depth)
+            "List" -> container(surfaceId, c, if (c.optString("direction") == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL, depth)
             else -> txt(store.text(surfaceId, c), 15, palette.onPageSoft)
         }
     }
 
-    private fun container(surfaceId: String, c: JSONObject, orientation: Int): LinearLayout =
+    private fun container(surfaceId: String, c: JSONObject, orientation: Int, depth: Int): LinearLayout =
         LinearLayout(activity).apply {
             this.orientation = orientation
             val ids = c.optJSONArray("children")
-            if (ids != null) for (i in 0 until ids.length()) {
+            if (ids != null) for (i in 0 until minOf(ids.length(), MAX_CHILDREN)) {
                 val child = store.surface(surfaceId)?.components?.get(ids.optString(i)) ?: continue
-                addView(component(surfaceId, child))
+                val view = component(surfaceId, child, depth + 1)
+                val isButton = child.optString("component") == "Button"
+                val params = when {
+                    isButton && orientation == LinearLayout.HORIZONTAL ->
+                        LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }
+                    isButton -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) }
+                    orientation == LinearLayout.HORIZONTAL ->
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                    else -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                }
+                addView(view, params)
             }
         }
 
@@ -56,17 +73,23 @@ internal class TeA2uiRenderer(
         val primary = c.optString("variant") == "primary"
         val child = store.surface(surfaceId)?.components?.get(c.optString("child"))
         val label = if (child != null) store.text(surfaceId, child) else ""
+        if (label.isBlank()) return txt("", 15, palette.onPageSoft)
         val event = store.event(surfaceId, c.optJSONObject("action"))
         return txt(label, 15, if (primary) palette.inkOnSignal else palette.onCard, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
+            // No fixed width/weight here: the parent decides (full-width in Column, weighted in Row,
+            // wrap in action rows). A bare 0-width weighted button inside a Column was invisible.
+            minWidth = dp(48); minHeight = dp(48)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             background = if (primary) pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY) else pressed(palette.inset, palette.cardStroke, TeTokens.R_KEY)
             setOnClickListener { if (event != null) onAction(surfaceId, event) }
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
         }
     }
 
-    /** Lightweight native ChoicePicker: chips for mutually exclusive options, bound to the data model. */
+    /** Lightweight native ChoicePicker: chips bound to the data model, single or multi-select. */
     private fun choicePicker(surfaceId: String, c: JSONObject): View {
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(2)) }
         val options = c.optJSONArray("options") ?: return row
@@ -74,12 +97,8 @@ internal class TeA2uiRenderer(
         val boundPath = (valueProp as? JSONObject)?.optString("@path").orEmpty()
         val multiple = c.optBoolean("multipleSelection", false)
         val current = store.resolve(surfaceId, valueProp)
-        val selectedValues: Set<String> = when (current) {
-            is JSONArray -> (0 until current.length()).map { current.optString(it) }.toSet()
-            is String -> setOf(current)
-            else -> if (current != null) setOf(current.toString()) else emptySet()
-        }
-        for (i in 0 until options.length()) {
+        val selectedValues: Set<String> = A2uiSelection.read(current)
+        for (i in 0 until minOf(options.length(), MAX_CHILDREN)) {
             val option = options.opt(i)
             val value = when (option) {
                 is JSONObject -> option.optString("value").ifBlank { option.optString("label") }
@@ -89,19 +108,21 @@ internal class TeA2uiRenderer(
             val selected = value in selectedValues
             row.addView(txt(label, 14, if (selected) palette.inkOnSignal else palette.onCardSoft, selected).apply {
                 gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
+                minHeight = dp(48); minWidth = dp(48)
                 background = if (selected) rounded(palette.orangeHi, TeTokens.R_KEY, palette.orangeLo) else rounded(palette.inset, TeTokens.R_KEY, palette.cardStroke)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) }
+                isClickable = true
+                isFocusable = true
+                contentDescription = if (selected) "$label，已选中" else label
                 setOnClickListener {
-                    val next: Any = if (multiple) {
-                        JSONArray().apply {
-                            selectedValues.forEach { if (it != value) put(it) }
-                            if (!selected) put(value)
-                        }
-                    } else value
+                    // Re-read the live value at click time: several rapid selections must not build
+                    // on the stale selection captured when the chips were inflated.
+                    val live = store.resolve(surfaceId, valueProp)
+                    val next = A2uiSelection.next(live, value, multiple)
                     if (boundPath.isNotBlank()) store.setData(surfaceId, boundPath, next)
                     store.event(surfaceId, c.optJSONObject("action"))?.let { onAction(surfaceId, it) }
+                    if (boundPath.isNotBlank()) row.post { onStateChanged() }
                 }
-            })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(8) })
         }
         return row
     }
@@ -167,7 +188,7 @@ internal class TeA2uiRenderer(
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
             for (i in 0 until actions.length()) {
                 val child = store.surface(surfaceId)?.components?.get(actions.optString(i)) ?: continue
-                row.addView(component(surfaceId, child))
+                row.addView(component(surfaceId, child, 1))
             }
             card.addView(row)
         }
@@ -201,7 +222,7 @@ internal class TeA2uiRenderer(
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
             for (i in 0 until actions.length()) {
                 val child = store.surface(surfaceId)?.components?.get(actions.optString(i)) ?: continue
-                row.addView(component(surfaceId, child))
+                row.addView(component(surfaceId, child, 1))
             }
             card.addView(row)
         }

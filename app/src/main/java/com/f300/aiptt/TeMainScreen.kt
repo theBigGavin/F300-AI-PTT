@@ -67,8 +67,13 @@ internal class TeMainScreen(
     private lateinit var wifiIcon: TePixelIconView
     private lateinit var signalIcon: TePixelIconView
     private lateinit var batteryIcon: TePixelIconView
-    private val renderer = TeA2uiRenderer(activity, store, palette) { id, event -> listener.onSurfaceAction(id, event) }
-    private val renderedSurfaceIds = LinkedHashSet<String>()
+    private val renderer = TeA2uiRenderer(
+        activity, store, palette,
+        onAction = { id, event -> listener.onSurfaceAction(id, event) },
+        onStateChanged = { renderSurfaces() },
+    )
+    private val renderedSurfaces = LinkedHashMap<String, View>()
+    private val renderedRevisions = HashMap<String, Long>()
 
     /** Composer authority: same pure editing semantics as the original IM shell. */
     private var composer = ComposerState()
@@ -105,7 +110,8 @@ internal class TeMainScreen(
 
     fun clearThread() {
         thread.removeAllViews()
-        renderedSurfaceIds.clear()
+        renderedSurfaces.clear()
+        renderedRevisions.clear()
         thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
@@ -123,17 +129,35 @@ internal class TeMainScreen(
     }
 
     /**
-     * Appends surfaces that have not been drawn yet. Keeping the rendered-id set preserves the
-     * interleaving of user bubbles and assistant cards across turns; clearing the thread resets it.
+     * Synchronises the thread with the A2UiStore: new surfaces are appended, changed surfaces
+     * (cross-turn updateComponents/updateDataModel/local ChoicePicker writes) are re-rendered in
+     * place, and deleted surfaces are removed. Existing order keeps the interleaving of user
+     * bubbles and assistant cards across turns.
      */
     fun renderSurfaces() {
+        val liveIds = store.surfaces().map { it.id }.toSet()
+        for (id in renderedSurfaces.keys.toList()) {
+            if (id !in liveIds) {
+                renderedSurfaces.remove(id)?.let { thread.removeView(it) }
+                renderedRevisions.remove(id)
+            }
+        }
         for (surface in store.surfaces()) {
-            if (surface.id in renderedSurfaceIds) continue
+            val existing = renderedSurfaces[surface.id]
+            if (existing != null && renderedRevisions[surface.id] == surface.revision) continue
             val view = renderer.render(surface.id) ?: continue
             view.tag = "a2ui"
-            renderedSurfaceIds.add(surface.id)
-            thread.removeView(emptyView)
-            thread.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            if (existing == null) {
+                thread.removeView(emptyView)
+                thread.addView(view, params)
+            } else {
+                val index = thread.indexOfChild(existing)
+                thread.removeView(existing)
+                if (index in 0 until thread.childCount) thread.addView(view, index, params) else thread.addView(view, params)
+            }
+            renderedSurfaces[surface.id] = view
+            renderedRevisions[surface.id] = surface.revision
         }
         if (thread.childCount == 0) {
             thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })

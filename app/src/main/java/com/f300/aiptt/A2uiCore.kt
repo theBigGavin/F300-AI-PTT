@@ -17,6 +17,7 @@ internal data class A2uiSurface(
     val catalogId: String,
     val components: LinkedHashMap<String, JSONObject> = LinkedHashMap(),
     var data: Any? = null,
+    var revision: Long = 0L,
 )
 
 data class A2uiEvent(val name: String, val context: Map<String, Any?> = emptyMap())
@@ -28,13 +29,45 @@ internal class A2uiStore {
     fun surfaces(): List<A2uiSurface> = surfaces.values.toList()
     fun removeAll() = surfaces.clear()
 
+    /** Deep copy used for transactional validation and for redraw decisions. */
+    private fun snapshot(): List<A2uiSurface> = surfaces.values.map { surface ->
+        val components = LinkedHashMap<String, JSONObject>()
+        surface.components.forEach { (key, value) -> components[key] = JSONObject(value.toString()) }
+        A2uiSurface(surface.id, surface.catalogId, components, cloneValue(surface.data), surface.revision)
+    }
+
+    private fun restore(snapshot: List<A2uiSurface>) {
+        surfaces.clear()
+        snapshot.forEach { surfaces[it.id] = it }
+    }
+
+    /**
+     * Applies all messages atomically against the real store. Cross-turn updates/data/delete
+     * target surfaces created by earlier replies; a failure restores the previous snapshot.
+     */
+    fun applyAll(messages: List<JSONObject>): Boolean {
+        val backup = snapshot()
+        for (message in messages) {
+            if (!apply(message)) {
+                restore(backup)
+                return false
+            }
+        }
+        return true
+    }
+
     /** Applies one JSON message. Returns true when the message was a recognised state mutation. */
     fun apply(message: JSONObject): Boolean {
         val create = message.optJSONObject("createSurface")
         if (create != null) {
-            val id = create.optString("surfaceId").takeIf { it.isNotBlank() } ?: return false
-            val surface = A2uiSurface(id, create.optString("catalogId", A2uiProtocol.VOICE_CATALOG_ID))
+            val id = create.optString("surfaceId").takeIf { it.isNotBlank() && it.length <= 80 } ?: return false
+            val catalog = create.optString("catalogId", A2uiProtocol.VOICE_CATALOG_ID).ifBlank { A2uiProtocol.VOICE_CATALOG_ID }
+            // Only the bundled native voice catalog can be rendered; an unknown catalog is rejected
+            // instead of being silently drawn with the voice component set.
+            if (catalog != A2uiProtocol.VOICE_CATALOG_ID) return false
+            val surface = A2uiSurface(id, catalog)
             putComponents(surface, create.optJSONArray("components"))
+            surface.revision = 1L
             surfaces[id] = surface
             return true
         }
@@ -42,6 +75,7 @@ internal class A2uiStore {
         if (update != null) {
             val surface = surfaces[update.optString("surfaceId")] ?: return false
             putComponents(surface, update.optJSONArray("components"))
+            surface.revision++
             return true
         }
         val data = message.optJSONObject("updateDataModel")
@@ -50,6 +84,7 @@ internal class A2uiStore {
             val path = data.optString("path", "/").ifBlank { "/" }
             val value = if (data.has("value")) data.opt("value") else JSONObject.NULL
             surface.data = setPath(surface.data, path, value)
+            surface.revision++
             return true
         }
         val delete = message.optJSONObject("deleteSurface")
@@ -73,6 +108,7 @@ internal class A2uiStore {
         val surface = surfaces[surfaceId] ?: return false
         if (!path.startsWith("/")) return false
         surface.data = setPath(surface.data, path, value)
+        surface.revision++
         return true
     }
 
@@ -90,11 +126,18 @@ internal class A2uiStore {
 
     private fun putComponents(surface: A2uiSurface, list: JSONArray?) {
         if (list == null) return
-        for (i in 0 until list.length()) {
+        val limit = minOf(list.length(), MAX_COMPONENTS)
+        for (i in 0 until limit) {
             val component = list.optJSONObject(i) ?: continue
-            val id = component.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val id = component.optString("id").takeIf { it.isNotBlank() && it.length <= 80 } ?: continue
             surface.components[id] = component
         }
+    }
+
+    private fun cloneValue(value: Any?): Any? = when (value) {
+        is JSONObject -> JSONObject(value.toString())
+        is JSONArray -> JSONArray(value.toString())
+        else -> value
     }
 
     private fun getPath(root: Any?, path: String): Any? {
@@ -123,5 +166,28 @@ internal class A2uiStore {
         }
         current.put(parts.last(), value ?: JSONObject.NULL)
         return container
+    }
+
+    companion object {
+        const val MAX_COMPONENTS = 128
+    }
+}
+
+/** Pure selection maths for ChoicePicker; shared by the renderer and JVM tests. */
+internal object A2uiSelection {
+    fun read(current: Any?): Set<String> = when (current) {
+        is JSONArray -> (0 until current.length()).map { current.optString(it) }.toSet()
+        is String -> if (current.isBlank()) emptySet() else setOf(current)
+        null, JSONObject.NULL -> emptySet()
+        else -> setOf(current.toString())
+    }
+
+    fun next(current: Any?, value: String, multiple: Boolean): Any {
+        if (!multiple) return value
+        val selected = read(current)
+        return JSONArray().apply {
+            selected.forEach { if (it != value) put(it) }
+            if (value !in selected) put(value)
+        }
     }
 }

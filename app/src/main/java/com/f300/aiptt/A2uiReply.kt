@@ -18,6 +18,7 @@ internal data class ParsedAgentReply(
 
 internal object A2uiReplyParser {
     private const val FORMAT = "a2ui/1"
+    private const val MAX_MESSAGES = 32
 
     fun parse(content: String): ParsedAgentReply {
         val trimmed = content.trim()
@@ -26,10 +27,16 @@ internal object A2uiReplyParser {
             val envelope = JSONObject(trimmed)
             if (envelope.optString("f300") != FORMAT) return plain(trimmed)
             val array = envelope.optJSONArray("messages") ?: return plain(trimmed)
+            if (array.length() > MAX_MESSAGES) return plain(trimmed)
             val messages = ArrayList<JSONObject>()
             for (i in 0 until array.length()) array.optJSONObject(i)?.let { messages.add(it) }
             if (messages.isEmpty() || !messages.any { isSupported(it) }) return plain(trimmed)
-            val speak = envelope.optString("speak").takeIf { it.isNotBlank() } ?: fallbackSpeech(messages)
+            // The spoken text of a VoiceReply is bound to the text actually displayed on screen so
+            // an agent cannot show one sentence and have the device read a different one aloud.
+            // DraftProposal keeps the agent-provided speech (or the deterministic draft fallback).
+            val voiceDisplay = displayedVoiceReplyText(messages)
+            val explicitSpeech = envelope.optString("speak").takeIf { it.isNotBlank() }
+            val speak = if (explicitSpeech != null) voiceDisplay ?: explicitSpeech else fallbackSpeech(messages)
             ParsedAgentReply(speak, "", messages, true)
         } catch (_: Throwable) {
             plain(trimmed)
@@ -39,15 +46,30 @@ internal object A2uiReplyParser {
     /** Applies all supported messages atomically; invalid envelopes leave the store untouched. */
     fun apply(store: A2uiStore, reply: ParsedAgentReply): Boolean {
         if (!reply.structured) return false
-        val probe = A2uiStore()
-        for (message in reply.a2uiMessages) if (!probe.apply(message)) return false
-        for (message in reply.a2uiMessages) store.apply(message)
-        return true
+        // Apply transactionally against the real store so updateComponents/updateDataModel/
+        // deleteSurface can refer to surfaces created by earlier replies. applyAll restores the
+        // pre-call snapshot when any message is invalid.
+        return store.applyAll(reply.a2uiMessages)
     }
 
     private fun isSupported(message: JSONObject): Boolean =
         message.has("createSurface") || message.has("updateComponents") ||
             message.has("updateDataModel") || message.has("deleteSurface")
+
+    private fun displayedVoiceReplyText(messages: List<JSONObject>): String? {
+        var spoken: String? = null
+        for (message in messages) {
+            val components = message.optJSONObject("createSurface")?.optJSONArray("components")
+                ?: message.optJSONObject("updateComponents")?.optJSONArray("components") ?: continue
+            for (i in 0 until components.length()) {
+                val c = components.optJSONObject(i) ?: continue
+                if (c.optString("component") != "VoiceReply") continue
+                val text = c.optString("text").trim()
+                if (text.isNotBlank()) spoken = text
+            }
+        }
+        return spoken
+    }
 
     /** Prefer agent-provided `speak`; otherwise read VoiceReply/DraftProposal text for local TTS. */
     private fun fallbackSpeech(messages: List<JSONObject>): String {

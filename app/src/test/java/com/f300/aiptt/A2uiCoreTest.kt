@@ -60,6 +60,46 @@ class A2uiCoreTest {
         assertFalse(store.apply(JSONObject("""{"version":"1.0","updateComponents":{"surfaceId":"missing","components":[]}}""")))
     }
 
+    @Test
+    fun unknownCatalogIsRejectedInsteadOfBeingRenderedAsVoice() {
+        val unknown = JSONObject()
+            .put("version", "1.0")
+            .put("createSurface", JSONObject()
+                .put("surfaceId", "evil")
+                .put("catalogId", "https://evil.example/catalog.json")
+                .put("components", JSONArray().put(JSONObject("""{"id":"root","component":"VoiceReply","text":"hi"}"""))))
+        assertFalse(store.apply(unknown))
+        assertNull(store.surface("evil"))
+    }
+
+    @Test
+    fun choicePickerSelectionMathTogglesMultiSelectWithoutLosingOtherChips() {
+        val first = A2uiSelection.next(null, "a", multiple = true)
+        assertEquals(setOf("a"), A2uiSelection.read(first))
+        val second = A2uiSelection.next(first, "b", multiple = true)
+        assertEquals(setOf("a", "b"), A2uiSelection.read(second))
+        val toggledOff = A2uiSelection.next(second, "a", multiple = true)
+        assertEquals(setOf("b"), A2uiSelection.read(toggledOff))
+        assertEquals("a", A2uiSelection.next(second, "a", multiple = false))
+        assertEquals(emptySet<String>(), A2uiSelection.read(null))
+    }
+
+    @Test
+    fun revisionsIncreaseOnEveryMutationSoTheThreadCanRedrawInPlace() {
+        store.apply(create("s", """{"id":"root","component":"Column","children":[]}"""))
+        val created = store.surface("s")!!.revision
+        store.apply(JSONObject("""{"version":"1.0","updateComponents":{"surfaceId":"s","components":[{"id":"root","component":"Column","children":[]}]}}"""))
+        val updated = store.surface("s")!!.revision
+        store.apply(JSONObject("""{"version":"1.0","updateDataModel":{"surfaceId":"s","path":"/a","value":"x"}}"""))
+        val dataUpdated = store.surface("s")!!.revision
+        store.setData("s", "/a", "y")
+        val localWrite = store.surface("s")!!.revision
+        assertTrue(created > 0)
+        assertTrue(updated > created)
+        assertTrue(dataUpdated > updated)
+        assertTrue(localWrite > dataUpdated)
+    }
+
     private fun create(id: String, component: String): JSONObject = JSONObject()
         .put("version", "1.0")
         .put("createSurface", JSONObject()
