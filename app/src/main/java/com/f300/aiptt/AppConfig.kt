@@ -59,10 +59,15 @@ data class AppConfig(
                 val plainPin = root.optString("kioskExitPin", "").trim()
                 var pinValue = plainPin
                 var pinHash = root.optString("kioskExitPinHash", "").trim()
-                // Provisioning accepts a plaintext kioskExitPin once; persist only its salted
-                // PBKDF2 hash in the private config immediately. If the rewrite fails we keep the
-                // plaintext value in memory so the operator can still leave Kiosk.
-                if (KioskExitPolicy.isValidPin(plainPin) && !KioskPinHash.isHashed(pinHash) && privateFile.isFile) {
+            // Provisioning/rotation accepts a plaintext kioskExitPin; persist only its salted
+            // PBKDF2 hash in the private config immediately (replacing any older hash). If the
+            // rewrite fails we keep the plaintext value in memory so the operator can still
+            // leave Kiosk.
+            // A valid plaintext PIN always wins (verifyPin checks plaintext first), so migrate it
+            // even when an older hash is already present: this is both first-run provisioning and
+            // the supported operator PIN rotation path. The old hash is replaced and the plaintext
+            // field is removed from the private file immediately.
+            if (KioskExitPolicy.isValidPin(plainPin) && privateFile.isFile) {
                     val migrated = migratePinToHash(privateFile, root, plainPin)
                     if (migrated != null) {
                         pinValue = ""

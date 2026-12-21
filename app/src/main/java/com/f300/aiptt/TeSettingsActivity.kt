@@ -459,6 +459,10 @@ class TeSettingsActivity : Activity() {
             .create()
         dialog.setOnShowListener {
             val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            // Spoken feedback for screen-reader users: announce wrong PINs, lockout start and
+            // expiry once. The per-second countdown stays visual (input.error / button text) and
+            // is not re-announced every second.
+            var lockoutAnnounced = false
             val tick: Runnable = object : Runnable {
                 override fun run() {
                     val remaining = pinRemainingSeconds()
@@ -466,13 +470,22 @@ class TeSettingsActivity : Activity() {
                         positive.isEnabled = false
                         positive.text = "已锁定（${remaining}s）"
                         input.error = "尝试次数过多，请 ${remaining} 秒后再试"
+                        if (!lockoutAnnounced) {
+                            lockoutAnnounced = true
+                            input.announceForAccessibility("尝试次数过多，已锁定 ${remaining} 秒，请稍后再试。")
+                        }
                         handler.postDelayed(this, 1000)
                     } else {
                         // Expiry (including one that elapsed while the app was stopped) resets attempts.
+                        val wasLocked = lockoutAnnounced || positive.text?.toString()?.startsWith("已锁定") == true
                         resetPinGuard()
                         positive.isEnabled = true
                         positive.text = "确认退出"
                         input.error = null
+                        if (wasLocked) {
+                            lockoutAnnounced = false
+                            input.announceForAccessibility("已解除锁定，可以重新输入 PIN。")
+                        }
                     }
                 }
             }
@@ -502,7 +515,9 @@ class TeSettingsActivity : Activity() {
                         tick.run()
                     } else {
                         savePinGuard()
-                        input.error = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
+                        val message = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
+                        input.error = message
+                        input.announceForAccessibility(message)
                     }
                 }
             }
