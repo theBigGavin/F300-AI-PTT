@@ -881,6 +881,41 @@ await test('pairing setup seeds authToken once and rotateApiToken revokes old Be
   return { seededOldToken: true, oldTokenAfterRotate: 401, newTokenAfterRotate: 200, rotateTwiceChangesToken: true };
 });
 
+await test('managed frpc writes a generated config from pairing credentials and skips a missing binary safely', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-frpc-'));
+  const pairingPath = path.join(dir, 'pairing.json');
+  await writeFile(pairingPath, JSON.stringify({
+    v: 1, agentId: 'unit-managed', name: 'Unit Managed', serverName: 'unit-managed-proxy',
+    secretKey: 'c'.repeat(64), bindPort: 18128,
+    frpsAddr: '127.0.0.1', frpsPort: 7000, frpsToken: 'unit-frps-token-123',
+    fingerprint: 'EF'.repeat(32), ttlSeconds: 604800, apiToken: 'm'.repeat(64),
+  }, null, 2));
+  const bridge = await startBridge({
+    config: { pairingConfigPath: pairingPath, frpcBinaryPath: path.join(dir, 'missing-frpc.exe') },
+    createAgent() { throw new Error('managed frpc test must not create an agent'); },
+  });
+  try {
+    await waitFor(() => bridge.state.logs.some((line) => line.includes('managed frpc skipped: frpcBinaryPath does not exist')), 'managed frpc skip log');
+    const cfgPath = pairingPath.replace(/\.json$/i, '.frpc.toml');
+    const text = readFileSync(cfgPath, 'utf8');
+    assert.ok(text.includes('serverAddr = "127.0.0.1"'), text);
+    assert.ok(text.includes('serverPort = 7000'), text);
+    assert.ok(text.includes('auth.token = "unit-frps-token-123"'), text);
+    assert.ok(text.includes('name = "unit-managed-proxy"'), text);
+    assert.ok(text.includes('type = "stcp"'), text);
+    assert.ok(text.includes(`secretKey = "${'c'.repeat(64)}"`), text);
+    assert.ok(text.includes(`localPort = ${bridge.port}`), text);
+    assert.ok(!bridge.state.logs.some((line) => line.includes('managed frpc started')), 'missing binary must not start a child');
+    const health = await (await fetch(`${bridge.url}/health`)).json();
+    assert.equal(health.status, 'ok');
+    assert.equal(bridge.state.creations.length, 0);
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { configGenerated: true, missingBinarySkipped: true, bridgeHealthy: true };
+});
+
 // ---------------------------------------------------------------------------
 const passed = results.filter((result) => result.ok).length;
 const report = { schema: 'dsh-shengtan-a2ui-bridge/unit-evidence/1', testedAt: new Date().toISOString(), runtime: process.version, kind: 'in-process mock DSH services (no model calls)', total: results.length, passed, failed: results.length - passed, results };
