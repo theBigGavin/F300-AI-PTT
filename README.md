@@ -77,13 +77,15 @@ gradlew.bat testDebugUnitTest assembleDebug
 
 ## 配置 AI 接口
 
-将 `config.example.json` 复制到设备的以下位置，并重命名为 `config.json`：
+0.4.0 起 `config.json` 以应用私有目录 `files/config.json` 为准（首次加载时权限收紧为仅应用可读写）。首次配置可临时把 `config.example.json` 复制为设备的以下位置并命名为 `config.json`：
 
 ```text
 /sdcard/Android/data/com.f300.aiptt/files/config.json
 ```
 
-填写 `baseUrl`、`apiKey` 和 `model`，并将 `testMode` 设为 `false`。`baseUrl` 通常为服务接口的 `/v1` 根地址，不要包含 `/chat/completions`。请通过安全渠道保存密钥，不要将真实 `config.json` 提交到仓库。
+填写 `baseUrl`、`apiKey` 和 `model`，并将 `testMode` 设为 `false`。`baseUrl` 通常为服务接口的 `/v1` 根地址，不要包含 `/chat/completions`。首次启动时应用会把外部 `config.json` 导入私有目录并删除外部副本；之后私有配置为唯一权威，外部残留会被清除，避免其他应用/ADB 篡改。请通过安全渠道保存密钥，不要将真实 `config.json` 提交到仓库。
+
+网络安全配置只允许 `127.0.0.1`/`localhost` 回环使用明文 HTTP（用于本机 frp visitor → Agent API）；远程模型接口与更新地址必须使用 HTTPS，明文 HTTP 会被系统拒绝。
 
 实体键值：PTT = F9（139，扫描码 88）、A = F10（140）、B = F11（141）。原厂系统会在应用收到事件前把 F12 转为虚拟 BACK，因此 `system-config/Vendor_0001_Product_0001.kl` 将 PTT 的扫描码 88 改为 F9；应用默认配置同步使用 F9。可在配置文件的 `keys` 中调整。
 
