@@ -49,8 +49,12 @@ internal object KioskExitPolicy {
     /**
      * Remaining cooldown with tamper resistance: within the same boot the monotonic elapsed
      * deadline is authoritative, so changing the wall clock cannot shorten or extend the lock.
-     * After a reboot (or if the elapsed deadline is unavailable) the wall deadline is used but
-     * capped at one full cooldown, so a far-future clock cannot lock the device for long.
+     * Across a reboot the monotonic clock is meaningless and the wall clock may have been moved
+     * forwards to make the stored deadline look expired (or backwards to extend it). Therefore any
+     * persisted lockout record that survives a reboot always costs one full cooldown from the next
+     * check, independent of the wall clock. A lockout that expired normally clears its guard on the
+     * next tick, so only an in-progress lockout at shutdown reaches this branch. Legacy guards with
+     * a wall deadline but no elapsed deadline use the same conservative one-full-cooldown rule.
      */
     fun effectiveRemainingSeconds(
         lockoutUntilWallMs: Long,
@@ -61,6 +65,6 @@ internal object KioskExitPolicy {
         maxSeconds: Int = LOCKOUT_SECONDS,
     ): Int {
         if (sameBoot && lockoutUntilElapsedMs > 0L) return remainingLockoutSeconds(lockoutUntilElapsedMs, elapsedNowMs)
-        return minOf(remainingLockoutSeconds(lockoutUntilWallMs, wallNowMs), maxSeconds)
+        return if (lockoutUntilWallMs > 0L || lockoutUntilElapsedMs > 0L) maxSeconds else 0
     }
 }

@@ -411,15 +411,33 @@ class TeSettingsActivity : Activity() {
     /**
      * Private guard state survives Activity/process restarts so force-stopping cannot reset the
      * cooldown. Within one boot the monotonic elapsed deadline is authoritative, so changing the
-     * wall clock cannot shorten the lock; after a reboot the wall deadline is capped at 30 s.
+     * wall clock cannot shorten the lock; after a reboot any persisted lockout always costs one
+     * full 30 s cooldown from the next check, independent of the wall clock (so moving the clock
+     * forward before rebooting cannot bypass the lock).
      */
-    private fun pinRemainingSeconds(): Int = KioskExitPolicy.effectiveRemainingSeconds(
-        lockoutUntilWallMs = pinLockoutUntil,
-        wallNowMs = System.currentTimeMillis(),
-        lockoutUntilElapsedMs = pinLockoutUntilElapsed,
-        elapsedNowMs = SystemClock.elapsedRealtime(),
-        sameBoot = pinGuardBootCount >= 0 && pinGuardBootCount == currentBootCount(),
-    )
+    private fun pinRemainingSeconds(): Int {
+        val boot = currentBootCount()
+        val sameBoot = pinGuardBootCount == boot
+        val hasLock = pinLockoutUntil > 0L || pinLockoutUntilElapsed > 0L
+        if (hasLock && (!sameBoot || pinLockoutUntilElapsed <= 0L)) {
+            // First check after a reboot (or a legacy guard without a monotonic deadline): re-arm
+            // exactly one full cooldown on this boot's monotonic clock and persist it, so the
+            // countdown decreases normally and restarting the app within this boot cannot reset
+            // it. The wall deadline is kept for diagnostics/audit only; same-boot decisions use
+            // the elapsed deadline.
+            pinLockoutUntil = System.currentTimeMillis() + KioskExitPolicy.LOCKOUT_SECONDS * 1000L
+            pinLockoutUntilElapsed = SystemClock.elapsedRealtime() + KioskExitPolicy.LOCKOUT_SECONDS * 1000L
+            pinGuardBootCount = boot
+            savePinGuard()
+        }
+        return KioskExitPolicy.effectiveRemainingSeconds(
+            lockoutUntilWallMs = pinLockoutUntil,
+            wallNowMs = System.currentTimeMillis(),
+            lockoutUntilElapsedMs = pinLockoutUntilElapsed,
+            elapsedNowMs = SystemClock.elapsedRealtime(),
+            sameBoot = pinGuardBootCount == boot,
+        )
+    }
 
     private fun loadPinGuard() {
         val prefs = getSharedPreferences("kiosk_guard", MODE_PRIVATE)

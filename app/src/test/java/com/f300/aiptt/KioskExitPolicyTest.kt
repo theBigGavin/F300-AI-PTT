@@ -69,11 +69,17 @@ class KioskExitPolicyTest {
         assertEquals(27, KioskExitPolicy.effectiveRemainingSeconds(wallUntil, wallNow - 3_600_000L, elapsedUntil, elapsedNow, sameBoot = true))
         // Monotonic deadline passed even though wall says far future: lock ends.
         assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 3_600_000L, wallNow, elapsedUntil, elapsedUntil + 1, sameBoot = true))
-        // Different boot: wall deadline applies but is capped at one full cooldown.
+        // Different boot: an active persisted lockout always costs one full cooldown from the next
+        // check, regardless of how the wall clock was moved before/after reboot.
         assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 3_600_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
-        assertEquals(10, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 10_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
-        assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(wallNow - 5_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
-        // No elapsed deadline recorded: fall back to capped wall even when boot id matches.
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 10_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow - 5_000L, wallNow, elapsedUntil, elapsedNow, sameBoot = false))
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow - 3_600_000L, wallNow + 3_600_000L, elapsedUntil, elapsedNow, sameBoot = false))
+        // No elapsed deadline recorded: legacy guard still costs one full cooldown.
         assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow + 999_000L, wallNow, 0L, elapsedNow, sameBoot = true))
+        assertEquals(30, KioskExitPolicy.effectiveRemainingSeconds(wallNow - 999_000L, wallNow, 0L, elapsedNow, sameBoot = true))
+        // No persisted lockout record: nothing to enforce.
+        assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(0L, wallNow, 0L, elapsedNow, sameBoot = false))
+        assertEquals(0, KioskExitPolicy.effectiveRemainingSeconds(0L, wallNow, 0L, elapsedNow, sameBoot = true))
     }
 }
