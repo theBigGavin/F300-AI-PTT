@@ -62,6 +62,7 @@ class TeSettingsActivity : Activity() {
     private var updateState = UpdateUiState.IDLE
     private var updateStatusLine = ""
     private var updateDetailLine = ""
+    private var awaitingInstallerReturn = false
     private var updateError = false
     private val positiveTeal: Int
         get() = palette.tealInk
@@ -117,6 +118,21 @@ class TeSettingsActivity : Activity() {
         if (AppPreferences.kioskEnabled(this)) {
             KioskController.enter(this)
             scheduleKioskRefresh()
+        }
+        if (awaitingInstallerReturn) {
+            awaitingInstallerReturn = false
+            if (updateState == UpdateUiState.READY && downloadedUpdate?.isFile == true) {
+                // If installation had succeeded this process would normally have been replaced. Coming
+                // back to the same READY state means the installer returned without updating the app
+                // (cancelled, or blocked by a vendor whitelist / device policy). Do not keep claiming
+                // that the installer is opening.
+                refreshUpdateInfo(
+                    "系统安装未完成",
+                    "系统安装界面已返回，但声谈仍是当前版本（v${BuildConfig.VERSION_NAME} / BUILD ${BuildConfig.VERSION_CODE}）。" +
+                        "可能取消了安装，或设备厂商白名单/系统策略阻止了侧载安装。已校验的更新包仍保存在本机，" +
+                        "可点「再次打开安装」重试；仍失败时请联系管理员，或通过电脑 adb 安装同一更新包。",
+                )
+            }
         }
     }
 
@@ -752,8 +768,10 @@ class TeSettingsActivity : Activity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 clipData = ClipData.newUri(contentResolver, "声谈更新包", uri)
             }
+            awaitingInstallerReturn = true
             startActivity(intent)
         } catch (error: Exception) {
+            awaitingInstallerReturn = false
             updateState = UpdateUiState.READY
             refreshUpdateInfo("更新包已就绪", "无法自动打开系统安装界面：${error.message ?: error.javaClass.simpleName}\n可点右侧按钮重试。", error = true)
             setUpdateButton("再次打开安装")

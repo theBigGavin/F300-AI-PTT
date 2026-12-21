@@ -65,7 +65,8 @@ python tools/release/sign_update_manifest.py \
 ## 当前边界
 
 - 已实现并单测：清单签名验证、嵌入真实发布公钥、拒绝未签名/篡改/错误密钥/非 HTTPS（回环除外）、下载后哈希/大小/版本检查代码保留。
-- **未做**：真实 HTTPS 更新服务器与 OTA 下载/安装端到端实测；当前更新源仍为空；旧版本 App（<0.4.0 Round 6）不验证签名，升级到本版前无法靠签名防旧清单；发布私钥备份/移交/轮换流程仍为运维待办。
+- **Round 38 回环 OTA 实测**：本地 HTTP（`adb reverse` 127.0.0.1:18080）+ 临时发布私钥签名的 0.4.1-test/33 更新清单（签完删除私钥，测试包不交付）。应用验签清单→“发现新版本”→下载 297,235,399 B（33 s）→SHA-256/大小校验→调起 `com.android.packageinstaller/.PackageInstallerActivity` 全部通过；**DOSMONO T2 厂商 PackageInstaller 以 `hyst app not in white list,not allow install!!!!!!` 拒绝安装**，安装未完成（已安装仍 32）。修复安装器返回后仍显示“正在打开系统安装界面”的误导文案为“系统安装未完成”并真机复验。`adb install -r` 测试 33 成功且保留 Kiosk/config/vaults；降级 32 被拒（`INSTALL_FAILED_VERSION_DOWNGRADE`），故官方构建号升至 **34**（versionName 0.4.0），`verify_release_artifacts.py` 版本断言同步为 34；后续更新清单 versionCode 必须 >34。证据：`round38-ota-e2e.json`、`round38-signed-update-manifest.json`、`round38-installer-blocked.log`、`round38-install-downgrade-logs.txt`。
+- **未做**：真实 HTTPS 更新服务器/TLS/CDN、真实 F300/OEM 上应用驱动安装（测试机被厂商白名单拦截）、Device Owner 静默安装路径、灰度/回滚/签名轮换；当前更新源仍为空；旧版本 App（<0.4.0 Round 6）不验证签名，升级到本版前无法靠签名防旧清单；发布私钥备份/移交/轮换流程仍为运维待办。
 
 ## 发布物门禁脚本（verify_release_artifacts.py）
 
@@ -78,7 +79,7 @@ python tools\release\verify_release_artifacts.py --json-out verification\audit-2
 脚本只依赖 Python 标准库、`.toolchain/android-sdk/build-tools/35.0.0/{aapt.exe,lib/apksigner.jar}` 与 `.toolchain/jdk17/bin/java.exe`（可用 `--dist/--sdk/--java` 覆盖）。**43 项检查**（全部通过才 exit 0）：
 
 1. `SHA256SUMS.txt` 与目录内实际 APK 集合完全一致，且每个 APK 哈希匹配（6 个 APK）。
-2. kiosk/standalone/release/debug 均为 `com.f300.aiptt` versionCode `32` / versionName `0.4.0`（`aapt dump badging`）。
+2. kiosk/standalone/release/debug 均为 `com.f300.aiptt` versionCode `34` / versionName `0.4.0`（`aapt dump badging`；Round 38 起官方构建号 34）。
 3. 签名（`apksigner verify --print-certs`）：kiosk/standalone/release 与 release-signed androidTest 证书 SHA-256 必须为发布证书 `238906f6…c252ed`（DN `CN=F300 ShengTan Release`）；debug 与 debug androidTest 必须为 Android Debug 证书 `0a33c978…fcb2db`。
 4. Manifest 分层（`aapt dump xmltree`）：三个生产变体不得 `android:debuggable=true`、不得包含 `TePreviewActivity`；debug 必须 debuggable 且包含 `TePreviewActivity`。
 5. 资产分层：三个生产变体不得包含任何 debug-only 资产（`tts-matcha/lexicon-en-us.matcha.txt`、`tts-matcha/model-steps-3.onnx`、`tts-matcha/vocos-16khz-univ.onnx`、`tts-piper-streaming-a12/{encoder,decoder}.onnx`）；debug 必须包含全部 5 项；三个生产 APK 资产集合相同且为 debug 子集。

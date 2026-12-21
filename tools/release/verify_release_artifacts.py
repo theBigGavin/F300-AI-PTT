@@ -3,7 +3,7 @@
 
 Checks the contents of dist/F300-ShengTan-<version>/ before handing artifacts to anyone:
   1. SHA256SUMS.txt matches every APK actually present in the dist directory.
-  2. Every main APK is com.f300.aiptt versionCode 32 / versionName 0.4.0.
+  2. Every main APK is com.f300.aiptt versionCode 34 / versionName 0.4.0.
   3. Signatures: kiosk / standalone / release and the release-signed test APK use the
      production release certificate; debug + debug test APK use Android Debug.
   4. Manifest layering: production APKs are not debuggable and contain no TePreviewActivity;
@@ -141,7 +141,7 @@ def main() -> int:
         apk = dist / FILES[key]
         badging = run([str(aapt), "dump", "badging", str(apk)])
         m = re.search(r"package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'", badging.stdout)
-        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == "32" and m.group(3) == "0.4.0", m.group(0) if m else badging.stderr[:120])
+        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == "34" and m.group(3) == "0.4.0", m.group(0) if m else badging.stderr[:120])
 
         signer = run([java, "-jar", str(apksigner_jar), "verify", "--print-certs", str(apk)])
         cert = re.search(r"certificate SHA-256 digest: ([0-9a-fA-F]{64})", signer.stdout)
