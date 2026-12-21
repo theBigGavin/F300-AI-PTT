@@ -217,13 +217,15 @@ class TeAgentsActivity : Activity() {
     }
 
     private fun showAgentMenu(agent: AgentRecord) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(agent.name)
             .setItems(arrayOf("重命名", "解绑")) { _, which ->
                 if (which == 0) showRename(agent) else confirmUnbind(agent)
             }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dialog.show()
+        TeDialogs.scale(dialog, this)
     }
 
     private fun showRename(agent: AgentRecord) {
@@ -231,21 +233,25 @@ class TeAgentsActivity : Activity() {
             setText(agent.name); setSelection(agent.name.length); setSingleLine(true)
             contentDescription = "Agent 名称"
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("重命名 Agent")
             .setView(input)
             .setPositiveButton("保存") { _, _ ->
                 if (!runtime.rename(agent.agentId, input.text.toString())) {
-                    AlertDialog.Builder(this).setTitle("名称无效").setMessage("请输入 1–40 个字符的名称。").setPositiveButton("好", null).show()
+                    val invalid = AlertDialog.Builder(this).setTitle("名称无效").setMessage("请输入 1–40 个字符的名称。").setPositiveButton("好", null).create()
+                    invalid.show()
+                    TeDialogs.scale(invalid, this)
                 }
                 renderList()
             }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dialog.show()
+        TeDialogs.scale(dialog, this)
     }
 
     private fun confirmUnbind(agent: AgentRecord) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("解绑 ${agent.name}？")
             .setMessage("将从本机移除配对信息与 frp visitor；Agent 端仍需自行撤销密钥。")
             .setPositiveButton("解绑") { _, _ ->
@@ -255,6 +261,8 @@ class TeAgentsActivity : Activity() {
                 refreshStatuses()
             }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dialog.show()
+        TeDialogs.scale(dialog, this)
     }
 }

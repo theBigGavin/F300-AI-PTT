@@ -486,6 +486,7 @@ class TeSettingsActivity : Activity() {
             .setNegativeButton("取消", null)
             .create()
         dialog.setOnShowListener {
+            TeDialogs.scale(dialog, this@TeSettingsActivity)
             val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             // Spoken feedback for screen-reader users: announce wrong PINs, lockout start and
             // expiry once. The per-second countdown stays visual (input.error / button text) and
