@@ -14,8 +14,12 @@ internal object TeTokens {
     const val CREAM = 0xFFFCFAF3.toInt()
     const val CREAM_DIM = 0xFFF1EEE2.toInt()
     const val INK = 0xFF20221F.toInt()
-    const val INK_SOFT = 0xFF555A50.toInt()
-    const val MUTED = 0xFF64685E.toInt()
+    // Darkened from #555A50/#64685E so small text stays >=4.5:1 on the darkest PUTTY page stop
+    // (#CBC9BE) as well as on cards; contrast is pinned by TeContrastTest.
+    const val INK_SOFT = 0xFF50554B.toInt()
+    const val MUTED = 0xFF50544B.toInt()
+    // Dark teal for text/icons placed on light cards; TEAL itself is a signal fill behind dark ink.
+    const val TEAL_INK = 0xFF0A6863.toInt()
 
     // Small-area signal colours: orange = input/record/primary, teal = output/link, yellow = delete/accent
     const val ORANGE = 0xFFFF5A1F.toInt()

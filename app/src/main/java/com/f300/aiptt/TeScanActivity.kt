@@ -245,12 +245,19 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         stepsView.removeAllViews()
         val steps = listOf(Triple("1", "Agent 生成二维码", true), Triple("2", "扫描二维码", foundInvite != null), Triple("3", "确认绑定", false))
         steps.forEachIndexed { index, (num, label, active) ->
+            // Inactive step circles used muted-on-muted (~1.2:1). Active uses orange+ink; completed
+            // step uses dark teal+ink; pending steps use the card inset with page ink.
             val color = when {
                 active -> palette.orangeHi
-                num == "1" -> palette.teal
-                else -> palette.muted
+                num == "1" -> palette.tealInk
+                else -> palette.inset
             }
-            stepsView.addView(ui.txt(num, 9.5f.toInt(), if (active) palette.inkOnSignal else palette.onPageSoft, true).apply {
+            val numberColor = when {
+                active -> palette.inkOnSignal
+                num == "1" -> palette.onDock
+                else -> palette.onPage
+            }
+            stepsView.addView(ui.txt(num, 9.5f.toInt(), numberColor, true).apply {
                 gravity = Gravity.CENTER; background = ui.circle(color)
             }, LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)))
             stepsView.addView(ui.txt(label, 11, if (active) palette.onPage else palette.muted, active), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(5); marginEnd = ui.dp(9) })
@@ -475,7 +482,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         try {
             val record = runtime.bindQr(raw)
             candidateFound.text = "● 已绑定 · frpc 正在启动"
-            candidateFound.setTextColor(palette.teal)
+            candidateFound.setTextColor(palette.tealInk)
             Toast.makeText(applicationContext, "已绑定 ${record.name}，已切换到该 Agent", Toast.LENGTH_SHORT).show()
             setResult(RESULT_OK)
             handler.postDelayed({ if (!isDestroyed) finish() }, 450L)

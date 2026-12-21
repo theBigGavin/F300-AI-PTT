@@ -338,7 +338,9 @@ internal class TeMainScreen(
         addView(txt("当前对话", 11, palette.onPageSoft, true).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(agentView.apply {
             textSize = 11f; setTextColor(palette.onPage); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = rounded(palette.card, TeTokens.R_KEY, palette.onPageSoft); setPadding(dp(8), dp(5), dp(8), dp(5))
+            // 48dp minimum touch target (was a 22.7dp text pill).
+            minHeight = dp(48); minWidth = dp(48); gravity = Gravity.CENTER_VERTICAL
+            background = rounded(palette.card, TeTokens.R_KEY, palette.onPageSoft); setPadding(dp(10), 0, dp(10), 0)
             contentDescription = "切换当前 Agent"
             setOnClickListener { listener.onAgentClick() }
         })
@@ -346,8 +348,8 @@ internal class TeMainScreen(
 
     private fun actions(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(8))
-        addView(actionButton("play", palette.orange, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
-        addView(actionButton("plus", palette.tealLo, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        addView(actionButton("play", palette.orangeInk, "重播") { listener.onReplay() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+        addView(actionButton("plus", palette.tealInk, "新建对话") { listener.onNewChat() }, LinearLayout.LayoutParams(0, dp(48), 1f))
     }
 
     private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): View = LinearLayout(activity).apply {
@@ -425,7 +427,7 @@ internal class TeMainScreen(
         setIcon(iconName, tint); background = rounded(color, TeTokens.R_CARD, palette.insetStroke); setPadding(dp(11), dp(11), dp(11), dp(11))
         contentDescription = if (iconName == "keys") "按键说明" else "设置"
         setOnClickListener { click() }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)) }
+}.also { it.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)) }
 
     private fun icon(name: String, sizeDp: Int, color: Int): TePixelIconView = TePixelIconView(activity).apply {
         setIcon(name, color); layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))

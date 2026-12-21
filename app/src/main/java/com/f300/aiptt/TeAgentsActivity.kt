@@ -194,7 +194,7 @@ class TeAgentsActivity : Activity() {
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(7) })
                 })
                 addView(ui.mono("${agent.agentId} / FRP-STCP / 127.0.0.1:${agent.bindPort}", 9.5f.toInt(), soft, true).apply { setPadding(0, ui.dp(6), 0, 0) })
-                addView(ui.txt("● $status", 12, if (on) palette.teal else soft, true).apply { setPadding(0, ui.dp(5), 0, 0) })
+                addView(ui.txt("● $status", 12, if (on) (if (active) palette.teal else palette.tealInk) else soft, true).apply { setPadding(0, ui.dp(5), 0, 0) })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(ui.icon("back", 16, if (active) palette.onDockSoft else palette.muted))
         }

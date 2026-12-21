@@ -57,7 +57,7 @@ class TeSettingsActivity : Activity() {
     private var updateDetailLine = ""
     private var updateError = false
     private val positiveTeal: Int
-        get() = if (palette == TePalettes.graphite) palette.teal else palette.tealLo
+        get() = palette.tealInk
 
     private enum class UpdateUiState { IDLE, CHECKING, LATEST, AVAILABLE, DOWNLOADING, READY, ERROR_CHECK, ERROR_DOWNLOAD }
 
@@ -146,7 +146,7 @@ class TeSettingsActivity : Activity() {
     // 01 theme
     private fun buildThemeSection(): LinearLayout = moduleCard("settings-theme", "01", palette.orange, "外观配色", "暖灰 PUTTY / 石墨 GRAPHITE，全界面同步").apply {
         themeRow = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
-        addView(themeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(46)).apply { topMargin = ui.dp(10) })
+        addView(themeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
         renderTheme()
     }
 
@@ -230,7 +230,7 @@ class TeSettingsActivity : Activity() {
             addView(previewLabel.apply { setPadding(ui.dp(8), 0, 0, 0) })
             setOnClickListener { togglePreview() }
         }
-        addView(previewButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(43)).apply { topMargin = ui.dp(10) })
+        addView(previewButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
         addView(LinearLayout(this@TeSettingsActivity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) }
@@ -266,7 +266,7 @@ class TeSettingsActivity : Activity() {
         val button = ui.txt(action, 11.5f, palette.onCard, true).apply {
             gravity = Gravity.CENTER; background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
             setPadding(ui.dp(10), 0, ui.dp(10), 0); isClickable = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(30)).apply { marginStart = ui.dp(6) }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply { marginStart = ui.dp(6) }
             setOnClickListener { onClick() }
         }
         val row = LinearLayout(this).apply {
@@ -285,7 +285,7 @@ class TeSettingsActivity : Activity() {
 
     private fun buildFontSection(): LinearLayout = moduleCard("settings-font", "05", palette.teal, "字体大小", "立即预览，返回对话后继续生效").apply {
         fontRow = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
-        addView(fontRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(36)).apply { topMargin = ui.dp(10) })
+        addView(fontRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
         renderFont()
     }
 

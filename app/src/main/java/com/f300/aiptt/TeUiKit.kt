@@ -58,7 +58,8 @@ internal class TeUiKit(private val activity: Activity, val palette: TePalette) {
         setPadding(dp(11), dp(11), dp(11), dp(11))
         contentDescription = description
         setOnClickListener { click() }
-        layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+    // 48dp minimum touch target for header keys (was 46dp).
+    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
     }
 
     /**
