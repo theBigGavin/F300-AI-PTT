@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -66,6 +67,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
     private var speaking = false
     private var lastSpeechText = ""
+    private var lastPlaybackPlayedMs = 0L
+    private var lastPlaybackTotalMs = 0L
+    private var lastPlaybackLogSecond = -1L
     private var newChatConfirming = false
     private var confirmDialog: AlertDialog? = null
     private var recordingStartedAt = 0L
@@ -120,6 +124,20 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         currentTheme = AppPreferences.theme(this)
         val palette = TePalettes.of(this)
         screen = TeMainScreen(this, this, a2uiStore, palette)
+        player.onPlaybackProgress = { playedMs, totalMs, rms ->
+            handler.post {
+                if (!isDestroyed && speaking) {
+                    lastPlaybackPlayedMs = playedMs
+                    if (totalMs > lastPlaybackTotalMs) lastPlaybackTotalMs = totalMs
+                    val second = playedMs / 1000L
+                    if (second != lastPlaybackLogSecond) {
+                        lastPlaybackLogSecond = second
+                        Log.i("F300Playback", "playedMs=$playedMs totalMs=$totalMs rms=${String.format(Locale.US, "%.3f", rms)}")
+                    }
+                    screen.setPlayback(true, playedMs, lastPlaybackTotalMs, rms)
+                }
+            }
+        }
         recordingOverlay = TeRecordingOverlay(this)
         val host = FrameLayout(this).apply {
             addView(screen.root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -716,6 +734,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
         lastSpeechText = text
         speaking = true
+        lastPlaybackPlayedMs = 0L
+        lastPlaybackTotalMs = 0L
+        lastPlaybackLogSecond = -1L
+        screen.setSpeaking(true)
+        screen.setPlayback(true, 0L, 0L, 0f)
         val ticket = ++speechTicket
         setIdleStatus()
         ttsExecutor.execute {
@@ -727,6 +750,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.post speechDone@{
                         if (isDestroyed || ticket != speechTicket) return@speechDone
                         speaking = false
+                        val total = lastPlaybackTotalMs
+                        screen.setSpeaking(false)
+                        screen.setPlayback(false, total, total, 0f)
                         setIdleStatus()
                         render()
                     }
@@ -735,6 +761,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.post speechError@{
                         if (isDestroyed || ticket != speechTicket) return@speechError
                         speaking = false
+                        screen.setSpeaking(false)
+                        screen.setPlayback(false, lastPlaybackPlayedMs, lastPlaybackTotalMs, 0f)
                         showError("离线播报失败：$message")
                     }
                 },
@@ -746,6 +774,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         speechTicket++
         player.stop()
         speaking = false
+        if (::screen.isInitialized) {
+            screen.setSpeaking(false)
+            screen.setPlayback(false, lastPlaybackPlayedMs, lastPlaybackTotalMs, 0f)
+        }
         setIdleStatus()
     }
 

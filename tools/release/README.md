@@ -72,28 +72,43 @@ python tools/release/sign_update_manifest.py \
 在把 `dist/F300-ShengTan-<version>/` 交给任何人之前运行：
 
 ```powershell
-python tools\release\verify_release_artifacts.py --json-out verification\audit-2026-12-21\round31-release-gate.json
+python tools\release\verify_release_artifacts.py --json-out verification\audit-2026-12-21\round34-release-gate-final.json
 ```
 
-脚本只依赖 Python 标准库、`.toolchain/android-sdk/build-tools/35.0.0/{aapt.exe,lib/apksigner.jar}` 与 `.toolchain/jdk17/bin/java.exe`（可用 `--dist/--sdk/--java` 覆盖）。35 项检查（全部通过才 exit 0）：
+脚本只依赖 Python 标准库、`.toolchain/android-sdk/build-tools/35.0.0/{aapt.exe,lib/apksigner.jar}` 与 `.toolchain/jdk17/bin/java.exe`（可用 `--dist/--sdk/--java` 覆盖）。**43 项检查**（全部通过才 exit 0）：
 
 1. `SHA256SUMS.txt` 与目录内实际 APK 集合完全一致，且每个 APK 哈希匹配（6 个 APK）。
 2. kiosk/standalone/release/debug 均为 `com.f300.aiptt` versionCode `32` / versionName `0.4.0`（`aapt dump badging`）。
 3. 签名（`apksigner verify --print-certs`）：kiosk/standalone/release 与 release-signed androidTest 证书 SHA-256 必须为发布证书 `238906f6…c252ed`（DN `CN=F300 ShengTan Release`）；debug 与 debug androidTest 必须为 Android Debug 证书 `0a33c978…fcb2db`。
 4. Manifest 分层（`aapt dump xmltree`）：三个生产变体不得 `android:debuggable=true`、不得包含 `TePreviewActivity`；debug 必须 debuggable 且包含 `TePreviewActivity`。
 5. 资产分层：三个生产变体不得包含任何 debug-only 资产（`tts-matcha/lexicon-en-us.matcha.txt`、`tts-matcha/model-steps-3.onnx`、`tts-matcha/vocos-16khz-univ.onnx`、`tts-piper-streaming-a12/{encoder,decoder}.onnx`）；debug 必须包含全部 5 项；三个生产 APK 资产集合相同且为 debug 子集。
+6. 可复现性卫生（8 项）：kiosk/standalone/release/debug 均不得包含 `META-INF/version-control-info.textproto`（嵌入 git revision），也不得包含 AGP dependency-info 签名块（`SDKP` / `0x504b4453`）。
 
-Round 31 实测：当前 dist **PASS 35/35**（`round31-release-gate.json`）。负向测试：把 debug APK 换到 kiosk 槽位后 **FAIL 29/35**（哈希不匹配、签名变成 Android Debug、debuggable、TePreviewActivity、候选/基准资产泄漏、生产资产集合不一致），exit 1（`round31-release-gate-negative.json`）。边界：这是本地 dist/构建产物校验，不替代干净克隆构建、CI、真机安装或 OTA 端到端；`verification/audit-*` 为本地证据不入库。
+Round 34 实测：当前 dist **PASS 43/43**（`round34-release-gate-final.json`）。负向测试（把 debug APK 换到 kiosk 槽位）**FAIL 37/43**，exit 1（`round34-release-gate-negative.json`；Round 31 历史报告 `round31-release-gate*.json` 为 35 项版本）。边界：这是本地 dist/构建产物静态门禁，不替代干净克隆构建、CI、真机安装或 OTA 端到端；`verification/audit-*` 为本地证据不入库。
 
 ## 一键本地发布构建脚本（build_release.ps1）
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\build_release.ps1 `
-  -GateReport verification\audit-2026-12-21\round33-release-build-gate.json
+  -GateReport verification\audit-2026-12-21\round34-release-build-gate.json
 ```
 
-阶段：读取 `app/build.gradle` 的 versionName/versionCode → 设置 `JAVA_HOME=.toolchain/jdk17` → `gradlew testDebugUnitTest testKioskUnitTest assembleDebug assembleKiosk assembleRelease assembleStandalone assembleDebugAndroidTest` → 运行 DSH 桥单测（默认 16/16；`-SkipBridgeUnit` 可跳过）→ 用 `keystore.properties` 的发布密钥重签 `app-debug-androidTest.apk`（密码只读入内存并传给 apksigner，不打印）→ 复制 6 个 APK 与 `docs/release-notes-0.4.0.md` 到 `dist/F300-ShengTan-<version>/` → 重新生成 `SHA256SUMS.txt` → 调用 `verify_release_artifacts.py`（35 项，失败即抛错）→ 输出 `RELEASE BUILD COMPLETE ... gate=PASS`。支持 `-SkipTests`、`-SkipBridgeUnit`、`-GateReport`、`-BridgeReport`。
+阶段：读取 `app/build.gradle` 的 versionName/versionCode → 设置 `JAVA_HOME=.toolchain/jdk17` → `gradlew testDebugUnitTest testKioskUnitTest assembleDebug assembleKiosk assembleRelease assembleStandalone assembleDebugAndroidTest` → 运行 DSH 桥单测（默认 16/16；`-SkipBridgeUnit` 可跳过）→ 用 `keystore.properties` 的发布密钥重签 `app-debug-androidTest.apk`（密码只读入内存并传给 apksigner，不打印）→ 复制 6 个 APK 与 `docs/release-notes-0.4.0.md` 到 `dist/F300-ShengTan-<version>/` → 重新生成 `SHA256SUMS.txt` → 调用 `verify_release_artifacts.py`（43 项，失败即抛错）→ 输出 `RELEASE BUILD COMPLETE ... gate=PASS`。支持 `-SkipTests`、`-SkipBridgeUnit`、`-GateReport`、`-BridgeReport`。注意：当前脚本在生成 SHA256SUMS 之后调用门禁，若门禁因产物问题失败，dist 已被刷新；应修复后重跑。
 
-Round 33 实测（Windows PowerShell 5.1）：`BUILD SUCCESSFUL in 12s`（增量；单测 up-to-date）、`BRIDGE 16/16 passed`、gate **PASS 35/35**、exit 0；日志 `round33-build-release.log`、报告 `round33-release-build-gate.json`。随后把脚本产出的 kiosk 安装到测试机：`lastUpdateTime=2026-12-21 22:13:12`，拉回 SHA-256 `990051a0…de2d4ba` 与 dist 一致；主界面、Kiosk `LOCKED`、配置/三进程 + frpc/vaults 保持。
+Round 34 实测（Windows PowerShell 5.1，最终版）：`BUILD SUCCESSFUL in 59s`、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、exit 0；随后把脚本产出的 kiosk `2e7e57ad…b22e93c8` 安装到测试机：`lastUpdateTime=2026-12-21 23:29:58`，拉回 SHA-256 `2e7e57adc2bdf1e20bfb60da2c624c331beb366c47a4ce4167b648c4b22e93c8` 与 dist 一致（297,235,403 B）；主界面、Kiosk `LOCKED`、配置/三进程 + frpc/vaults 保持。证据：`round34-build-release.log`、`round34-release-build-gate-final.json`、`round34-ui-feedback-repro.json`。Round 33 首次运行记录（12s 增量、35 项门禁、旧哈希）保存在 `round33-*`，已被本轮最终哈希取代。
 
-**注意（可复现性边界）**：脚本为本地流水线，不是托管 CI；仍依赖本地 `.toolchain` SDK/JDK 与 Gradle/模型缓存，干净克隆构建未验证。相同源码下 Gradle 重新 `packageKiosk/packageRelease/packageStandalone` 及重签测试 APK 后，APK **字节哈希会变化**（Round 33 实测 kiosk 由 `90a57a96…` 变 `990051a0…`，debug 未变）；因此以脚本刷新后的 `SHA256SUMS.txt`、release notes 与 gate 报告为准，不要沿用旧哈希。`verify_release_artifacts.py` 当前硬编码 0.4.0 文件名与 versionCode 32，升级版本需同步更新门禁常量。
+## 字节级可复现构建（Round 34 修复与验证）
+
+问题与根因（同一源码下 APK 哈希变化）：
+
+1. `META-INF/version-control-info.textproto`：AGP 把当前 git revision 嵌入每个 APK，提交后即使 app 代码未变哈希也变。修复：`app/build.gradle` 的 `buildTypes` 中 debug / release / standalone / kiosk 全部设置 `vcsInfo { include = false }`。
+2. APK Signing Block 的 `0x504b4453`（`SDKP`，AGP dependency-info 块，705 字节每次打包变化）：本应用为侧载分发，不需要 Play SDK 依赖元数据。修复：`android { dependenciesInfo { includeInApk = false; includeInBundle = false } }`。
+
+验证：修改后运行 `gradlew :app:packageKiosk :app:packageRelease :app:packageStandalone :app:packageDebug --rerun-tasks`（**163 tasks executed，BUILD SUCCESSFUL in 1m56s**，全部任务强制重跑），重打包产物与 dist 完全一致：
+
+- kiosk `2e7e57adc2bdf1e20bfb60da2c624c331beb366c47a4ce4167b648c4b22e93c8`
+- release `8dc5a92d3ba631963b354010650623feca8586ab4d0d94932ebf9047a7d5cc3c`
+- standalone `51c68dbb7d31b4495f96b71d82ea2273aea9dba7df76d0197b4760ba92d9704e`
+- debug `5d0c27117eed96eb02d3c9f5d7c0504ef4b92e74e83c89e498f7c1678305e39c`
+
+日志 `round34-repro-repackage.log`；`verify_release_artifacts.py` 新增 8 项卫生检查防回归。边界：仅在本机同一 JDK17/AGP 8.7.3/build-tools 35.0.0/Gradle 缓存下验证；不同机器、干净克隆、不同构建工具版本的可复现性尚未验证。测试 APK 由 `apksigner` 重签后哈希在本次重打包中保持稳定（`e6e237fd…`/`49932ea4…`）。

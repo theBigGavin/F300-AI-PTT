@@ -50,6 +50,14 @@ android {
     compileSdk 35
     buildToolsVersion '35.0.0'
 
+    // Keep the signed APK deterministic: the AGP dependency-info block (Play SDK metadata,
+    // signing-block id 0x504b4453) changed on every packaging run and made identical builds hash
+    // differently. The app is sideloaded, so neither APK nor bundle dependency metadata is needed.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     aaptOptions {
         noCompress 'onnx', 'fst'
     }
@@ -81,12 +89,16 @@ android {
 
     buildTypes {
         debug {
+            // Do not embed META-INF/version-control-info.textproto: it contains the current git
+            // revision, which made otherwise identical APKs differ after every commit.
+            vcsInfo { include = false }
             // Test devices use one package only: instrumentation target is the real app ID.
             applicationIdSuffix ''
             buildConfigField 'boolean', 'KIOSK_DEFAULT', 'true'
             buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'true'
         }
         release {
+            vcsInfo { include = false }
             if (hasReleaseKeystore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -96,12 +108,14 @@ android {
         // key, and without candidate/benchmark assets or debug-only Activities.
         standalone {
             initWith release
+            vcsInfo { include = false }
             applicationIdSuffix ''
             buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
             buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'
         }
         kiosk {
             initWith release
+            vcsInfo { include = false }
             applicationIdSuffix ''
             buildConfigField 'boolean', 'KIOSK_DEFAULT', 'true'
             buildConfigField 'boolean', 'PIPER_STREAMING_CANDIDATE', 'false'

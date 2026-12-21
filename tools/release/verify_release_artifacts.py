@@ -11,6 +11,8 @@ Checks the contents of dist/F300-ShengTan-<version>/ before handing artifacts to
   5. Asset layering: production APKs contain none of the debug-only candidate / streaming
      benchmark assets; debug contains all of them; the three production APKs share the same
      asset set.
+  6. Reproducibility hygiene: main APKs contain no META-INF/version-control-info.textproto
+     (embedded git revision) and no AGP dependency-info signing block (SDKP / 0x504b4453).
 
 Usage (from the repository root):
     python tools/release/verify_release_artifacts.py
@@ -172,6 +174,16 @@ def main() -> int:
     gate.check("debug: candidate + streaming benchmark assets present", not missing_debug_assets, f"missing={missing_debug_assets}")
     gate.check("production APKs share the same asset set", assets["kiosk"] == assets["standalone"] == assets["release"], f"kiosk={len(assets['kiosk'])} standalone={len(assets['standalone'])} release={len(assets['release'])}")
     gate.check("production assets are a subset of debug assets", assets["kiosk"] <= assets["debug"])
+
+    # 6) Reproducibility hygiene: no embedded git revision and no per-build dependency-info block.
+    for key in ("kiosk", "standalone", "release", "debug"):
+        apk = dist / FILES[key]
+        with zipfile.ZipFile(apk) as z:
+            has_vcs_info = any(n == "META-INF/version-control-info.textproto" for n in z.namelist())
+        raw = apk.read_bytes()
+        has_dependency_block = b"SDKP" in raw
+        gate.check(f"{key}: no embedded git revision metadata", not has_vcs_info, "META-INF/version-control-info.textproto present")
+        gate.check(f"{key}: no AGP dependency-info signing block", not has_dependency_block, "SDKP block present in APK signing block")
 
     # Test APK signatures.
     for key, expected_cert, label in (("debugTest", DEBUG_CERT_SHA256, "Android Debug"), ("releaseTest", RELEASE_CERT_SHA256, "F300 ShengTan Release")):

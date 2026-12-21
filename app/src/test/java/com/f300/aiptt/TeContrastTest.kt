@@ -97,4 +97,14 @@ class TeContrastTest {
         require("overlay inkOnSignal/tealHi", p.inkOnSignal, p.tealHi)
         require("overlay inkOnSignal/yellow", p.inkOnSignal, p.yellow)
     }
+
+    @Test
+    fun selectedFontChipsUseOnDockInkOnTheDarkDockSurface() {
+        // Settings renders the selected font-size chip with dockStroke as its background. It must
+        // use the cream onDock ink, not the dark inkOnSignal used on bright orange/teal signals.
+        for ((label, p) in listOf("putty" to TePalettes.putty, "graphite" to TePalettes.graphite)) {
+            require("$label selected font chip onDock/dockStroke", p.onDock, p.dockStroke)
+            require("$label selected font chip onDock/dock", p.onDock, p.dock)
+        }
+    }
 }

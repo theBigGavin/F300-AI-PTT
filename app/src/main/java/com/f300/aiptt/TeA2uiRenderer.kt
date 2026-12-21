@@ -4,11 +4,13 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,6 +30,9 @@ internal class TeA2uiRenderer(
         const val MAX_DEPTH = 12
         const val MAX_CHILDREN = 32
     }
+
+    /** Latest VoiceReply card; the thread animates only the most recent reply. */
+    var onVoiceCard: ((PlaybackBinding) -> Unit)? = null
 
     fun render(surfaceId: String): View? {
         val surface = store.surface(surfaceId) ?: return null
@@ -153,36 +158,46 @@ internal class TeA2uiRenderer(
         })
         val play = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(palette.inset, TeTokens.R_CARD, palette.insetStroke)
+            background = pressed(palette.inset, palette.cardStroke, TeTokens.R_CARD, palette.insetStroke, palette.insetStroke)
             setPadding(dp(6), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "重播当前回复"
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(10) }
             setOnClickListener {
                 store.event(surfaceId, c.optJSONObject("playAction"))?.let { onAction(surfaceId, it) }
             }
         }
-        play.addView(TePixelIconView(activity).apply {
-            val playing = store.resolve(surfaceId, c.opt("playing")) == true
-            setIcon(if (playing) "pause" else "play", palette.inkOnSignal)
+        val playIcon = TePixelIconView(activity).apply {
+            setIcon("play", palette.inkOnSignal)
             background = rounded(palette.orange, TeTokens.R_KEY); setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-        })
+            contentDescription = "重播"
+        }
+        play.addView(playIcon)
         val wave = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(9); marginEnd = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(9); marginEnd = dp(8) }
         }
         val heights = intArrayOf(8, 18, 12, 24, 10, 20, 14, 26, 16, 10, 22, 14, 8, 18, 12, 24, 10, 16, 8, 12)
-        heights.forEachIndexed { i, h ->
-            wave.addView(View(activity).apply {
-                background = rounded(if (i % 4 == 1) palette.orange else if (i % 4 == 3) palette.teal else palette.onCard, 1)
+        val bars = ArrayList<View>(heights.size)
+        heights.forEachIndexed { _, h ->
+            val bar = View(activity).apply {
+                background = rounded((palette.onCardSoft and 0x00FFFFFF) or 0x44000000, 1)
                 layoutParams = LinearLayout.LayoutParams(dp(3), dp(h)).apply { marginEnd = dp(2) }
-            })
+            }
+            bars.add(bar)
+            wave.addView(bar)
         }
         play.addView(wave)
-        play.addView(txt(store.text(surfaceId, c, "duration").ifBlank { "0:00" }, 11, palette.onCard, true).apply { typeface = Typeface.MONOSPACE })
-        play.addView(txt(if (store.resolve(surfaceId, c.opt("playing")) == true) "SPEAKING" else store.text(surfaceId, c, "playLabel").ifBlank { "REPLAY" }, 9, palette.onCard, true).apply {
+        val durationView = txt("--:--", 11, palette.onCard, true).apply { typeface = Typeface.MONOSPACE }
+        play.addView(durationView)
+        val stateView = txt("REPLAY", 9, palette.onCard, true).apply {
             typeface = Typeface.MONOSPACE; setPadding(dp(7), 0, 0, 0)
-        })
+        }
+        play.addView(stateView)
         card.addView(play)
+        onVoiceCard?.invoke(PlaybackBinding(playIcon, bars, durationView, stateView, play, heights))
         val actions = c.optJSONArray("actions")
         if (actions != null && actions.length() > 0) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
@@ -193,6 +208,96 @@ internal class TeA2uiRenderer(
             card.addView(row)
         }
         return card
+    }
+
+    /**
+     * Live binding to one VoiceReply card: real AudioTrack RMS drives the bars, played/total
+     * milliseconds drive the progress fill and the right-hand time label, and the icon/label
+     * switch to a stop action while speech is playing.
+     */
+    internal inner class PlaybackBinding(
+        private val icon: TePixelIconView,
+        private val bars: List<View>,
+        private val duration: TextView,
+        private val state: TextView,
+        private val row: LinearLayout,
+        private val pattern: IntArray,
+    ) {
+        private val density = activity.resources.displayMetrics.density
+        private val levels = FloatArray(bars.size)
+        private val neutral = (palette.onCardSoft and 0x00FFFFFF) or 0x55000000
+        private var smoothed = 0f
+        private var playing = false
+        private var playedMs = 0L
+        private var totalMs = 0L
+        private var everPlayed = false
+
+        fun update(playing: Boolean, playedMs: Long, totalMs: Long, level: Float) {
+            this.playing = playing
+            this.playedMs = playedMs.coerceAtLeast(0L)
+            this.totalMs = totalMs.coerceAtLeast(0L)
+            if (playing) {
+                everPlayed = true
+                val value = level.coerceIn(0f, 1f)
+                smoothed = maxOf(value, smoothed * 0.55f).coerceIn(0f, 1f)
+                System.arraycopy(levels, 1, levels, 0, levels.size - 1)
+                levels[levels.size - 1] = smoothed
+            } else {
+                smoothed *= 0.35f
+            }
+            render()
+        }
+
+        fun stopPlayingVisual() {
+            if (!playing) return
+            playing = false
+            render()
+        }
+
+        private fun render() {
+            val fraction = if (totalMs > 0L) (playedMs.toFloat() / totalMs).coerceIn(0f, 1f) else 0f
+            for ((i, bar) in bars.withIndex()) {
+                val gain = (0.18f + kotlin.math.sqrt(levels[i]) * 2.6f).coerceAtMost(1.55f)
+                val target = pattern[i] * density * gain
+                val height = target.coerceIn(3f * density, 34f * density).toInt()
+                val lp = bar.layoutParams
+                if (lp.height != height) {
+                    lp.height = height
+                    bar.layoutParams = lp
+                }
+                val reached = playing || everPlayed
+                val passed = reached && ((i + 0.5f) / bars.size) <= fraction
+                val color = when {
+                    !reached -> neutral
+                    passed -> if (i % 4 == 3) palette.tealInk else palette.orangeInk
+                    else -> neutral
+                }
+                bar.background = rounded(color, 1)
+            }
+            icon.setIcon(if (playing) "stop" else "play", palette.inkOnSignal)
+            icon.contentDescription = if (playing) "停止播报" else "重播"
+            row.contentDescription = if (playing) "停止播报" else "重播当前回复"
+            duration.text = when {
+                playing -> "${formatMs(playedMs)} / ${if (totalMs > 0L) formatMs(totalMs) else "--:--"}"
+                totalMs > 0L -> formatMs(totalMs)
+                else -> "--:--"
+            }
+            state.text = if (playing) "SPEAKING" else "REPLAY"
+            state.setTextColor(if (playing) palette.orangeInk else palette.onCard)
+            duration.setTextColor(palette.onCard)
+            // Keep the row light while playing so the orange/teal progress bars stay readable;
+            // pressing it still shows the orangeHi pressed state.
+            row.background = if (playing) {
+                pressed(palette.inset, palette.orangeHi, TeTokens.R_CARD, palette.orangeLo, palette.orangeLo)
+            } else {
+                pressed(palette.inset, palette.cardStroke, TeTokens.R_CARD, palette.insetStroke, palette.insetStroke)
+            }
+        }
+
+        private fun formatMs(ms: Long): String {
+            val seconds = (ms / 1000L).coerceAtLeast(0L)
+            return String.format(Locale.US, "%d:%02d", seconds / 60L, seconds % 60L)
+        }
     }
 
     private fun draftProposal(surfaceId: String, c: JSONObject): View {
@@ -240,10 +345,10 @@ internal class TeA2uiRenderer(
         if (stroke != null) setStroke(dp(1), stroke)
     }
 
-    private fun pressed(normal: Int, pressed: Int, radiusDp: Int): android.graphics.drawable.StateListDrawable =
-        android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radiusDp))
-            addState(intArrayOf(), rounded(normal, radiusDp))
+    private fun pressed(normal: Int, pressed: Int, radiusDp: Int, normalStroke: Int? = null, pressedStroke: Int? = null): StateListDrawable =
+        StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radiusDp, pressedStroke))
+            addState(intArrayOf(), rounded(normal, radiusDp, normalStroke))
         }
 
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()

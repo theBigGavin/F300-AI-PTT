@@ -49,7 +49,9 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
             if (visibility != View.VISIBLE) return
             val elapsed = if (finalizing) 0L else (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
             timer.text = String.format(Locale.US, "%02d:%02d", elapsed / 1000 / 60, elapsed / 1000 % 60)
-            wave.setLevel(if (finalizing) 0.10f + 0.07f * ((SystemClock.elapsedRealtime() / 110 % 5) / 5f) else level)
+            // Real microphone RMS is pushed from updateLevel(); when finalizing, let the meter decay
+            // instead of showing a synthetic looping animation.
+            if (finalizing) wave.pushLevel(0f)
             handler.postDelayed(this, 55L)
         }
     }
@@ -102,7 +104,8 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
     fun showRecording() {
         finalizing = false
         partial = ""
-        level = 0.04f
+        level = 0f
+        wave.reset()
         startedAt = SystemClock.elapsedRealtime()
         applyMode()
         renderTranscript()
@@ -118,6 +121,7 @@ internal class TeRecordingOverlay(context: Context) : LinearLayout(context) {
 
     fun updateLevel(value: Float) {
         level = value.coerceIn(0f, 1f)
+        if (!finalizing) wave.pushLevel(level)
     }
 
     fun updatePartialText(value: String) {
@@ -246,14 +250,19 @@ private class TeWaveView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 4.5f * density
     }
-    private var level = 0.04f
-    private var phase = 0f
     private val base = intArrayOf(10, 24, 38, 18, 48, 28, 64, 42, 20, 54, 32, 14, 40, 58, 26, 12, 34, 48, 22, 14, 30, 44, 20, 10)
+    private val levels = FloatArray(base.size)
     private val colors = intArrayOf(rec.onDock, rec.orangeHi, rec.teal, rec.yellow)
 
-    fun setLevel(value: Float) {
-        level = value
-        phase += 0.42f
+    fun reset() {
+        levels.fill(0f)
+        invalidate()
+    }
+
+    /** Scroll one real RMS sample (0..1) through the history; no synthetic phase or wobble. */
+    fun pushLevel(value: Float) {
+        System.arraycopy(levels, 1, levels, 0, levels.size - 1)
+        levels[levels.size - 1] = value.coerceIn(0f, 1f)
         invalidate()
     }
 
@@ -264,10 +273,11 @@ private class TeWaveView(context: Context) : View(context) {
         val cy = height / 2f
         val maxHalf = height * 0.46f
         for (i in 0 until n) {
-            val energy = (0.92f + level * 4.0f).coerceIn(0.80f, 1.45f)
-            val wobble = 0.72f + 0.28f * sin(phase + i * 0.82f + (i % 3) * 0.5f).toFloat()
-            val target = base[i] * density * energy * wobble
-            val half = (target / 2f).coerceIn(4f * density, maxHalf)
+            val rms = levels[i].coerceIn(0f, 1f)
+            // Perceptual map: silence stays a short tick; speech RMS ~0.02..0.25 drives tall bars.
+            val energy = (0.16f + kotlin.math.sqrt(rms) * 2.7f).coerceIn(0.16f, 1.55f)
+            val target = base[i] * density * energy
+            val half = (target / 2f).coerceIn(1.5f * density, maxHalf)
             paint.color = colors[when {
                 i % 7 == 1 || i % 7 == 4 -> 1
                 i % 7 == 3 || i % 7 == 5 -> 2

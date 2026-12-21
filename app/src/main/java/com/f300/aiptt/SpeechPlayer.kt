@@ -36,6 +36,12 @@ class SpeechPlayer(
     internal var onStreamChunk: ((StreamChunkTiming) -> Unit)? = null
     /** Instrumentation hook: exact final PCM16 chunks delivered by the opt-in candidate. */
     internal var onRawPcm16: ((ShortArray) -> Unit)? = null
+    /**
+     * Real playback telemetry for the UI: played/total milliseconds at the 16 kHz output and the
+     * RMS amplitude (0..1) of the audio currently leaving the AudioTrack. Invoked from a daemon
+     * meter thread roughly every 70 ms while playback is active.
+     */
+    internal var onPlaybackProgress: ((playedMs: Long, totalMs: Long, level: Float) -> Unit)? = null
     private val executor = VoiceThreads.single("f300-speech-synthesis", Process.THREAD_PRIORITY_FOREGROUND)
     @Volatile private var stopped = true
     @Volatile private var track: AudioTrack? = null
@@ -65,9 +71,11 @@ class SpeechPlayer(
     private fun playRemote(client: TtsClient, text: String, isActive: () -> Boolean) {
         if (text.isBlank()) return
         remote = client
-        val playback = ContinuousPlayback()
         val sampleRate = client.sampleRate()
         val producedMs = AtomicLong(0L)
+        // producedMs is the length of audio synthesized so far (including chunks still queued for
+        // playback), so it approximates the final reply duration much earlier than framesWritten.
+        val playback = ContinuousPlayback { producedMs.get() }
         val rawFirstChunkSeen = AtomicBoolean(false)
         val targetBufferMs = targetBufferMs(text)
         try {
@@ -93,36 +101,36 @@ class SpeechPlayer(
                 },
                 produce = { emit, active ->
                     client.generateMixed(
-                        text,
-                        1.0f,
-                        active,
-                        timeoutMs = TtsTimeout.forText(text),
-                        onChunk = { samples ->
-                            val synthesizedAtMs = SystemClock.elapsedRealtime()
-                            producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))
-                            emit(IndexedAudio(index++, PreparedAudio(
-                                PcmPlayback.prepare(samples, sampleRate),
-                                sampleRate,
-                                text,
-                                synthesisStartedAtMs,
-                                synthesizedAtMs,
-                            )))
-                            synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                        },
-                        onPcm16 = { pcm ->
-                            val synthesizedAtMs = SystemClock.elapsedRealtime()
-                            rawFirstChunkSeen.set(true)
-                            producedMs.addAndGet(pcm.size * 1000L / sampleRate.coerceAtLeast(1))
-                            emit(IndexedAudio(index++, PreparedAudio(
-                                pcm,
-                                sampleRate,
-                                text,
-                                synthesisStartedAtMs,
-                                synthesizedAtMs,
-                                rawPcm16 = true,
-                            )))
-                            synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                        },
+                            text,
+                            1.0f,
+                            active,
+                            timeoutMs = TtsTimeout.forText(text),
+                            onChunk = { samples ->
+                                val synthesizedAtMs = SystemClock.elapsedRealtime()
+                                producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))
+                                emit(IndexedAudio(index++, PreparedAudio(
+                                    PcmPlayback.prepare(samples, sampleRate),
+                                    sampleRate,
+                                    text,
+                                    synthesisStartedAtMs,
+                                    synthesizedAtMs,
+                                )))
+                                synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                            },
+                            onPcm16 = { pcm ->
+                                val synthesizedAtMs = SystemClock.elapsedRealtime()
+                                rawFirstChunkSeen.set(true)
+                                producedMs.addAndGet(pcm.size * 1000L / sampleRate.coerceAtLeast(1))
+                                emit(IndexedAudio(index++, PreparedAudio(
+                                    pcm,
+                                    sampleRate,
+                                    text,
+                                    synthesisStartedAtMs,
+                                    synthesizedAtMs,
+                                    rawPcm16 = true,
+                                )))
+                                synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                            },
                     )
                 },
                 consume = { indexed, active -> playback.write(indexed, active) },
@@ -226,16 +234,26 @@ class SpeechPlayer(
     }
 
     /** One AudioTrack per reply; chunk boundaries never stop or drain the output. */
-    private inner class ContinuousPlayback {
+    private inner class ContinuousPlayback(private val producedMs: () -> Long = { -1L }) {
         private var audioTrack: AudioTrack? = null
         private var started = false
-        private var framesWritten = 0L
+        @Volatile private var framesWritten = 0L
+        @Volatile private var closed = false
+        private var meterThread: Thread? = null
+        private val ring = ShortArray(RING_FRAMES)
+        private val ringMask = RING_FRAMES - 1
 
         fun write(indexed: IndexedAudio, isActive: () -> Boolean) {
             val audio = indexed.audio
             if (audio.samples.isEmpty()) return
             if (!isActive()) throw PlaybackCancelled()
             val samples = PcmResampler.to16k(audio.samples, audio.sampleRate)
+            // Keep the most recent 2 s of played PCM so the meter can measure the RMS of the audio
+            // actually leaving AudioTrack (not a synthesis-ahead buffer).
+            for (i in samples.indices) {
+                val frame = framesWritten + i
+                ring[(frame and ringMask.toLong()).toInt()] = samples[i]
+            }
             val output = audioTrack ?: createTrack(PcmResampler.OUTPUT_SAMPLE_RATE).also {
                 audioTrack = it
                 track = it
@@ -252,6 +270,7 @@ class SpeechPlayer(
                 output.play()
                 started = true
                 onPlaybackStarted()
+                startMeter(output, isActive)
             }
             while (isActive() && offset < samples.size) {
                 val count = minOf(4096, samples.size - offset)
@@ -290,10 +309,59 @@ class SpeechPlayer(
                     if (isActive) output.stop()
                 }
             } finally {
+                closed = true
+                meterThread?.let { thread ->
+                    thread.interrupt()
+                    try { thread.join(150) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                }
+                meterThread = null
                 try { output.release() } catch (_: Exception) {}
                 if (track === output) track = null
                 audioTrack = null
             }
+        }
+
+        private fun startMeter(output: AudioTrack, isActive: () -> Boolean) {
+            val callback = onPlaybackProgress ?: return
+            meterThread = Thread({
+                while (!closed && isActive()) {
+                    try {
+                        val written = framesWritten
+                        val head = minOf(headPosition(output), written)
+                        val totalMs = maxOf(written * 1000L / PcmResampler.OUTPUT_SAMPLE_RATE, producedMs())
+                        val level = levelAt(head, written)
+                        callback(
+                            head * 1000L / PcmResampler.OUTPUT_SAMPLE_RATE,
+                            totalMs,
+                            level,
+                        )
+                    } catch (_: Throwable) {
+                        // AudioTrack may be released while the meter wakes up; the next loop exits.
+                    }
+                    try {
+                        Thread.sleep(70L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }, "f300-playback-meter").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        /** RMS (0..1) of the last ~64 ms of audio around the playback head. */
+        private fun levelAt(head: Long, total: Long): Float {
+            val end = head.coerceAtMost(total)
+            val start = maxOf(0L, end - 1024L)
+            val count = (end - start).toInt()
+            if (count < 64) return 0f
+            var energy = 0.0
+            for (i in 0 until count) {
+                val value = ring[((start + i) and ringMask.toLong()).toInt()].toDouble()
+                energy += value * value
+            }
+            return (kotlin.math.sqrt(energy / count) / 32768.0).toFloat().coerceIn(0f, 1f)
         }
     }
 
@@ -355,6 +423,7 @@ class SpeechPlayer(
     }
 
     companion object {
+        private const val RING_FRAMES = 1 shl 15
         /**
          * Zero selects the adaptive policy. Tests may set a positive value to force a fixed
          * lookahead and compare frameworks.

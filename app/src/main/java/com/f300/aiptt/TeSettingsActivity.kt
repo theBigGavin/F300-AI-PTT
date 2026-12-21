@@ -337,7 +337,9 @@ class TeSettingsActivity : Activity() {
         val selected = AppPreferences.font(this).id
         SettingsOptions.fonts.forEachIndexed { index, option ->
             val active = option.id == selected
-            val chip = ui.txt(option.label, 12, if (active) palette.inkOnSignal else palette.onCardSoft, active).apply {
+            // Selected chips sit on the dark dock surface, so use the on-dock ink (cream), not
+            // inkOnSignal which is dark on dark and made the selected label invisible.
+            val chip = ui.txt(option.label, 12, if (active) palette.onDock else palette.onCardSoft, active).apply {
                 gravity = Gravity.CENTER; isClickable = true; contentDescription = "字体 ${option.label}"
                 background = ui.pressed(if (active) palette.dockStroke else palette.card, if (active) palette.dock else palette.inset, TeTokens.R_KEY, if (active) palette.dockStroke else palette.cardStroke)
                 setOnClickListener {

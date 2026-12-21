@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.BatteryManager
 import android.text.SpannableString
 import android.text.Spanned
@@ -63,9 +64,12 @@ internal class TeMainScreen(
     private val noticeView = TextView(activity)
     private val emptyView = TextView(activity)
     private lateinit var undoButton: View
-    private lateinit var replayAction: View
+    private lateinit var replayAction: LinearLayout
+    private lateinit var replayIcon: TePixelIconView
+    private lateinit var replayLabel: TextView
     private lateinit var newChatAction: View
     private lateinit var cancelSendAction: View
+    private var voicePlayback: TeA2uiRenderer.PlaybackBinding? = null
     private lateinit var asrBadge: TextView
     private lateinit var ttsBadge: TextView
     private lateinit var batteryText: TextView
@@ -84,6 +88,11 @@ internal class TeMainScreen(
     private var composer = ComposerState()
 
     init {
+        renderer.onVoiceCard = { binding ->
+            // Only the newest VoiceReply owns the live meter; an older card must not stay SPEAKING.
+            voicePlayback?.stopPlayingVisual()
+            voicePlayback = binding
+        }
         root.addView(statusBar())
         root.addView(header())
         root.addView(agentLine())
@@ -117,6 +126,7 @@ internal class TeMainScreen(
 
     fun clearThread() {
         thread.removeAllViews()
+        voicePlayback = null
         renderedSurfaces.clear()
         renderedRevisions.clear()
         thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -360,7 +370,7 @@ internal class TeMainScreen(
             textSize = 11f; setTextColor(palette.onPage); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             // 48dp minimum touch target (was a 22.7dp text pill).
             minHeight = dp(48); minWidth = dp(48); gravity = Gravity.CENTER_VERTICAL
-            background = rounded(palette.card, TeTokens.R_KEY, palette.onPageSoft); setPadding(dp(10), 0, dp(10), 0)
+            background = pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.onPageSoft, palette.onPageSoft); setPadding(dp(10), 0, dp(10), 0)
             contentDescription = "切换当前 Agent"
             setOnClickListener { listener.onAgentClick() }
         })
@@ -371,6 +381,8 @@ internal class TeMainScreen(
         replayAction = actionButton("play", palette.orangeInk, "重播") { listener.onReplay() }
         newChatAction = actionButton("plus", palette.tealInk, "新建对话") { listener.onNewChat() }
         cancelSendAction = actionButton("stop", palette.danger, "取消发送") { listener.onCancelSend() }.apply { visibility = View.GONE }
+        replayIcon = replayAction.getChildAt(0) as TePixelIconView
+        replayLabel = replayAction.getChildAt(1) as TextView
         addView(replayAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
         addView(newChatAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
         addView(cancelSendAction, LinearLayout.LayoutParams(0, dp(48), 1f))
@@ -384,8 +396,31 @@ internal class TeMainScreen(
         cancelSendAction.visibility = if (active) View.VISIBLE else View.GONE
     }
 
-    private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): View = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
+    /**
+     * Replay turns into an active stop control while speech is playing: the play glyph becomes a
+     * stop glyph, the label reads 停止播报, and the pill fills orange with pressed-state feedback.
+     */
+    fun setSpeaking(active: Boolean) {
+        if (!::replayAction.isInitialized) return
+        replayIcon.setIcon(if (active) "stop" else "play", if (active) palette.inkOnSignal else palette.orangeInk)
+        replayLabel.text = if (active) "停止播报" else "重播"
+        replayLabel.setTextColor(if (active) palette.inkOnSignal else palette.onCard)
+        replayAction.background = if (active) {
+            pressed(palette.orangeHi, palette.orange, TeTokens.R_CARD, palette.orangeLo, palette.orangeLo)
+        } else {
+            pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
+        }
+        replayAction.contentDescription = if (active) "停止播报" else "重播"
+    }
+
+    /** Live playback telemetry from SpeechPlayer: real waveform, elapsed/total time and progress. */
+    fun setPlayback(playing: Boolean, playedMs: Long, totalMs: Long, level: Float) {
+        voicePlayback?.update(playing, playedMs, totalMs, level)
+    }
+
+    private fun actionButton(iconName: String, color: Int, label: String, click: () -> Unit): LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
         addView(TePixelIconView(activity).apply { setIcon(iconName, color); layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)) })
         addView(txt(label, 15, palette.onCard, true).apply { setPadding(dp(6), 0, 0, 0) })
         contentDescription = label
@@ -442,7 +477,7 @@ internal class TeMainScreen(
      */
     private fun undoEntry(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-        background = rounded(palette.orangeHi, TeTokens.R_ROUND)
+        background = pressed(palette.orangeHi, palette.orange, TeTokens.R_ROUND)
         setPadding(dp(11), 0, dp(12), 0)
         addView(TePixelIconView(activity).apply {
             setIcon("back", palette.inkOnSignal)
@@ -456,7 +491,8 @@ internal class TeMainScreen(
     }
 
     private fun hardKey(iconName: String, color: Int, tint: Int, click: () -> Unit): View = TePixelIconView(activity).apply {
-        setIcon(iconName, tint); background = rounded(color, TeTokens.R_CARD, palette.insetStroke); setPadding(dp(11), dp(11), dp(11), dp(11))
+    val pressColor = if (color == palette.tealHi) palette.teal else palette.inset
+    setIcon(iconName, tint); background = pressed(color, pressColor, TeTokens.R_CARD, palette.insetStroke, palette.insetStroke); setPadding(dp(11), dp(11), dp(11), dp(11))
         contentDescription = if (iconName == "keys") "按键说明" else "设置"
         setOnClickListener { click() }
 }.also { it.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)) }
@@ -474,5 +510,10 @@ internal class TeMainScreen(
     private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE; setColor(color); cornerRadius = dp(radiusDp).toFloat(); if (stroke != null) setStroke(dp(1), stroke)
     }
+    private fun pressed(normal: Int, pressed: Int, radiusDp: Int, normalStroke: Int? = null, pressedStroke: Int? = null): StateListDrawable =
+        StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radiusDp, pressedStroke))
+            addState(intArrayOf(), rounded(normal, radiusDp, normalStroke))
+        }
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 }
