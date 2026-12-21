@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apply } from '../index.js';
 
@@ -36,8 +37,8 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' } }) {
-  const state = { effects: [], logs: [], creations: [], disposedSessions: [], cancelled: [] };
+function makeHarness({ createAgent, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' } }) {
+  const state = { effects: [], logs: [], creations: [], disposedSessions: [], cancelled: [], routes: new Map() };
   const ctx = {
     logger: {
       info: (message) => state.logs.push(`info ${message}`),
@@ -56,6 +57,24 @@ function makeHarness({ createAgent, selection = { provider: 'mock-provider', mod
       },
     },
   };
+  if (webServer) {
+    ctx.inject = (deps, callback) => {
+      if (!Array.isArray(deps) || !deps.includes('webServer')) return;
+      callback({
+        effect(execute) {
+          const disposer = execute();
+          state.effects.push(typeof disposer === 'function' ? disposer : () => {});
+          return disposer;
+        },
+        webServer: {
+          register(route) {
+            state.routes.set(route.path, route);
+            return () => { state.routes.delete(route.path); };
+          },
+        },
+      });
+    };
+  }
   return { ctx, state };
 }
 
@@ -664,6 +683,106 @@ await test('pairing invite reports not configured without exposing secrets', asy
     assert.ok(!body.includes(token));
   } finally { await bridge.stop(); }
   return { status: 503, code: 'pairing_not_configured', tokenLeaked: false };
+});
+
+await test('pairing setup route writes credentials 0600-equivalent and generated apiToken bootstraps Bearer', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-setup-'));
+  const pairingPath = path.join(dir, 'nested', 'pairing.json');
+  const bridge = await startBridge({
+    webServer: true,
+    config: { allowedOrigins: [], pairingConfigPath: pairingPath },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '已收到。' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  let setupServer;
+  try {
+    const route = bridge.state.routes.get('/shengtan/pairing/setup');
+    assert.ok(route, 'setup route must be registered on the DSH WebServer');
+    assert.equal(route.auth, 'required');
+    assert.equal(bridge.state.routes.get('/shengtan/pairing/invite').auth, 'required');
+    setupServer = http.createServer((req, res) => route.handler(req, res));
+    await new Promise((resolve) => setupServer.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${setupServer.address().port}`;
+    const valid = {
+      agentId: 'unit-agent', name: 'Unit Agent', serverName: 'unit-proxy',
+      frpsAddr: '127.0.0.1', frpsPort: '7000', frpsToken: 'unit-frps-token-123',
+      bindPort: '18123', ttlSeconds: '3600', fingerprint: 'AB'.repeat(32),
+    };
+    const postSetup = async (body, headers = {}) => {
+      const response = await fetch(`${base}/shengtan/pairing/setup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      let json; try { json = JSON.parse(text); } catch { json = null; }
+      return { status: response.status, text, json };
+    };
+
+    const methodNotAllowed = await fetch(`${base}/shengtan/pairing/setup`);
+    assert.equal(methodNotAllowed.status, 405);
+    const evilOrigin = await postSetup(valid, { Origin: 'https://evil.example' });
+    assert.equal(evilOrigin.status, 403, evilOrigin.text);
+    assert.equal(evilOrigin.json.error.code, 'forbidden_origin');
+    const invalid = await postSetup({ ...valid, agentId: 'bad id' }, { Origin: base });
+    assert.equal(invalid.status, 400, invalid.text);
+    assert.equal(invalid.json.error.code, 'pairing_setup_invalid');
+    assert.throws(() => readFileSync(pairingPath, 'utf8'), 'invalid setup must not write the file');
+
+    // Same-origin POST (as sent by the DSH page) is accepted without allowedOrigins.
+    const created = await postSetup(valid, { Origin: base });
+    assert.equal(created.status, 200, created.text);
+    assert.equal(created.json.status, 'ok');
+    assert.equal(created.json.authMode, 'pairing-file');
+    assert.equal(created.json.fingerprint, 'AB'.repeat(32));
+    assert.ok(!created.text.includes('secretKey') && !created.text.includes('apiToken'), 'setup response must not leak credentials');
+    const record = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record.agentId, 'unit-agent');
+    assert.equal(record.serverName, 'unit-proxy');
+    assert.equal(record.bindPort, 18123);
+    assert.equal(record.ttlSeconds, 3600);
+    assert.equal(record.secretKey.length, 64);
+    assert.equal(record.apiToken.length, 64);
+    assert.ok(!/f300-pairing-auth-token/.test(record.apiToken));
+
+    const invite = await (await fetch(`${bridge.url}/pairing/invite`)).json();
+    assert.equal(invite.status, 'ok', JSON.stringify(invite));
+    assert.ok(invite.pairingUri.includes(`apiToken=${record.apiToken}`));
+    assert.ok(invite.pairingUri.includes('agentId=unit-agent'));
+
+    // Generated pairing-file token now protects chat when profile authToken is empty.
+    const anonymous = await postChat(bridge.url, { messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(anonymous.status, 401, anonymous.text);
+    const authorized = await postChat(bridge.url, { messages: [{ role: 'user', content: 'hi' }] }, { headers: { Authorization: `Bearer ${record.apiToken}` } });
+    assert.equal(authorized.status, 200, authorized.text);
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'setup authorized chat disposed');
+
+    // Re-running setup keeps the existing apiToken (phones stay paired) but rotates secretKey.
+    const updated = await postSetup({ ...valid, name: 'Unit Agent 2', serverName: '' }, { Origin: base });
+    assert.equal(updated.status, 200, updated.text);
+    const record2 = JSON.parse(readFileSync(pairingPath, 'utf8'));
+    assert.equal(record2.apiToken, record.apiToken);
+    assert.notEqual(record2.secretKey, record.secretKey);
+    assert.equal(record2.serverName, 'unit-agent');
+    assert.equal(record2.name, 'Unit Agent 2');
+  } finally {
+    if (setupServer) await new Promise((resolve) => setupServer.close(resolve));
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { setupAuth: 'required', evilOrigin: 403, invalid: 400, generatedTokenProtectsChat: true, apiTokenPreservedOnResave: true };
 });
 
 // ---------------------------------------------------------------------------

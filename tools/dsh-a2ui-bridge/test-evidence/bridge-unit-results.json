@@ -1,16 +1,16 @@
 {
   "schema": "dsh-shengtan-a2ui-bridge/unit-evidence/1",
-  "testedAt": "2026-12-21T11:50:15.611Z",
+  "testedAt": "2026-12-21T12:02:54.443Z",
   "runtime": "v24.22.3",
   "kind": "in-process mock DSH services (no model calls)",
-  "total": 13,
-  "passed": 13,
+  "total": 14,
+  "passed": 14,
   "failed": 0,
   "results": [
     {
       "name": "real reply with quotes/newlines/Markdown/backslashes/emoji becomes valid compact a2ui/1 JSON; usage is real and converted to OpenAI accounting",
       "ok": true,
-      "elapsedMs": 178,
+      "elapsedMs": 103,
       "detail": {
         "reply": "**声谈** 回复：\n\"第一行\" \\ slash / 🚀  \n第二行 with `code`",
         "usage": {
@@ -23,7 +23,7 @@
     {
       "name": "config provider/model/reasoningEffort/allowHostTools override; text-parts array is joined with newline and only last user turn is sent",
       "ok": true,
-      "elapsedMs": 44,
+      "elapsedMs": 37,
       "detail": {
         "forwardedPrompt": "第一段\nsecond part",
         "route": "override-provider/override-model",
@@ -33,7 +33,7 @@
     {
       "name": "provider turn error returns OpenAI-style error without echoing raw upstream detail, and still disposes handle",
       "ok": true,
-      "elapsedMs": 20,
+      "elapsedMs": 16,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -43,7 +43,7 @@
     {
       "name": "completed turn without non-blank assistant text returns 502 empty_assistant_reply (no fabricated fallback)",
       "ok": true,
-      "elapsedMs": 14,
+      "elapsedMs": 13,
       "detail": {
         "status": 502,
         "code": "empty_assistant_reply"
@@ -52,7 +52,7 @@
     {
       "name": "timeout cancels the real agent activity with hook cause, returns 504, disposes handle, and server stays healthy",
       "ok": true,
-      "elapsedMs": 185,
+      "elapsedMs": 187,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -66,7 +66,7 @@
     {
       "name": "maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session",
       "ok": true,
-      "elapsedMs": 43,
+      "elapsedMs": 29,
       "detail": {
         "first": 200,
         "excessWhileBusy": 429,
@@ -77,7 +77,7 @@
     {
       "name": "dispose with an in-flight request cancels agent, disposes handle, closes listener/socket, releases port, and rejects new health",
       "ok": true,
-      "elapsedMs": 16,
+      "elapsedMs": 17,
       "detail": {
         "stopElapsedMs": 1,
         "inFlightOutcome": 503,
@@ -91,7 +91,7 @@
     {
       "name": "rejects forged Host and browser Origin before parsing body or creating an agent",
       "ok": true,
-      "elapsedMs": 22,
+      "elapsedMs": 21,
       "detail": {
         "health": 200,
         "loopbackVisitorHost": 200,
@@ -104,7 +104,7 @@
     {
       "name": "optional per-device Bearer token protects chat completions while health stays reachable",
       "ok": true,
-      "elapsedMs": 19,
+      "elapsedMs": 17,
       "detail": {
         "healthWithoutAuth": 200,
         "missingToken": 401,
@@ -116,7 +116,7 @@
     {
       "name": "rejects weak authToken and non-loopback host without explicit allowedHosts",
       "ok": true,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "detail": {
         "weakTokenRejected": true,
         "nonLoopbackWithoutAllowedHostsRejected": true
@@ -125,7 +125,7 @@
     {
       "name": "bounded conversation context prepends prior user/assistant text and decodes a2ui speech",
       "ok": true,
-      "elapsedMs": 14,
+      "elapsedMs": 13,
       "detail": {
         "status": 200,
         "historyMessagesIncluded": 4,
@@ -136,7 +136,7 @@
     {
       "name": "pairing invite endpoint returns a dense QR only to the allowed DSH origin and loopback Host",
       "ok": true,
-      "elapsedMs": 111,
+      "elapsedMs": 88,
       "detail": {
         "allowedOrigin": 200,
         "evilOrigin": 403,
@@ -148,11 +148,23 @@
     {
       "name": "pairing invite reports not configured without exposing secrets",
       "ok": true,
-      "elapsedMs": 5,
+      "elapsedMs": 9,
       "detail": {
         "status": 503,
         "code": "pairing_not_configured",
         "tokenLeaked": false
+      }
+    },
+    {
+      "name": "pairing setup route writes credentials 0600-equivalent and generated apiToken bootstraps Bearer",
+      "ok": true,
+      "elapsedMs": 135,
+      "detail": {
+        "setupAuth": "required",
+        "evilOrigin": 403,
+        "invalid": 400,
+        "generatedTokenProtectsChat": true,
+        "apiTokenPreservedOnResave": true
       }
     }
   ]

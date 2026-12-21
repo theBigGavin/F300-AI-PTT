@@ -6,7 +6,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for endpoints, configuration, the reply con
 
 ## Pairing from DSH
 
-Configure `authToken` plus either inline/file pairing credentials via `pairingConfigPath` (JSON with `agentId`, `name`, `serverName`, `secretKey`, `bindPort`, `frpsAddr`, `frpsPort`, `frpsToken`, `fingerprint`, optional `apiBasePath`/`ttlSeconds`). The Host half registers the same-origin, authenticated route `GET /shengtan/pairing/invite` on the DSH WebServer; the Client fetches it with the normal DSH browser session and renders the QR in the modal. No cross-origin call to `127.0.0.1:11435` is made from the page.
+Pairing credentials live in `pairingConfigPath` (default `~/.dsh/shengtan/pairing.json`; JSON with `agentId`, `name`, `serverName`, `secretKey`, `bindPort`, `frpsAddr`, `frpsPort`, `frpsToken`, `fingerprint`, optional `apiBasePath`/`ttlSeconds`/`apiToken`). `authToken` is still supported and takes precedence; when it is empty, a generated `apiToken` in the pairing file protects chat and is embedded in the QR. Host route `POST /shengtan/pairing/setup` (same-origin DSH session, auth required) validates the form fields, probes the frps TLS leaf certificate SHA-256 when no fingerprint is supplied, and writes the file atomically (0600 best effort); re-saving keeps the token and rotates `secretKey`. The DSH client setup form for this route is next-round work; until then configure the file/profile as before. The Host half registers the same-origin, authenticated route `GET /shengtan/pairing/invite` on the DSH WebServer; the Client fetches it with the normal DSH browser session and renders the QR in the modal. No cross-origin call to `127.0.0.1:11435` is made from the page.
 
 ## Conversation context
 

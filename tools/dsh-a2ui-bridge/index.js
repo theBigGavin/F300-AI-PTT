@@ -17,8 +17,11 @@
  */
 
 import http from 'node:http';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import tls from 'node:tls';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import qrcode from './vendor/qrcode.mjs';
 
 const PLUGIN_NAME = 'dsh-shengtan-a2ui-bridge';
@@ -686,15 +689,39 @@ export async function apply(ctx, rawConfig) {
   // Optional per-device bearer credential. The token never appears in logs or responses.
   // /health stays unauthenticated so the F300 can probe reachability; chat completions
   // (which consume model quota and persist sessions) require it when configured.
+  // The credential comes from config.authToken when set; otherwise a pairing file created by
+  // the in-DSH setup wizard may carry a generated apiToken (>=24 chars), so a fresh install
+  // needs no manual profile edit. The token is never logged.
+  function pairingFilePath() {
+    return config.pairingConfigPath !== '' ? config.pairingConfigPath : join(homedir(), '.dsh', 'shengtan', 'pairing.json');
+  }
+
+  function readPairingFileObject() {
+    try {
+      const parsed = JSON.parse(readFileSync(pairingFilePath(), 'utf8').replace(/^\uFEFF/, ''));
+      return isRecord(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function effectiveAuthToken() {
+    if (config.authToken !== '') return config.authToken;
+    const cfg = readPairingFileObject();
+    const token = cfg && typeof cfg.apiToken === 'string' ? cfg.apiToken.trim() : '';
+    return token.length >= 24 ? token : '';
+  }
+
   function requireBearer(req) {
-    if (config.authToken === '') return;
+    const expectedToken = effectiveAuthToken();
+    if (expectedToken === '') return;
     const header = req.headers.authorization;
     const prefix = 'Bearer ';
     if (typeof header !== 'string' || !header.startsWith(prefix)) {
       throw new BridgeError(401, 'invalid_api_key', 'A valid Bearer token is required.', 'authentication_error');
     }
     const provided = Buffer.from(header.slice(prefix.length), 'utf8');
-    const expected = Buffer.from(config.authToken, 'utf8');
+    const expected = Buffer.from(expectedToken, 'utf8');
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
       throw new BridgeError(401, 'invalid_api_key', 'A valid Bearer token is required.', 'authentication_error');
     }
@@ -733,17 +760,12 @@ export async function apply(ctx, rawConfig) {
   }
 
   function loadPairingConfig() {
-    if (config.authToken === '') {
-      throw pairingError('pairing_not_configured', '请先配置桥接 authToken；声谈配对使用它作为每设备 Bearer 凭据。');
-    }
-    if (config.pairingConfigPath === '') {
-      throw pairingError('pairing_not_configured', '尚未配置配对信息；请在插件配置中设置 pairingConfigPath。');
-    }
+    const pathToRead = pairingFilePath();
     let raw;
     try {
-      raw = readFileSync(config.pairingConfigPath, 'utf8');
+      raw = readFileSync(pathToRead, 'utf8');
     } catch {
-      throw pairingError('pairing_not_configured', '读取配对配置失败；请检查 pairingConfigPath。');
+      throw pairingError('pairing_not_configured', '尚未配置配对信息；请在「声谈配对」中完成设置，或在插件配置中设置配对配置路径。');
     }
     let cfg;
     try {
@@ -765,7 +787,10 @@ export async function apply(ctx, rawConfig) {
     if (!apiBasePath.startsWith('/') || apiBasePath.length > 64) throw pairingError('pairing_config_invalid', '配对配置无效：apiBasePath');
     const ttlSeconds = requirePairingInt(cfg, 'ttlSeconds', 60, 604800, 900);
     const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
-    const apiToken = config.authToken;
+    const apiToken = config.authToken !== '' ? config.authToken : (typeof cfg.apiToken === 'string' ? cfg.apiToken.trim() : '');
+    if (apiToken.length < 24 || apiToken.length > 256) {
+      throw pairingError('pairing_config_invalid', '配对配置无效：缺少至少 24 位的 apiToken（或桥接 authToken）。');
+    }
     const fields = [
       ['v', '1'],
       ['agentId', agentId],
@@ -876,7 +901,169 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
-  async function runCompletion(prompt, entry, res) {
+// ---------------------------------------------------------------------------
+// DSH-side pairing setup (POST /shengtan/pairing/setup)
+// ---------------------------------------------------------------------------
+
+function setupOriginAllowed(req) {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (origin === '') return true;
+  if (config.allowedOrigins.includes(origin.toLowerCase())) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
+    if (host !== '' && parsed.host.toLowerCase() === host) return true;
+  } catch { /* malformed Origin is rejected below */ }
+  return false;
+}
+
+function readWebJson(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new BridgeError(413, 'payload_too_large', '配对设置请求体过大。', 'invalid_request_error'));
+        try { req.destroy(); } catch { /* ignore */ }
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        const parsed = text === '' ? {} : JSON.parse(text);
+        if (!isRecord(parsed)) throw new Error('not an object');
+        resolve(parsed);
+      } catch {
+        reject(new BridgeError(400, 'pairing_setup_invalid', '配对设置请求体必须是 JSON 对象。', 'invalid_request_error'));
+      }
+    });
+    req.on('error', () => reject(new BridgeError(400, 'pairing_setup_invalid', '无法读取配对设置请求体。', 'invalid_request_error')));
+  });
+}
+
+/** Reads the frps TLS leaf certificate and returns its SHA-256 (64 uppercase hex chars). */
+function probeFrpsFingerprint(host, port, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const socket = tls.connect({
+      host, port, rejectUnauthorized: false,
+      servername: /^[A-Za-z]/.test(host) && !host.includes(':') ? host : undefined,
+    });
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch { /* ignore */ }
+      if (error) reject(error); else resolve(value);
+    };
+    socket.setTimeout(timeoutMs, () => finish(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
+    socket.once('secureConnect', () => {
+      try {
+        const cert = socket.getPeerCertificate();
+        if (!cert || !cert.raw) return finish(new Error('no certificate'));
+        finish(null, createHash('sha256').update(cert.raw).digest('hex').toUpperCase());
+      } catch (error) { finish(error); }
+    });
+    socket.once('error', (error) => finish(error));
+  });
+}
+
+async function servePairingSetupRoute(req, res) {
+  try {
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', Allow: 'POST', 'Cache-Control': 'no-store', 'Content-Length': '0' });
+      res.end();
+      return;
+    }
+    if (!setupOriginAllowed(req)) {
+      throw new BridgeError(403, 'forbidden_origin', 'Cross-origin pairing setup is not allowed.', 'permission_error');
+    }
+    const body = await readWebJson(req, 16 * 1024);
+    const textField = (key, { min = 1, max = 256, pattern = null } = {}) => {
+      const value = body[key];
+      if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max
+        || (pattern !== null && !pattern.test(value.trim()))) {
+        throw new BridgeError(400, 'pairing_setup_invalid', `配对设置无效：${key}`, 'invalid_request_error');
+      }
+      return value.trim();
+    };
+    const intField = (key, min, max, fallback) => {
+      const raw = body[key] === undefined || body[key] === '' ? fallback : body[key];
+      const value = typeof raw === 'string' ? Number(raw) : raw;
+      if (!Number.isInteger(value) || value < min || value > max) {
+        throw new BridgeError(400, 'pairing_setup_invalid', `配对设置无效：${key}`, 'invalid_request_error');
+      }
+      return value;
+    };
+    const agentId = textField('agentId', { max: 64, pattern: /^[A-Za-z0-9._-]+$/ });
+    const name = textField('name', { max: 64 });
+    const rawServerName = typeof body.serverName === 'string' ? body.serverName.trim() : '';
+    const serverName = rawServerName === '' ? agentId.toLowerCase() : rawServerName;
+    if (serverName.length < 1 || serverName.length > 128 || !/^[A-Za-z0-9._-]+$/.test(serverName)) {
+      throw new BridgeError(400, 'pairing_setup_invalid', '配对设置无效：serverName', 'invalid_request_error');
+    }
+    const frpsAddr = textField('frpsAddr', { max: 255, pattern: /^[A-Za-z0-9.:-]+$/ });
+    const frpsPort = intField('frpsPort', 1, 65535);
+    const frpsToken = textField('frpsToken', { min: 8, max: 256 });
+    const bindPort = intField('bindPort', 1024, 65535, 18102);
+    const ttlSeconds = intField('ttlSeconds', 60, 604800, 604800);
+
+    let fingerprint;
+    if (typeof body.fingerprint === 'string' && body.fingerprint.trim() !== '') {
+      fingerprint = body.fingerprint.trim().toUpperCase();
+      if (!/^[0-9A-F]{64}$/.test(fingerprint)) {
+        throw new BridgeError(400, 'pairing_setup_invalid', '配对设置无效：fingerprint 必须是 64 位十六进制 SHA-256', 'invalid_request_error');
+      }
+    } else {
+      try {
+        fingerprint = await probeFrpsFingerprint(frpsAddr, frpsPort);
+      } catch (error) {
+        const reason = error && typeof error.code === 'string' ? error.code : 'connect_failed';
+        throw new BridgeError(502, 'frps_unreachable', `无法连接 frps 读取证书指纹（${frpsAddr}:${frpsPort}，${reason}）；请检查地址/端口，或确认 frps 已启用 TLS。`, 'server_error');
+      }
+    }
+
+    const pathToWrite = pairingFilePath();
+    const existing = readPairingFileObject();
+    const apiToken = config.authToken !== ''
+      ? ''
+      : (existing && typeof existing.apiToken === 'string' && existing.apiToken.trim().length >= 24
+        ? existing.apiToken.trim()
+        : randomBytes(32).toString('hex'));
+    const record = {
+      v: 1, agentId, name, serverName,
+      secretKey: randomBytes(32).toString('hex'),
+      bindPort, frpsAddr, frpsPort, frpsToken, fingerprint, ttlSeconds,
+      ...(apiToken !== '' ? { apiToken } : {}),
+    };
+    try {
+      mkdirSync(dirname(pathToWrite), { recursive: true, mode: 0o700 });
+      const temp = `${pathToWrite}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      try { chmodSync(temp, 0o600); } catch { /* best effort on non-POSIX */ }
+      renameSync(temp, pathToWrite);
+      try { chmodSync(pathToWrite, 0o600); } catch { /* best effort */ }
+    } catch {
+      throw new BridgeError(500, 'pairing_setup_failed', '无法写入配对配置文件；请检查配置路径权限。', 'server_error');
+    }
+    const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
+    logInfo(`pairing setup saved agent=${agentId} frps=${frpsAddr}:${frpsPort} auth=${config.authToken !== '' ? 'profile' : 'pairing-file'}`);
+    sendJson(res, 200, {
+      status: 'ok', agentId, name, serverName, bindPort, frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds,
+      authMode: config.authToken !== '' ? 'profile' : 'pairing-file',
+    }, { 'Cache-Control': 'no-store' });
+  } catch (error) {
+    const bridge = error instanceof BridgeError
+      ? error
+      : new BridgeError(500, 'pairing_setup_failed', '保存配对设置失败。', 'server_error');
+    if (bridge.status >= 500) logWarn(`pairing setup failed code=${bridge.code}`);
+    sendJson(res, bridge.status, openAIError(bridge), { 'Cache-Control': 'no-store' });
+  }
+}
+
+async function runCompletion(prompt, entry, res) {
     const { selection } = resolveSelection();
     const sessionId = `session-${randomUUID()}`;
     const aborter = entry.aborter;
@@ -1255,6 +1442,12 @@ export async function apply(ctx, rawConfig) {
           auth: 'required',
           handler: servePairingRoute,
         }), `${PLUGIN_NAME}.pairing-route()`);
+        scope.effect(() => scope.webServer.register({
+          kind: 'exact',
+          path: '/shengtan/pairing/setup',
+          auth: 'required',
+          handler: servePairingSetupRoute,
+        }), `${PLUGIN_NAME}.pairing-setup-route()`);
       });
     } catch (error) {
       logWarn(`DSH same-origin pairing route unavailable (${safeErrorCode(error)})`);
