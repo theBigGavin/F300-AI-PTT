@@ -54,7 +54,9 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
     private lateinit var rescanButton: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val decodeExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "f300-zxing").apply { isDaemon = true } }
+    private val confirmExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "f300-confirm-health").apply { isDaemon = true } }
     private val decoding = AtomicBoolean(false)
+    @Volatile private var confirmToken = 0
 
     private var camera: Camera? = null
     private var cameraId = -1
@@ -104,8 +106,10 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        confirmToken++
         releaseCamera()
         decodeExecutor.shutdownNow()
+        confirmExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -276,7 +280,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         scanHint.setTextColor(if (error != null) palette.danger else palette.onPageSoft)
         scanHint.text = when {
             error != null -> error
-            confirming -> "正在保存并启动内置 frpc…"
+            confirming -> "正在保存并等待内置 frpc 与 DSH 桥就绪…"
             found -> "请核对上方安全指纹与 Agent 端一致，再点「确认绑定」。"
             camera == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> "正在打开 Camera1 后置摄像头…"
             else -> "将 Agent 的一次性邀请二维码放入橙色取景框；识别在本机离线完成。"
@@ -481,14 +485,39 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         val raw = foundRaw ?: return
         if (confirming) return
         confirming = true
+        cameraError = null
+        val token = ++confirmToken
+        candidateFound.text = "● 已绑定 · 正在等待隧道健康…"
+        candidateFound.setTextColor(palette.orangeInk)
         updateScanState()
         try {
             val record = runtime.bindQr(raw)
-            candidateFound.text = "● 已绑定 · frpc 正在启动"
-            candidateFound.setTextColor(palette.tealInk)
-            Toast.makeText(applicationContext, "已绑定 ${record.name}，已切换到该 Agent", Toast.LENGTH_SHORT).show()
-            setResult(RESULT_OK)
-            handler.postDelayed({ if (!isDestroyed) finish() }, 450L)
+            // Saving the invite only persists credentials and starts frpc asynchronously. Do not
+            // report success until frpc has logged in AND the DSH bridge answers /health through
+            // the tunnel; otherwise a bound Agent can look successful while being unreachable.
+            confirmExecutor.execute {
+                val ready = runtime.awaitReady(CONFIRM_HEALTH_TIMEOUT_MS)
+                handler.post {
+                    if (isDestroyed || token != confirmToken) return@post
+                    if (ready) {
+                        candidateFound.text = "● 已绑定 · 隧道健康"
+                        candidateFound.setTextColor(palette.tealInk)
+                        scanHint.setTextColor(palette.onPageSoft)
+                        scanHint.text = "已绑定 ${record.name}；内置 frpc 已登录且 DSH 桥 /health 正常。"
+                        Toast.makeText(applicationContext, "已绑定 ${record.name}，隧道与 DSH 桥健康", Toast.LENGTH_SHORT).show()
+                        setResult(RESULT_OK)
+                        handler.postDelayed({ if (!isDestroyed) finish() }, 650L)
+                    } else {
+                        confirming = false
+                        candidateFound.text = "● 已绑定 · 隧道尚未就绪"
+                        candidateFound.setTextColor(palette.danger)
+                        cameraError = "绑定信息已保存，但 ${CONFIRM_HEALTH_TIMEOUT_MS / 1000} 秒内未能经隧道访问 DSH 桥 /health。" +
+                            "请检查 Agent 端 frpc、DSH 桥与网络后重试，或返回 Agents 查看连接状态。"
+                        updateScanState()
+                        Toast.makeText(applicationContext, "绑定已保存，但隧道尚未就绪", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         } catch (error: Throwable) {
             confirming = false
             cameraError = "绑定失败：${error.message ?: "无法保存配对信息"}"
@@ -503,7 +532,10 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
     /** Non-secret runtime facts for on-device verification (no invite text or tunnel credentials). */
     internal fun diagnostics(): String = "cameraId=$cameraId preview=${previewWidth}x$previewHeight frames=$framesSeen decoded=$decodedFrames hits=$rawHits hard=$hardAttempts open=${camera != null} found=${foundInvite != null} error=${cameraError.orEmpty()}"
 
-    companion object { private const val REQUEST_CAMERA = 71 }
+    companion object {
+        private const val REQUEST_CAMERA = 71
+        private const val CONFIRM_HEALTH_TIMEOUT_MS = 10_000L
+    }
 }
 
 /** Scanner chrome drawn above the real SurfaceView: dim mask, orange corners and moving line. */

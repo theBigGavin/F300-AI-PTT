@@ -127,4 +127,13 @@ class TeContrastTest {
             require("$label scan pending orangeInk/card", p.orangeInk, p.card)
         }
     }
+
+    @Test
+    fun scanBindTimeoutDangerUsesDangerOnCard() {
+        // After the health wait times out, TeScanActivity shows "● 已绑定 · 隧道尚未就绪" with
+        // palette.danger on palette.card.
+        for ((label, p) in listOf("putty" to TePalettes.putty, "graphite" to TePalettes.graphite)) {
+            require("$label scan bind timeout danger/card", p.danger, p.card)
+        }
+    }
 }
