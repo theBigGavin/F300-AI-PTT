@@ -39,6 +39,7 @@ class OpenAiClientDshInstrumentedTest {
             model = agent.defaultModel.ifBlank { "dsh-a2ui" },
             testMode = false,
         )
+        val beforeConversation = ConversationStore(target).messages()
         val started = SystemClock.elapsedRealtime()
         val reply = OpenAiClient().chat(config, emptyList(), "请只回复：F300 OkHttp链路测试通过。")
         val elapsed = SystemClock.elapsedRealtime() - started
@@ -48,7 +49,6 @@ class OpenAiClientDshInstrumentedTest {
         assertTrue("Expected the real DSH reply, got: $speak", speak.contains("F300 OkHttp链路测试通过"))
         assertTrue("Reply took unexpectedly long: ${elapsed}ms", elapsed < 45_000)
         // No conversation mutation: this test only exercises the transport/client path.
-        val stored = target.getSharedPreferences("conversation", 0).getString("messages", "[]").orEmpty()
-        assertTrue(stored.startsWith("["))
+        assertEquals(beforeConversation, ConversationStore(target).messages())
     }
 }

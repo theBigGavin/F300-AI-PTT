@@ -6,12 +6,20 @@ import org.json.JSONObject
 
 data class ChatMessage(val role: String, val content: String)
 
-class ConversationStore(context: Context) {
-    private val preferences = context.getSharedPreferences("conversation", Context.MODE_PRIVATE)
+class ConversationStore(
+    context: Context,
+    prefsName: String = "conversation",
+    alias: String = ConversationVault.DEFAULT_ALIAS,
+) {
+    private val vault = ConversationVault(context, prefsName, alias)
 
     fun messages(): List<ChatMessage> {
-        val raw = preferences.getString("messages", "[]") ?: "[]"
-        val array = JSONArray(raw)
+        val raw = vault.load() ?: "[]"
+        val array = try {
+            JSONArray(raw)
+        } catch (_: Throwable) {
+            return emptyList()
+        }
         return buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
@@ -30,10 +38,10 @@ class ConversationStore(context: Context) {
         updated.forEach {
             array.put(JSONObject().put("role", it.role).put("content", it.content))
         }
-        preferences.edit().putString("messages", array.toString()).apply()
+        vault.save(array.toString())
     }
 
-    fun clear() = preferences.edit().remove("messages").apply()
+    fun clear() = vault.clear()
 
     fun lastReply(): String = messages().lastOrNull { it.role == "assistant" }?.content ?: ""
 }

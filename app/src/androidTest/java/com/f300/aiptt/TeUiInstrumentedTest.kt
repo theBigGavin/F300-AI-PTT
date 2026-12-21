@@ -142,8 +142,8 @@ class TeUiInstrumentedTest {
 
             // Replacement must not auto-send: the stored conversation is untouched and the draft stays editable.
             Thread.sleep(300)
-            val stored = JSONArray(target.getSharedPreferences("conversation", 0).getString("messages", "[]"))
-            assertEquals("A2UI replace 不得自动发送或追加会话消息", 2, stored.length())
+            val stored = ConversationStore(target).messages()
+            assertEquals("A2UI replace 不得自动发送或追加会话消息", 2, stored.size)
             assertEquals(proposal, composer(scenario).text)
 
             // Undo through the real dock entry restores the overwritten draft, caret and selection.
