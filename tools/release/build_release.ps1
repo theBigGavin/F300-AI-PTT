@@ -11,6 +11,10 @@ param(
 # never printed. This is a local reproducible pipeline, not a hosted CI service.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# Always build in the repository that owns this script, regardless of the caller's cwd. Without
+# this, running the script from a clean clone while the shell sits in the main checkout made
+# gradlew.bat build the main tree and then fail to find the clone's androidTest output.
+Set-Location -LiteralPath $root
 $jdk = Join-Path $root '.toolchain\jdk17'
 if (-not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) { throw "JDK17 not found at $jdk" }
 $env:JAVA_HOME = $jdk

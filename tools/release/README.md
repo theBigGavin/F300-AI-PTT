@@ -111,4 +111,19 @@ Round 34 实测（Windows PowerShell 5.1，最终版）：`BUILD SUCCESSFUL in 5
 - standalone `51c68dbb7d31b4495f96b71d82ea2273aea9dba7df76d0197b4760ba92d9704e`
 - debug `5d0c27117eed96eb02d3c9f5d7c0504ef4b92e74e83c89e498f7c1678305e39c`
 
-日志 `round34-repro-repackage.log`；`verify_release_artifacts.py` 新增 8 项卫生检查防回归。边界：仅在本机同一 JDK17/AGP 8.7.3/build-tools 35.0.0/Gradle 缓存下验证；不同机器、干净克隆、不同构建工具版本的可复现性尚未验证。测试 APK 由 `apksigner` 重签后哈希在本次重打包中保持稳定（`e6e237fd…`/`49932ea4…`）。
+日志 `round34-repro-repackage.log`；`verify_release_artifacts.py` 新增 8 项卫生检查防回归。边界：仅在本机同一 JDK17/AGP 8.7.3/build-tools 35.0.0/Gradle 缓存下验证；不同机器、干净克隆、不同构建工具版本的可复现性尚未验证。测试 APK 在 Round 34 重打包时哈希稳定（`e6e237fd…`/`49932ea4…`），但 Round 35 干净克隆发现主树旧增量测试 APK 的 zip 条目顺序与干净打包不同（42 个条目 CRC/大小相同，仅顺序不同；旧 1,033,570 B vs 干净 836,655 B）；在主树强制 `:app:packageDebugAndroidTest --rerun-tasks` 后得到与干净克隆一致的 `bc499717…`，`build_release.ps1` 刷新 dist 后为 `bc499717…`/`19e5ebc1…`（0.80 MB）。因此测试 APK 的字节可复现性依赖全新打包顺序，发布前请用 `build_release.ps1` 或强制重跑 androidTest 打包刷新。
+
+## 干净克隆可复现验证（verify_clean_clone.ps1，Round 35）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\verify_clean_clone.ps1
+# 可选：-Ref <git-ref>（默认 HEAD）、-Keep（保留克隆与 build 产物用于诊断）、-WorkDir（必须是 <repo>\.cache 直接子目录）
+```
+
+流程：校验本地前提（JDK17、Android SDK/build-tools/NDK、`.cache/onnxruntime-1.28.2/include`、`local.properties`、`keystore.properties`、`.keystore`、主 dist 的 `SHA256SUMS.txt`）→ `git archive --format=zip <Ref>` 导出**仅跟踪文件**到全新 `.cache\clean-clone-build`（并断言没有 `app/build`/`dist`）→ junction 挂载 `.toolchain`、`.cache/onnxruntime-1.28.2`、`.keystore`，复制 `local.properties`/`keystore.properties`（不复制主树任何 build 输出）→ `Push-Location` 到克隆内运行 `tools/release/build_release.ps1 -GateReport .cache/clean-clone-gate.json`（全量 JVM 测试、构建、桥单测、发布密钥重签测试 APK、克隆 dist + SHA256SUMS、43 项门禁）→ 逐行比较主 dist 与克隆 dist 的 `SHA256SUMS.txt`：主树每个 APK 必须在克隆 dist 中存在且哈希一致；任何构建/门禁/哈希不一致 exit 1；默认清理克隆与 junction（`-Keep` 保留供诊断）。
+
+Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 mainDirty）：`218 actionable tasks: 218 executed`、`BUILD SUCCESSFUL in 3m 48s`、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、`compared=6 mismatches=0 elapsed=265.4s`、exit 0，`CLEAN-CLONE cleaned up`。证据：`round35-clean-clone-pass.log`、`round35-clean-clone-build.log`、`round35-clean-clone-gate.json`、`round35-clean-clone-repro.json`。诊断记录：首次成功克隆（4m12s）四主 APK 即匹配，两个测试 APK 因旧增量 zip 顺序不匹配；保留克隆对比 42 个条目 CRC/大小全同、顺序不同；强制主树 `:app:packageDebugAndroidTest --rerun-tasks` 后得到 `bc499717…` 与克隆一致，刷新 dist 后六项全匹配（`round35-repackage-testapk.log`、`round35-clean-clone-run.log`）。
+
+构建脚本已修复工作目录未锚定问题：`build_release.ps1` 开头 `Set-Location -LiteralPath $root`（此前从别的 cwd 调用 `-File <clone>...` 会让 gradlew 在主树执行）；`verify_clean_clone.ps1` 亦用 `Push-Location $clean`。Windows 下用 zip + `Expand-Archive` 导出，避免 `tar.exe` 破坏 flash-kit 中文 `.cmd` 名称。
+
+边界：同机干净克隆仍复用本机 `.toolchain`（junction）、ONNX 头、密钥与共享 Gradle 用户缓存；不是托管 CI、不做联网工具链/模型下载、不验证跨机器或不同 JDK/AGP/NDK 版本；只验证已提交 `HEAD` 归档，未提交改动不入克隆；脚本接受 `-Ref` 但 dist 比较仍针对 0.4.0 文件名。
