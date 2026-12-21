@@ -83,7 +83,15 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
         runtime = TeAgentRuntime.shared(applicationContext)
         palette = TePalettes.of(this)
         ui = TeUiKit(this, palette)
-        setContentView(buildUi())
+        val root = buildUi()
+        val scale = AppPreferences.font(this).scale
+        FontScale.apply(root, scale)
+        // The three-step strip is a single horizontal row and the candidate header packs three
+        // labels into one line; cap those dense secondary rows so xlarge text never pushes them
+        // off-screen. Primary title, hints, buttons and footer still use the full scale.
+        FontScale.apply(stepsView, minOf(scale, STEPS_MAX_SCALE))
+        FontScale.apply(candidateCard, minOf(scale, CANDIDATE_MAX_SCALE))
+        setContentView(root)
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             cameraStartAt = SystemClock.elapsedRealtime()
         } else if (savedInstanceState == null) {
@@ -266,6 +274,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
             }, LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)))
             stepsView.addView(ui.txt(label, 11, if (active) palette.onPage else palette.muted, active), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(5); marginEnd = ui.dp(9) })
         }
+        FontScale.apply(stepsView, minOf(AppPreferences.font(this).scale, STEPS_MAX_SCALE))
     }
 
     private fun updateScanState() {
@@ -535,6 +544,8 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
     companion object {
         private const val REQUEST_CAMERA = 71
         private const val CONFIRM_HEALTH_TIMEOUT_MS = 10_000L
+        private const val STEPS_MAX_SCALE = 1.08f
+        private const val CANDIDATE_MAX_SCALE = 1.16f
     }
 }
 
