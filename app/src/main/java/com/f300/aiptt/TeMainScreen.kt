@@ -188,10 +188,13 @@ internal class TeMainScreen(
         threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    fun setNotice(message: String) {
+    fun setNotice(message: String, announce: Boolean = true) {
         if (message.isBlank()) {
             noticeView.visibility = View.GONE
         } else {
+            // Per-second elapsed updates must not make TalkBack read the whole notice every
+            // second; only state transitions (start, cancel, error, success) are announced.
+            noticeView.accessibilityLiveRegion = if (announce) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
             noticeView.text = message
             noticeView.visibility = View.VISIBLE
         }

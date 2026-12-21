@@ -52,6 +52,18 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var recording = false
     private var recognizing = false
     private var sending = false
+    private var sendNoticeTarget = ""
+    private var sendStartedAt = 0L
+    private val sendTicker = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !sending) return
+            val seconds = ((SystemClock.elapsedRealtime() - sendStartedAt) / 1000L).coerceAtLeast(0L)
+            // Update the visible elapsed time without a full re-render and without TalkBack
+            // announcing every tick; start/cancel/result transitions still announce.
+            screen.setNotice("正在发送给 $sendNoticeTarget，等待回复…已等待 ${seconds} 秒（可按 B 或点「取消发送」）", announce = false)
+            handler.postDelayed(this, 1000L)
+        }
+    }
     private var speaking = false
     private var lastSpeechText = ""
     private var newChatConfirming = false
@@ -316,6 +328,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         stopSpeaking()
         aiClient.cancel()
         requestTicket++
+        handler.removeCallbacks(sendTicker)
         sending = false
         screen.setSending(false)
         if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
@@ -606,6 +619,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (!sending) return
         aiClient.cancel()
         requestTicket++
+        handler.removeCallbacks(sendTicker)
         sending = false
         screen.setSending(false)
         if (::config.isInitialized) AgentLinkTracker.markIdle()
@@ -631,10 +645,14 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (agent == null && !config.testMode) AgentLinkTracker.markConnecting()
         else if (agent != null) AgentLinkTracker.markConnecting()
         val targetName = agent?.name?.takeIf { it.isNotBlank() } ?: if (config.testMode) "本机测试" else "AI 接口"
-        notice = "正在发送给 $targetName，等待回复…（可按 B 或点「取消发送」）"
+        sendNoticeTarget = targetName
+        sendStartedAt = SystemClock.elapsedRealtime()
+        handler.removeCallbacks(sendTicker)
+        notice = "正在发送给 $targetName，等待回复…已等待 0 秒（可按 B 或点「取消发送」）"
         screen.setSending(true)
         setIdleStatus()
         render()
+        handler.postDelayed(sendTicker, 1000L)
         aiExecutor.execute {
             try {
                 val reply = if (agent != null) {
@@ -648,6 +666,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 }
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
+                    handler.removeCallbacks(sendTicker)
                     sending = false
                     screen.setSending(false)
                     if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
@@ -670,6 +689,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             } catch (error: Throwable) {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
+                    handler.removeCallbacks(sendTicker)
                     sending = false
                     screen.setSending(false)
                     if (agent == null && !config.testMode) AgentLinkTracker.markFailed()

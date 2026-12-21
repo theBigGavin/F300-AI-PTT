@@ -94,6 +94,10 @@ class SendCancelInstrumentedTest {
                 waitFor("sending state and waiting notice", 8_000) {
                     sending(scenario) && hasText(scenario, "正在发送给") && hasText(scenario, "等待回复")
                 }
+                assertTrue("waiting notice should show elapsed seconds", hasTextMatching(scenario, Regex("已等待 \\d+ 秒")))
+                waitFor("elapsed timer to advance past zero", 5_000) {
+                    sending(scenario) && hasTextMatching(scenario, Regex("已等待 [1-9]\\d* 秒"))
+                }
                 assertTrue("on-screen 取消发送 CTA should be present while sending", hasDescription(scenario, "取消发送"))
                 assertTrue("on-screen 取消发送 CTA should be clickable", clickByDescription(scenario, "取消发送"))
 
@@ -138,6 +142,12 @@ class SendCancelInstrumentedTest {
     private fun hasDescription(scenario: ActivityScenario<MainActivity>, description: String): Boolean {
         var found = false
         scenario.onActivity { found = allViews(it.window.decorView).any { v -> v.visibility == View.VISIBLE && v.contentDescription?.toString() == description } }
+        return found
+    }
+
+    private fun hasTextMatching(scenario: ActivityScenario<MainActivity>, pattern: Regex): Boolean {
+        var found = false
+        scenario.onActivity { found = allViews(it.window.decorView).any { v -> v is TextView && v.visibility == View.VISIBLE && pattern.containsMatchIn(v.text.toString()) } }
         return found
     }
 
