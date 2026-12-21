@@ -443,7 +443,10 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
             candidateId.text = "${invite.agentId} / 127.0.0.1:${invite.bindPort} / ${invite.apiBasePath}"
             candidateFingerprint.text = prettyFingerprint(invite.fingerprint)
             candidateFound.text = "● FRP-STCP · 待确认"
-            candidateFound.setTextColor(palette.orangeLo)
+            // Pending status sits on palette.card: orangeLo was only 2.51:1 on the dark GRAPHITE
+            // card; orangeInk resolves to bright ORANGE_HI there (5.55:1) and ORANGE_LO on PUTTY
+            // cream (5.22:1).
+            candidateFound.setTextColor(palette.orangeInk)
             updateScanState()
             confirmButton.requestFocus()
         } catch (error: Throwable) {

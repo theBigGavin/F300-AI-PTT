@@ -117,4 +117,14 @@ class TeContrastTest {
             require("$label volume key onCard/card", p.onCard, p.card)
         }
     }
+
+    @Test
+    fun scanPendingStatusUsesOrangeInkOnCard() {
+        // TeScanActivity shows "● FRP-STCP · 待确认" (10.5sp bold) on palette.card. Legacy
+        // orangeLo was 2.51:1 on GRAPHITE.card; orangeInk is bright on graphite (5.55:1) and dark
+        // orange on PUTTY cream (5.22:1).
+        for ((label, p) in listOf("putty" to TePalettes.putty, "graphite" to TePalettes.graphite)) {
+            require("$label scan pending orangeInk/card", p.orangeInk, p.card)
+        }
+    }
 }
