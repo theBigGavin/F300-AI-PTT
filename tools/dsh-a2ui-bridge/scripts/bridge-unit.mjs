@@ -532,6 +532,51 @@ await test('rejects weak authToken and non-loopback host without explicit allowe
   return { weakTokenRejected: true, nonLoopbackWithoutAllowedHostsRejected: true };
 });
 
+await test('bounded conversation context prepends prior user/assistant text and decodes a2ui speech', async () => {
+  const captured = {};
+  const bridge = await startBridge({
+    config: { conversationContext: 'bounded' },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup(message) { captured.message = message; idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [
+            { type: 'assistant/message', data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '收到。' }] } } },
+            { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          ]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const priorEnvelope = JSON.stringify({ f300: 'a2ui/1', speak: '第一答：暗号是青松七号。', messages: [] });
+    const response = await postChat(bridge.url, { messages: [
+      { role: 'system', content: 'SYSTEM_MUST_NOT_BE_SENT' },
+      { role: 'user', content: '请记住暗号：青松七号。' },
+      { role: 'assistant', content: priorEnvelope },
+      { role: 'user', content: '较早的用户追问' },
+      { role: 'assistant', content: '较早的普通助手回复' },
+      { role: 'user', content: [{ type: 'text', text: '第二问：' }, { type: 'text', text: '暗号是什么？' }] },
+    ] });
+    assert.equal(response.status, 200, response.text);
+    const forwarded = captured.message.content[0].text;
+    assert.ok(forwarded.includes('用户：请记住暗号：青松七号。'), forwarded);
+    assert.ok(forwarded.includes('助手：第一答：暗号是青松七号。'), 'a2ui envelope must be decoded to spoken text');
+    assert.ok(forwarded.includes('助手：较早的普通助手回复'), forwarded);
+    assert.ok(forwarded.endsWith('用户：第二问：\n暗号是什么？'), forwarded);
+    assert.ok(!forwarded.includes('SYSTEM_MUST_NOT_BE_SENT'), 'system prompt must never be forwarded');
+    assert.ok(!forwarded.includes('a2ui/1'), 'raw A2UI envelope must not be replayed');
+    assert.equal(bridge.state.creations.length, 1);
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'bounded context request disposed');
+  } finally { await bridge.stop(); }
+  return { status: 200, historyMessagesIncluded: 4, systemForwarded: false, rawEnvelopeForwarded: false };
+});
+
 await test('pairing invite endpoint returns a dense QR only to the allowed DSH origin and loopback Host', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-pairing-'));
   const pairingPath = path.join(dir, 'pairing.json');

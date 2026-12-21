@@ -40,6 +40,7 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 | `allowedHosts` | 回环绑定时接受任意回环 Host（`127.0.0.1`/`localhost`/`[::1]`，允许任意端口，以适配 F300 visitor 的本地绑定端口）；非回环绑定必须显式配置 | Host 白名单（`host[:port]` 小写）。不匹配返回 403 `forbidden_host`，用于阻止 DNS rebinding。 |
 | `allowedOrigins` | `[]` | 允许的浏览器 Origin（`http(s)://host[:port]`）。默认拒绝任何携带 `Origin` 的请求（403 `forbidden_origin`）；原生 F300 请求不带 Origin。 |
 | `pairingConfigPath` | `""` | 可选：Agent 侧配对凭据 JSON 路径（`agentId`/`name`/`serverName`/`secretKey`/`bindPort`/`frpsAddr`/`frpsPort`/`frpsToken`/`fingerprint`，可选 `apiBasePath`/`ttlSeconds`）。配置 `authToken` 与该路径后，DSH 插件 UI 可显示实时配对二维码；密钥不写日志、不入库。 |
+| `conversationContext` | `"last_user"` | `last_user`：只发送最后一条用户消息（历史/system/assistant 全部丢弃）；`bounded`：在最后一条用户消息前附带最近最多 6 条历史 user/assistant 文本作为上下文（助手 `a2ui/1` 信封解码为朗读文本，不重放原始 JSON；system/developer/tool 始终忽略；单条历史 ≤1500 字符、总上下文 ≤6000 字符）。当前 F300 desktop profile 使用 `bounded`。 |
 | `provider`、`model` | 未设置 | 可选路由覆盖，必须成对配置；未配置时实时读取 `ctx.agentDefaultModel.currentSelection()`。 |
 | `reasoningEffort` | 未设置 | 可选推理强度；未覆盖路由时覆盖默认路由的强度，显式配置的 provider/model 对不继承旧路由的推理强度。 |
 
@@ -56,7 +57,7 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 
 ## 限制与运维说明
 
-- **一次性、无状态。** 这是单轮语音网关，不是完整 Chat Completions 实现：不支持流式（`"stream":true` 返回 400）、工具/函数调用、图像或音频多模态片段、`n`、logprobs 或多轮上下文记忆。每个独立问题请使用新的完整提示。
+- **每个请求新 DSH 会话 + 可选有界文本上下文。** 每个请求仍创建全新 DSH 会话且只返回该轮最终文本；不是完整 Chat Completions 实现（不支持流式/`"stream":true` 返回 400、工具/函数调用、多模态片段、`n`/logprobs）。`conversationContext:"last_user"`（默认）只发送最后一条用户消息；`"bounded"` 会在提示前附上最近最多 6 条 user/assistant 文本作为上下文（助手 `a2ui/1` 信封解码为朗读文本；system/developer/tool 消息始终忽略；单条 ≤1500 字符、总长 ≤6000 字符）。这使 F300 在其保存的最近 12 条消息窗口内可进行追问，但 DSH 自身系统提示仍来自 Host（F300 的 `systemPrompt` 不转发）、更早轮次会被截断、提示 token 随历史增长。
 - **真实会话、真实计费与数据。** 每个请求都会在默认模型上创建新的 DSH 会话并消耗供应商额度。已完成的会话会保留在 DSH 会话存储中供查看，桥接不会删除；提示词与回复因此会存于该存储。不要发送你不愿放入普通 DSH 会话的密钥或敏感数据。
 - **默认关闭工具。** 未显式设置 `allowHostTools:true` 时，所创建的 Agent 保留正常 DSH 提示词，但没有继承工具，因此只做单轮对话回复，不能通过桥接运行代码、读取文件或使用电脑控制。如果运维方显式启用 `allowHostTools:true`，所创建会话会保留 Host 已配置的工具和权限：提示词可能让模型调用代码/电脑操作、文件系统或 shell 工具，产生大量额外轮次、消耗更多额度并读取或更改数据。开发期间，未限制工具的简单中文冒烟提示词确实让真实 Agent 多次调用工具，并最终耗尽首个时间预算。默认受限模式下，只有在受信任的提示词与部署中才应启用工具，并监控费用和副作用。
 - **可选 Bearer 认证 + Host/Origin 防护，但仍无 TLS。** 默认仅绑定回环；配置 `authToken` 后 chat completions 需要 `Authorization: Bearer`，`/health` 保持开放用于 F300 探测。默认接受回环 Host（含 visitor 端口），拒绝非回环 Host 和任何未列入 `allowedOrigins` 的 `Origin`（原生 F300 不带 Origin）。桥本身仍只提供明文 HTTP，跨主机加密依赖 frp stcp/TLS；不要把 `host` 改为非回环地址，除非已配置 `allowedHosts` 且有额外网络层保护。

@@ -8,6 +8,10 @@ See [docs/DETAIL.md](docs/DETAIL.md) for endpoints, configuration, the reply con
 
 Configure `authToken` plus either inline/file pairing credentials via `pairingConfigPath` (JSON with `agentId`, `name`, `serverName`, `secretKey`, `bindPort`, `frpsAddr`, `frpsPort`, `frpsToken`, `fingerprint`, optional `apiBasePath`/`ttlSeconds`). The Host half registers the same-origin, authenticated route `GET /shengtan/pairing/invite` on the DSH WebServer; the Client fetches it with the normal DSH browser session and renders the QR in the modal. No cross-origin call to `127.0.0.1:11435` is made from the page.
 
+## Conversation context
+
+`conversationContext` defaults to `last_user` (only the final user message is sent). Set it to `bounded` (as the F300 desktop profile does) to prepend up to the last 6 user/assistant history turns as text context; prior `a2ui/1` assistant envelopes are decoded to their spoken text and system/developer/tool messages are ignored. Each request still uses a fresh DSH session; DSH's own system prompt comes from the Host, and older/longer history is truncated.
+
 The bridge also exposes `GET /pairing/invite` directly on its loopback port for loopback tooling/tests (Host/Origin guards apply; `allowedOrigins` may list the DSH GUI origin). Keys are read only from the server-side pairing config; they never appear in logs or client source.
 
 Quick start after installing into a profile (defaults to `127.0.0.1:11435`):
