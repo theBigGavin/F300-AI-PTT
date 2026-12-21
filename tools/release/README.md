@@ -66,3 +66,21 @@ python tools/release/sign_update_manifest.py \
 
 - 已实现并单测：清单签名验证、嵌入真实发布公钥、拒绝未签名/篡改/错误密钥/非 HTTPS（回环除外）、下载后哈希/大小/版本检查代码保留。
 - **未做**：真实 HTTPS 更新服务器与 OTA 下载/安装端到端实测；当前更新源仍为空；旧版本 App（<0.4.0 Round 6）不验证签名，升级到本版前无法靠签名防旧清单；发布私钥备份/移交/轮换流程仍为运维待办。
+
+## 发布物门禁脚本（verify_release_artifacts.py）
+
+在把 `dist/F300-ShengTan-<version>/` 交给任何人之前运行：
+
+```powershell
+python tools\release\verify_release_artifacts.py --json-out verification\audit-2026-12-21\round31-release-gate.json
+```
+
+脚本只依赖 Python 标准库、`.toolchain/android-sdk/build-tools/35.0.0/{aapt.exe,lib/apksigner.jar}` 与 `.toolchain/jdk17/bin/java.exe`（可用 `--dist/--sdk/--java` 覆盖）。35 项检查（全部通过才 exit 0）：
+
+1. `SHA256SUMS.txt` 与目录内实际 APK 集合完全一致，且每个 APK 哈希匹配（6 个 APK）。
+2. kiosk/standalone/release/debug 均为 `com.f300.aiptt` versionCode `32` / versionName `0.4.0`（`aapt dump badging`）。
+3. 签名（`apksigner verify --print-certs`）：kiosk/standalone/release 与 release-signed androidTest 证书 SHA-256 必须为发布证书 `238906f6…c252ed`（DN `CN=F300 ShengTan Release`）；debug 与 debug androidTest 必须为 Android Debug 证书 `0a33c978…fcb2db`。
+4. Manifest 分层（`aapt dump xmltree`）：三个生产变体不得 `android:debuggable=true`、不得包含 `TePreviewActivity`；debug 必须 debuggable 且包含 `TePreviewActivity`。
+5. 资产分层：三个生产变体不得包含任何 debug-only 资产（`tts-matcha/lexicon-en-us.matcha.txt`、`tts-matcha/model-steps-3.onnx`、`tts-matcha/vocos-16khz-univ.onnx`、`tts-piper-streaming-a12/{encoder,decoder}.onnx`）；debug 必须包含全部 5 项；三个生产 APK 资产集合相同且为 debug 子集。
+
+Round 31 实测：当前 dist **PASS 35/35**（`round31-release-gate.json`）。负向测试：把 debug APK 换到 kiosk 槽位后 **FAIL 29/35**（哈希不匹配、签名变成 Android Debug、debuggable、TePreviewActivity、候选/基准资产泄漏、生产资产集合不一致），exit 1（`round31-release-gate-negative.json`）。边界：这是本地 dist/构建产物校验，不替代干净克隆构建、CI、真机安装或 OTA 端到端；`verification/audit-*` 为本地证据不入库。
