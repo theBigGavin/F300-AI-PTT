@@ -13,6 +13,7 @@ data class AppConfig(
     val testMode: Boolean = false,
     val updateUrl: String = "",
     val kioskExitPin: String = "",
+    val kioskExitPinHash: String = "",
     val pttKey: Int = KeyEvent.KEYCODE_F9,
     val confirmKey: Int = KeyEvent.KEYCODE_F10,
     val editKey: Int = KeyEvent.KEYCODE_F11,
@@ -53,6 +54,19 @@ data class AppConfig(
             return try {
                 val root = JSONObject(file.readText(Charsets.UTF_8))
                 val keys = root.optJSONObject("keys") ?: JSONObject()
+                val plainPin = root.optString("kioskExitPin", "").trim()
+                var pinValue = plainPin
+                var pinHash = root.optString("kioskExitPinHash", "").trim()
+                // Provisioning accepts a plaintext kioskExitPin once; persist only its salted
+                // PBKDF2 hash in the private config immediately. If the rewrite fails we keep the
+                // plaintext value in memory so the operator can still leave Kiosk.
+                if (KioskExitPolicy.isValidPin(plainPin) && !KioskPinHash.isHashed(pinHash) && privateFile.isFile) {
+                    val migrated = migratePinToHash(privateFile, root, plainPin)
+                    if (migrated != null) {
+                        pinValue = ""
+                        pinHash = migrated
+                    }
+                }
                 AppConfig(
                     baseUrl = root.optString("baseUrl", "https://api.openai.com/v1").trim(),
                     apiKey = root.optString("apiKey").trim(),
@@ -63,7 +77,8 @@ data class AppConfig(
                     ),
                     testMode = root.optBoolean("testMode", false),
                     updateUrl = root.optString("updateUrl", "").trim(),
-                    kioskExitPin = root.optString("kioskExitPin", "").trim(),
+                    kioskExitPin = pinValue,
+                    kioskExitPinHash = pinHash,
                     pttKey = keys.optInt("ptt", KeyEvent.KEYCODE_F9),
                     confirmKey = keys.optInt("confirm", KeyEvent.KEYCODE_F10),
                     editKey = keys.optInt("edit", KeyEvent.KEYCODE_F11),
@@ -75,5 +90,32 @@ data class AppConfig(
 
         fun externalConfigFile(context: Context): File =
             File(context.getExternalFilesDir(null) ?: context.filesDir, "config.json")
+
+        /**
+         * Replaces `kioskExitPin` with `kioskExitPinHash` in the private config using a temp file
+         * and rename, preserving every other field and the owner-only permissions. Returns the
+         * derived hash on success, or null when the file could not be rewritten safely.
+         */
+        private fun migratePinToHash(privateFile: File, root: JSONObject, plainPin: String): String? {
+            return try {
+                val hash = KioskPinHash.derive(plainPin)
+                val updated = JSONObject(root.toString())
+                updated.remove("kioskExitPin")
+                updated.put("kioskExitPinHash", hash)
+                val temp = File(privateFile.parentFile, "config.json.migrate.tmp")
+                temp.writeText(updated.toString(2), Charsets.UTF_8)
+                temp.setReadable(false, false); temp.setReadable(true, true)
+                temp.setWritable(false, false); temp.setWritable(true, true)
+                if (!temp.renameTo(privateFile)) {
+                    temp.delete()
+                    return null
+                }
+                privateFile.setReadable(false, false); privateFile.setReadable(true, true)
+                privateFile.setWritable(false, false); privateFile.setWritable(true, true)
+                hash
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 }

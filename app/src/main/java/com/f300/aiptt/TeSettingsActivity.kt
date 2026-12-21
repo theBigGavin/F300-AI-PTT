@@ -337,8 +337,8 @@ class TeSettingsActivity : Activity() {
      * consecutive wrong entries trigger a 30-second cooldown.
      */
     private fun requestKioskExit() {
-        val pin = KioskExitPolicy.pinFromConfig(AppConfig.load(this).kioskExitPin)
-        if (pin.isEmpty()) {
+        val exitConfig = AppConfig.load(this)
+        if (!KioskExitPolicy.hasPin(exitConfig)) {
             AlertDialog.Builder(this)
                 .setTitle("无法退出 Kiosk")
                 .setMessage("尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。")
@@ -393,7 +393,7 @@ class TeSettingsActivity : Activity() {
                     return@setOnClickListener
                 }
                 val entered = input.text.toString().trim()
-                if (KioskExitPolicy.verify(pin, entered)) {
+                if (KioskExitPolicy.verifyPin(exitConfig, entered)) {
                     wrongPinAttempts = 0
                     pinLockoutUntil = 0L
                     handler.removeCallbacks(tick)

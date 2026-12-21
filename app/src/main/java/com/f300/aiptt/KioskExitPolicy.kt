@@ -20,6 +20,20 @@ internal object KioskExitPolicy {
         return configured.isNotEmpty() && entered.trim() == configured
     }
 
+    /** True when either a legacy plaintext PIN or a migrated PBKDF2 hash is configured. */
+    fun hasPin(config: AppConfig): Boolean =
+        pinFromConfig(config.kioskExitPin).isNotEmpty() || KioskPinHash.isHashed(config.kioskExitPinHash)
+
+    /**
+     * Verifies an attempt against the loaded config. A plaintext PIN (only possible when a legacy
+     * config could not be rewritten yet) is still checked; otherwise the salted hash is used.
+     */
+    fun verifyPin(config: AppConfig, entered: String): Boolean {
+        val plain = pinFromConfig(config.kioskExitPin)
+        if (plain.isNotEmpty()) return entered.trim() == plain
+        return KioskPinHash.verify(entered.trim(), config.kioskExitPinHash)
+    }
+
     /** Consecutive wrong PIN attempts trigger a cooldown before another attempt is accepted. */
     fun lockoutSeconds(failedAttempts: Int): Int =
         if (failedAttempts >= MAX_ATTEMPTS) LOCKOUT_SECONDS else 0
