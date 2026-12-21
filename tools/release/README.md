@@ -148,3 +148,9 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - `build_release.ps1` 首次（0.4.0/34）：`BUILD SUCCESSFUL in 2m56s`、bridge 16/16、gate 43/43；为消除旧增量打包顺序，主动执行 `gradlew :app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m16s）：debug 保持 `c0b5ad70…`，debugTest 由旧增量 `3ce8b1c3…` 归一为 `3b8ccb87…`，release-signed `80de6750…`；再次 `build_release.ps1`（BUILD SUCCESSFUL in 4s、gate 43/43）刷新 dist。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 10s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=345.9s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据：`round38-clean-clone-pass.log`、`round38-clean-clone-build.log`、`round38-clean-clone-gate.json`、`round38-ota-e2e.json`。
 - 六项：kiosk `d16d2c03…`、standalone `1dd92ca5…`、release `17bac2a7…`、debug `c0b5ad70…`、debugTest `3b8ccb87…`、release-signed test `80de6750…`；设备运行 kiosk `d16d2c03…`（01:55:35 安装，版本 0.4.0/34）。
+
+### Round 39 验证（HEAD `24c251edd0b39fc2d054f819221a25d9c57191aa`，官方 build 34，2026-12-22 02:10–02:36）
+
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 2m57s`、bridge 16/16、gate 43/43；debug 旧增量 `f9f5a368…`（448,070,200 B）经 `gradlew :app:packageDebug --rerun-tasks`（39 tasks，59s）归一为 `61d877ca…`（447,696,645 B）；测试 APK 保持 `3b8ccb87…`/`80de6750…`；再次刷新 `BUILD SUCCESSFUL in 5s`、gate 43/43。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 19s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=356.9s`、exit 0**、`CLEAN-CLONE PASS`，克隆与 junction 已清理。证据：`round39-clean-clone-pass.log`、`round39-clean-clone-build.log`、`round39-clean-clone-gate.json`、`round39-dosmono-whitelist-guidance.json`。
+- 六项：kiosk `50aa3760…`、standalone `c03bd65d…`、release `343cc7f6…`、debug `61d877ca…`、debugTest `3b8ccb87…`、release-signed test `80de6750…`；设备运行 kiosk `50aa3760…`（02:16:21 安装，0.4.0/34）。
