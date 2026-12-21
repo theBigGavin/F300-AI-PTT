@@ -189,6 +189,9 @@ class TtsEngineService : Service() {
         val chinese = items.indices.filter { !items[it].english }
         val english = items.indices.filter { items[it].english }
         val workers = CopyOnWriteArrayList<Thread>()
+        // Operator switch (private config fillerEnabled, default on). Reading the small config
+        // here keeps the hot synthesis path unchanged when fillers are disabled.
+        val fillerEnabled = runCatching { AppConfig.load(applicationContext).fillerEnabled }.getOrDefault(true)
 
         fun launch(name: String, isEnglish: Boolean, indices: Iterable<Int>, perItemLanguage: Boolean = false) {
             if (indices.none()) return
@@ -215,22 +218,17 @@ class TtsEngineService : Service() {
                         // buffer) and predict the next window's synthesis time from the previous
                         // window. If the buffer cannot cover that prediction plus safety reserve,
                         // same-language cached thinking phrases are queued BEFORE starting Matcha.
-                        val pacingLanguage = when {
-                            perItemLanguage -> null
-                            isEnglish -> "en"
-                            !spokenEnglish -> "zh"
-                            else -> null
-                        }
+                        val pacingLanguage = TtsFillerPolicy.pacingLanguage(perItemLanguage, isEnglish, spokenEnglish)
                         // Interactive filler pacing is only for long multi-sentence replies.
                         // Two-sentence greetings/evaluation prompts must stay verbatim; otherwise
                         // even a short English quality sample receives cached thinking phrases.
-                        val longInteractiveReply = items.size > 1 && items.sumOf { it.text.length } > 180
-                        if (pacingLanguage != null && longInteractiveReply) {
+                        val longInteractiveReply = TtsFillerPolicy.longInteractiveReply(items.size, items.sumOf { it.text.length })
+                        if (fillerEnabled && pacingLanguage != null && longInteractiveReply) {
                             val firstIndex = indices.first()
                             val gap = index - firstIndex
                             if (gap == 0) {
-                                val initialMs = if (pacingLanguage == "en") ENGLISH_PREFIX_FILLER_MS else PREFIX_FILLER_MS
-                                fillerBank.compose(pacingLanguage, initialMs, maxClips = 5, startIndex = 0)?.let { filler ->
+                                val initialMs = TtsFillerPolicy.initialFillerMs(pacingLanguage)
+                                fillerBank.compose(pacingLanguage, initialMs, maxClips = TtsFillerPolicy.MAX_PREFIX_CLIPS, startIndex = 0)?.let { filler ->
                                     slots[index].put(Piece.Chunk(filler))
                                     enqueuedSamples += filler.size
                                     Log.i(TAG, "PACING lang=$pacingLanguage gap=0 fillerMs=${filler.size * 1000L / 16000}")
@@ -246,7 +244,7 @@ class TtsEngineService : Service() {
                                 val predictedMs = maxOf(2_500.0, lastSynthMs + (utterance.length - lastChars) * slopeMsPerChar)
                                 val wantedMs = predictedMs + 2_500.0 - bufferedMs
                                 if (wantedMs > 0.0) {
-                                    fillerBank.compose(pacingLanguage, kotlin.math.ceil(wantedMs).toLong(), maxClips = 4, startIndex = gap + 1)?.let { filler ->
+                                    fillerBank.compose(pacingLanguage, kotlin.math.ceil(wantedMs).toLong(), maxClips = TtsFillerPolicy.MAX_GAP_CLIPS, startIndex = gap + 1)?.let { filler ->
                                         slots[index].put(Piece.Chunk(filler))
                                         enqueuedSamples += filler.size
                                         Log.i(TAG, "PACING lang=$pacingLanguage gap=$gap chars=${utterance.length} elapsedMs=$elapsedMs bufferedMs=${bufferedMs.toLong()} predictedMs=${predictedMs.toLong()} insertedFillerMs=${filler.size * 1000L / 16000}")
@@ -643,8 +641,6 @@ class TtsEngineService : Service() {
         private const val PIPER_THREADS = 4
         private const val CANDIDATE_TIMEOUT_SECONDS = 180L
         private const val WORKER_JOIN_TIMEOUT_MS = 8_000L
-        private const val PREFIX_FILLER_MS = 3_000L
-        private const val ENGLISH_PREFIX_FILLER_MS = 4_800L
         private val FILLER_TEXTS = listOf("嗯……让我想一想……", "这个嘛……我看一下……", "好的，稍微等一下……")
         private val ENGLISH_FILLER_TEXTS = listOf(
             "Well, let me think about that for a moment.",

@@ -14,6 +14,8 @@ data class AppConfig(
     val updateUrl: String = "",
     val kioskExitPin: String = "",
     val kioskExitPinHash: String = "",
+    /** Optional operator switch for cached "thinking" filler phrases in long TTS replies (default on). */
+    val fillerEnabled: Boolean = true,
     val pttKey: Int = KeyEvent.KEYCODE_F9,
     val confirmKey: Int = KeyEvent.KEYCODE_F10,
     val editKey: Int = KeyEvent.KEYCODE_F11,
@@ -79,6 +81,7 @@ data class AppConfig(
                     updateUrl = root.optString("updateUrl", "").trim(),
                     kioskExitPin = pinValue,
                     kioskExitPinHash = pinHash,
+                    fillerEnabled = root.optBoolean("fillerEnabled", true),
                     pttKey = keys.optInt("ptt", KeyEvent.KEYCODE_F9),
                     confirmKey = keys.optInt("confirm", KeyEvent.KEYCODE_F10),
                     editKey = keys.optInt("edit", KeyEvent.KEYCODE_F11),

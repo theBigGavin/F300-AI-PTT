@@ -6,6 +6,7 @@
   "testMode": false,
   "updateUrl": "",
   "kioskExitPin": "",
+  "fillerEnabled": true,
   "keys": {
     "ptt": 139,
     "confirm": 140,
