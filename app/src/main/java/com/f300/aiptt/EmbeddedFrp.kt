@@ -55,6 +55,7 @@ internal class EmbeddedFrp(private val context: Context) {
                 state.set(FrpState("STARTING", "连接 frps · ${agents.size} 个 visitor", pid = pidOf(started)))
                 Thread({ readLogs(started) }, "f300-frpc-log").apply { isDaemon = true }.start()
             } catch (error: Throwable) {
+                deleteConfig()
                 state.set(FrpState("ERROR", "内置 frpc 启动失败：${error.message ?: error.javaClass.simpleName}"))
             }
         }
@@ -139,7 +140,13 @@ internal class EmbeddedFrp(private val context: Context) {
                 try { current.javaClass.getMethod("destroyForcibly").invoke(current) } catch (_: Throwable) {}
             }
         }
+        // A stopped/unbound tunnel must not leave frps credentials or stcp secrets behind on disk.
+        deleteConfig()
         if (stopping) state.set(FrpState("STOPPED", "已停止"))
+    }
+
+    private fun deleteConfig() {
+        try { File(File(context.noBackupFilesDir, "frp"), "frpc.toml").delete() } catch (_: Throwable) {}
     }
 
     private fun sha256(file: File): String {

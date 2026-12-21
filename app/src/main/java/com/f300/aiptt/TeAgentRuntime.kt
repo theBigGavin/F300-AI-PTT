@@ -53,7 +53,12 @@ internal class TeAgentRuntime(context: Context) {
 
     /** Resumes the persisted visitor configuration after a process/Activity restart. */
     fun restoreTunnel() {
-        val settings = registry.tunnelSettings() ?: return
+        val settings = registry.tunnelSettings()
+        if (settings == null) {
+            // Also clears a stale frpc.toml left by an older build after the last Agent was unbound.
+            frp.stop()
+            return
+        }
         frp.reload(settings, registry.visitors())
     }
 
