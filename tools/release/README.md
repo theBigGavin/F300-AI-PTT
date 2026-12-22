@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 102（TTS 英文听感 small.en 复核 + 可复现筛选脚本；主机侧，2026-12-23 04:50–05:15）
+
+- 本机下载/运行 faster-whisper **small.en**（`.cache/whisper`，加载 81.3s 含下载；CPU int8 4 线程；soundfile 解码），复测 R100 WAV：生产路由 `quality-en_hello.wav` →「Hello, welcome to S-H-E-N-G-T-A-N. This is our flying English test.」；base.en/tiny 同样把 offline 听成 flying/Flying/AirFline（三模型一致）。Matcha 探针 small.en：01-ai→Oh, you saw that.；02-hello→Hello, Joe；03→Hello, I'm Samba. This is an official in English test.；05-agent-wifi→거치 와와；06-ai-content→Now to use the accounting tent.。
+- 静态定位：`app/src/main/assets/models/tts-piper-en/english_lexicon.tsv` 含 `offline ˈɔflaɪn`、`ai ˌeɪˈaɪ`、`agent ˈeɪdʒənt`、`wifi wˈaɪfaɪ`；`PiperEnglishTokenizer`（LanguageSegments.kt）小写查表、逐音素输出——不是缺词/逐字母拼读 bug（Round59 类）；疑为 Piper lessac-low 声学音质或 Whisper 偏差，需人工听感确认。
+- 新增 `tools/release/whisper_tts_screen.py`（主机侧，不联网 ASR；`--model base.en|small.en`、`--wav-dir`、`--quality-wav`、`--out`）；已用 base.en 复跑并核对与 R100 文本完全一致。注意：**不要在 DOSMONO 设备上跑 instrumentation 重新生成 WAV**。
+- 设备仍 `adb devices` 为空、无 DOSMONO USB PnP（04:50/05:05 检查）；事故第 2 轮，最终状态未核验；待物理恢复后运行 `recover_after_instrumentation.ps1 -Apply`。证据 `round102-*`；无产品代码/APK 改动，R91 干净克隆 PASS（`542b1f1`）仍适用。
+
 ### Round 101（设备 instrumentation 事故恢复工具与事件记录；纯文档/工具，2026-12-23 04:50–05:20）
 
 - 新增 `docs/incident-2026-12-23-instrumentation-crash.md`：完整时间线、根因（DOSMONO Android 7 ROM 的 InstrumentationWatcher NPE/system_server 崩溃；Round 58 已有记录但本轮低估风险）、影响（设备 ADB/USB 失联 >12 分钟、最终状态未核验；测试包 `com.f300.aiptt.test` 与 WAV 残留）、恢复步骤与预防措施（禁止在该设备跑 instrumentation）。
