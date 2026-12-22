@@ -354,7 +354,7 @@ internal class TeMainScreen(
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0)
             addView(txt("声谈", 31, palette.onPage, true))
-            addView(mono("OFFLINE VOICE / F300 / REV 3.16", 9, palette.muted, true).apply { setPadding(0, dp(4), 0, 0) })
+            addView(mono("OFFLINE VOICE / F300 · v${BuildConfig.VERSION_NAME} / BUILD ${BuildConfig.VERSION_CODE}", 9, palette.muted, true).apply { setPadding(0, dp(4), 0, 0) })
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(hardKey("keys", palette.card, palette.onPage) { listener.onKeysClick() })
         addView(hardKey("sliders", palette.tealHi, palette.inkOnSignal) { listener.onSettingsClick() }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(8) })

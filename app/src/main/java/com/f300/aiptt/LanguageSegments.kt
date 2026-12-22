@@ -235,37 +235,14 @@ internal object LanguageSegments {
     private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 }
 
-/** Offline English frontend: lexicon lookup produces Piper token strings without network/espeak. */
-internal class PiperEnglishFrontend(context: Context) {
-    private val app = context.applicationContext
-    private val vocabulary: Map<String, Int> by lazy {
-        app.assets.open("models/tts-piper-en/tokens.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.filter { it.isNotEmpty() }.associate { line ->
-                val split = line.lastIndexOf(' ')
-                line.substring(0, split) to line.substring(split + 1).toInt()
-            }
-        }
-    }
-    private val lexicon: Map<String, String> by lazy {
-        val map = HashMap<String, String>(180_000)
-        app.assets.open("models/tts-piper-en/english_lexicon.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.forEach { line ->
-                val separator = line.indexOf('\t')
-                if (separator > 0 && separator < line.lastIndex) {
-                    map[line.substring(0, separator)] = line.substring(separator + 1)
-                }
-            }
-        }
-        map
-    }
-
-    /** Forces both token table and compact lexicon into RAM ahead of the first English reply. */
-    fun warmUp(): Int {
-        val count = lexicon.size
-        tokenize("Hello Agent WiFi English AI")
-        return count
-    }
-
+/**
+ * Pure lexicon tokenizer for the offline Piper English frontend. Kept free of Android types so
+ * number/OOV handling can be unit-tested on the JVM.
+ */
+internal class PiperEnglishTokenizer(
+    private val vocabulary: Set<String>,
+    private val lexicon: Map<String, String>,
+) {
     fun tokenize(text: String): List<String> {
         val result = mutableListOf<String>()
         val word = StringBuilder()
@@ -275,7 +252,10 @@ internal class PiperEnglishFrontend(context: Context) {
             appendWord(word.toString().lowercase(Locale.US), result, 0)
             word.clear()
         }
-        for (character in text.trim()) {
+        // Smart apostrophes from model replies must behave like ASCII apostrophes inside words;
+        // otherwise "don’t" becomes two fragments ("don" + letter "t") and is mispronounced.
+        val normalized = text.trim().replace('\u2019', '\'').replace('\u2018', '\'')
+        for (character in normalized) {
             when {
                 character.isLetterOrDigit() || character == '\'' || character == '-' -> word.append(character)
                 else -> {
@@ -290,29 +270,14 @@ internal class PiperEnglishFrontend(context: Context) {
         return result
     }
 
-    /**
-     * Maps the compact frontend's token strings to the exact Piper phoneme-ID stream consumed by
-     * the direct ORT candidate: BOS, PAD, token/PAD pairs, EOS. The production sherpa path keeps
-     * using the token strings directly; only the opt-in streaming candidate needs integer IDs.
-     */
-    fun phonemeIds(tokens: List<String>): IntArray {
-        val bos = vocabulary["^"] ?: error("Piper vocabulary is missing BOS")
-        val pad = vocabulary["_"] ?: error("Piper vocabulary is missing PAD")
-        val eos = vocabulary["$"] ?: error("Piper vocabulary is missing EOS")
-        val ids = ArrayList<Int>(tokens.size * 2 + 3)
-        ids.add(bos)
-        ids.add(pad)
-        for (token in tokens) {
-            val id = vocabulary[token] ?: throw IllegalArgumentException("token missing from vocabulary: $token")
-            ids.add(id)
-            ids.add(pad)
-        }
-        ids.add(eos)
-        return ids.toIntArray()
-    }
-
     private fun appendWord(word: String, out: MutableList<String>, depth: Int) {
         if (word.isEmpty() || depth > 4) return
+        // A few extremely common words are missing from the compact lexicon. Without an override
+        // the fallback spells them letter by letter ("or" -> "oh-ar").
+        OVERRIDES[word]?.let { phones ->
+            for (character in phones) out.add(character.toString())
+            return
+        }
         lexicon[word]?.let { phones ->
             for (character in phones) out.add(character.toString())
             return
@@ -329,8 +294,17 @@ internal class PiperEnglishFrontend(context: Context) {
         if (digits.isNotEmpty()) {
             for (letter in letters) appendWord(letter.toString(), out, depth + 1)
             val value = digits.toLongOrNull()
-            if (value != null) appendWord(numberToWords(value).lowercase(Locale.US), out, depth + 1)
-            else for (digit in digits) appendWord(digit.toString(), out, depth + 1)
+            if (value != null) {
+                // numberToWords returns a phrase, not one lexicon entry. Split it so each word is
+                // looked up normally; previously the whole phrase fell into the letter-by-letter
+                // fallback ("45" became "ef-oh-ar-tee-why-ef-eye-vee-ee").
+                for ((index, part) in numberToWords(value).lowercase(Locale.US).split(' ').withIndex()) {
+                    if (index > 0) out.add(" ")
+                    appendWord(part, out, depth + 1)
+                }
+            } else {
+                for (digit in digits) appendWord(digit.toString(), out, depth + 1)
+            }
         } else {
             for (letter in letters) appendWord(letter.toString(), out, depth + 1)
         }
@@ -356,5 +330,66 @@ internal class PiperEnglishFrontend(context: Context) {
         }
         if (remaining > 0) parts.add(under1000(remaining.toInt()))
         return parts.joinToString(" ")
+    }
+
+    private companion object {
+        /** Lexicon gaps with stable pronunciations (espeak IPA). */
+        val OVERRIDES: Map<String, String> = mapOf("or" to "ˈɔːɹ")
+    }
+}
+
+/** Offline English frontend: lexicon lookup produces Piper token strings without network/espeak. */
+internal class PiperEnglishFrontend(context: Context) {
+    private val app = context.applicationContext
+    private val vocabulary: Map<String, Int> by lazy {
+        app.assets.open("models/tts-piper-en/tokens.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.filter { it.isNotEmpty() }.associate { line ->
+                val split = line.lastIndexOf(' ')
+                line.substring(0, split) to line.substring(split + 1).toInt()
+            }
+        }
+    }
+    private val lexicon: Map<String, String> by lazy {
+        val map = HashMap<String, String>(180_000)
+        app.assets.open("models/tts-piper-en/english_lexicon.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                val separator = line.indexOf('\t')
+                if (separator > 0 && separator < line.lastIndex) {
+                    map[line.substring(0, separator)] = line.substring(separator + 1)
+                }
+            }
+        }
+        map
+    }
+    private val tokenizer: PiperEnglishTokenizer by lazy { PiperEnglishTokenizer(vocabulary.keys, lexicon) }
+
+    /** Forces both token table and compact lexicon into RAM ahead of the first English reply. */
+    fun warmUp(): Int {
+        val count = lexicon.size
+        tokenize("Hello Agent WiFi English AI")
+        return count
+    }
+
+    fun tokenize(text: String): List<String> = tokenizer.tokenize(text)
+
+    /**
+     * Maps the compact frontend's token strings to the exact Piper phoneme-ID stream consumed by
+     * the direct ORT candidate: BOS, PAD, token/PAD pairs, EOS. The production sherpa path keeps
+     * using the token strings directly; only the opt-in streaming candidate needs integer IDs.
+     */
+    fun phonemeIds(tokens: List<String>): IntArray {
+        val bos = vocabulary["^"] ?: error("Piper vocabulary is missing BOS")
+        val pad = vocabulary["_"] ?: error("Piper vocabulary is missing PAD")
+        val eos = vocabulary["$"] ?: error("Piper vocabulary is missing EOS")
+        val ids = ArrayList<Int>(tokens.size * 2 + 3)
+        ids.add(bos)
+        ids.add(pad)
+        for (token in tokens) {
+            val id = vocabulary[token] ?: throw IllegalArgumentException("token missing from vocabulary: $token")
+            ids.add(id)
+            ids.add(pad)
+        }
+        ids.add(eos)
+        return ids.toIntArray()
     }
 }
