@@ -95,6 +95,7 @@ Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。
 当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `2fae64a5…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
 
 - **审计链头外部锚定显示（R89）**：设置页正常审计行追加短链头指纹（`链头 f28c1d7d…3b35ba`）供操作员外部记录；contentDescription 暴露完整 64-hex 链头与 MAC 起始序号；异常不显示链头；新增 `KioskAuditAnchorTest` 3 项（JVM **52 suites / 233 tests**）。真机设置页与审计链 head/macFromSeq 一致，审计文件未改动。自动上报/对账仍待后续。
+- **取消/重启后续传演练（R93）**：限速下载 104,988,672 B → 取消 → 强停应用 → 重启重新检查/下载 → 服务器收到 `Range=bytes=104988672-` 并 206 续传 195,113,979 B → 完整通过大小/SHA-256 后被安装前校验拒绝；证明 `.part/.part.meta` 跨进程持久化。真实 GitHub Release 传输因主机网络不稳未完成。
 - **大字体 PIN 弹窗验证（R92）**：应用字体 `xlarge` 下退出 Kiosk PIN 弹窗标题/说明/输入框/「取消」「确认退出」全部在屏内无截断（480×800；按钮 82×61、106×61）；Back 取消不改审计/guard；恢复原 config，审计/guard 未变。TalkBack 仍未测（设备无包）。
 - **真实 PackageInstaller 失败 + 持久失败提示（R91）**：临时 release 签名 v39（缺失必需 `uses-library`）触发真实 `INSTALL_FAILED_MISSING_SHARED_LIBRARY`（status 7）；系统重启 HOME 导致原设置页轮询丢失，已修复为重开设置页一次性显示「后台安装未完成 / 更新包与当前系统不兼容… / 重新检查」，显示后清空 prefs；`UpdateInstallNoticeTest` 4 项（JVM **52 suites / 233 tests**）。真机用遗留 status=7 记录验证成功。
 - **弱网组合演练（R90）**：主源 8 MB 后断连→同源 Range 重试 503→备用源 Range 206 续传剩余 291.7 MB→完整下载通过校验（临时 minSdk 29 目标随后被安装前校验拒绝）；设备保持 38/0.4.1。真实 GitHub/CDN 仍待实测。

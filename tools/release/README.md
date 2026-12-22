@@ -507,6 +507,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 93 验证（取消 + 强停 + 重启后 Range 续传；纯验证，无产品改动，2026-12-23 02:40–03:10）
+
+- 限速服务器 `slow_range_server.py`（18080）：无 Range 200 慢流（64KiB/20ms）；Range 请求 206 快速剩余。清单 v39 `0.4.2-ota-fail`（单源，临时 minSdk 29 目标 300,102,651 B，sha `f874ddec…`；发布密钥签名 canonical `82a881ee…`）。
+- 过程：02:40:52 清单 GET → 02:41:10 无 Range 慢流开始；约 10s 后取消（UI「已取消下载 / 更新包尚未安装，可以重新下载。」+「重新下载」）；`updates/` 保留 `update.apk.part` 104,988,672 B 与 `update.apk.part.meta` 74 B（`f874ddec…:300102651`）。`am force-stop` 后重启，重开设置页检查更新（02:42:30 清单 GET）→ v0.4.2-ota-fail/39 → 点下载 → 服务器 `02:42:50 GET Range=bytes=104988672- -> 206 bytes 104988672-300102650/300102651 (195113979 bytes), fast`；App 续传完成，通过大小/SHA-256 后被安装前校验拒绝，UI「更新下载未完成 / 更新包不是声谈安装包」+「重新检查」，设备保持 38/0.4.1，updates 缓存清空（0）。
+- 另：尝试真实 GitHub Release 传输（`https://github.com/cli/cli/releases/download/v2.62.0/gh_2.62.0_windows_amd64.zip`，13,139,194 B；主机 HEAD 302→release-assets、200、Accept-Ranges: bytes），但主机 curl 下载在 1,077,504 B 中断（`schannel: server closed abruptly`），后续 checksums 多次 curl 35/28 失败；**未在设备上执行 GitHub 下载，GitHub 真机传输结论不成立**；部分 gh.zip 未使用。
+- 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 20904、移除 reverse、删临时密钥/文件；kill 旧进程后单实例 main 14973+asr 14991+tts 15002+frpc 15026、resumed t220、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样、审计 3056B+189B 链未动、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:44:46；kiosk SHA-256 `2fae64a5…` 与 dist 一致。无产品改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round93-*`。
+
 ### Round 92 验证（大字体退出 PIN 弹窗；纯验证，无产品改动，2026-12-23 02:35–02:50）
 
 - `ui.xml` 已有 `font_scale=xlarge`；备份原 config 47B；写临时 config 仅含预计算 `kioskExitPinHash`（PBKDF2-HMAC-SHA1 30000 次、16B salt、32B hash；PIN 1234；无明文 → 无 `pin_migrated` 审计事件）；重启打开设置页滚动到底；审计/链 mtime 21:20 未变。
