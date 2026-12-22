@@ -97,10 +97,16 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private class CaptureSession(
         val selection: ComposerSelection,
         val ticket: Int,
+        val base: ComposerState,
     ) {
         @Volatile var capturing = false
-        val lastPartialDecodeAt = AtomicLong(0L)
-        val lastPartialDecodeMs = AtomicLong(0L)
+        @Volatile var provisional = false
+        var audioMs = 0L
+        var lastPreviewedAudioMs = 0L
+        var hasPreviewed = false
+        var lastPartialDecodeAt = 0L
+        var lastLiveText = ""
+        var liveRevisions = 0
     }
 
     private val stopLongRecording = Runnable { if (recording) onPttUp() }
@@ -487,7 +493,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val draft = screen.composerSnapshot()
         recordingSelection = ComposerSelection(draft.selectionStart, draft.selectionEnd)
         try { asrClient.reset() } catch (error: Throwable) { showError("离线识别服务不可用：${readableError(error)}"); return }
-        val capture = CaptureSession(recordingSelection, ++recognitionTicket)
+        val capture = CaptureSession(recordingSelection, ++recognitionTicket, draft)
         activeCapture = capture
         val started = recorder.start({ message ->
             handler.post { if (activeCapture === capture) failCapture(capture, message) }
@@ -500,15 +506,41 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 try {
                     if (activeCapture !== capture || isDestroyed) return@execute
                     asrClient.append(samples)
+                    capture.audioMs += samples.size * 1000L / PttRecorder.SAMPLE_RATE
                     val now = SystemClock.elapsedRealtime()
-                    if (capture.capturing && now - capture.lastPartialDecodeAt.get() >= AsrPreviewPacing.nextIdleMs(capture.lastPartialDecodeMs.get())) {
+                    if (capture.capturing && AsrPreviewPacing.shouldStartPreview(
+                            audioMs = capture.audioMs,
+                            lastDecodedAudioMs = capture.lastPreviewedAudioMs,
+                            sinceLastDecodeMs = now - capture.lastPartialDecodeAt,
+                            hasPreviewed = capture.hasPreviewed,
+                        )) {
+                        val partialRequestedAt = SystemClock.elapsedRealtime()
                         val partial = asrClient.decode(false)
                         val completedAt = SystemClock.elapsedRealtime()
-                        capture.lastPartialDecodeMs.set(completedAt - now)
-                        capture.lastPartialDecodeAt.set(completedAt)
-                        handler.post {
-                            if (!isDestroyed && recording && capture.capturing && activeCapture === capture) {
-                                recordingOverlay.updatePartialText(partial)
+                        capture.lastPartialDecodeAt = completedAt
+                        capture.lastPreviewedAudioMs = capture.audioMs
+                        capture.hasPreviewed = true
+                        Log.i("F300AsrPerf", "partial request t=${partialRequestedAt - recordingStartedAt}ms audioMs=${capture.audioMs} returned t=${completedAt - recordingStartedAt}ms rpcMs=${completedAt - partialRequestedAt}ms chars=${partial.length}")
+                        if (partial.isNotBlank()) {
+                            val liveText = partial.trim()
+                            handler.post {
+                                if (isDestroyed || activeCapture !== capture) return@post
+                                if (!recording && !recognizing) return@post
+                                val changed = liveText != capture.lastLiveText
+                                if (changed) {
+                                    capture.lastLiveText = liveText
+                                    capture.liveRevisions++
+                                }
+                                recordingOverlay.updatePartialText(liveText)
+                                if (recording && capture.capturing) {
+                                    // Mirror every partial (including corrections) into the draft behind the
+                                    // overlay, always re-applying from the pre-capture snapshot so a later,
+                                    // shorter/corrected hypothesis replaces earlier provisional text.
+                                    screen.restoreComposer(capture.base)
+                                    screen.applyRecognizedText(liveText, capture.selection)
+                                    capture.provisional = true
+                                }
+                                Log.i("F300AsrPerf", "partialUi t=${SystemClock.elapsedRealtime() - recordingStartedAt}ms chars=${liveText.length} changed=$changed revisions=${capture.liveRevisions} overlay=true draftMirror=${recording && capture.capturing}")
                             }
                         }
                     }
@@ -536,11 +568,16 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         capture.capturing = false
         handler.removeCallbacks(stopLongRecording)
         val elapsed = SystemClock.elapsedRealtime() - recordingStartedAt
+        Log.i("F300AsrPerf", "pttUp elapsedMs=$elapsed")
         val samples = recorder.stop()
         if (elapsed < 350 || samples.size < PttRecorder.SAMPLE_RATE / 3) {
             activeCapture = null
             recognitionTicket++
             recordingOverlay.hideRecording()
+            if (capture.provisional) {
+                capture.provisional = false
+                screen.restoreComposer(capture.base)
+            }
             notice = "录音太短，原草稿已保留。请按住 PTT 说话后再松开。"
             setIdleStatus()
             render()
@@ -552,13 +589,21 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         asrExecutor.execute {
             try {
                 if (activeCapture !== capture || isDestroyed) return@execute
+                val finalRequestedAt = SystemClock.elapsedRealtime()
                 val text = asrClient.decode(true)
+                val finalReturnedAt = SystemClock.elapsedRealtime()
+                Log.i("F300AsrPerf", "final rpc start=${finalRequestedAt - recordingStartedAt}ms return=${finalReturnedAt - recordingStartedAt}ms rpcMs=${finalReturnedAt - finalRequestedAt}ms chars=${text.length}")
                 handler.post {
                     if (isDestroyed || capture.ticket != recognitionTicket || activeCapture !== capture) return@post
                     recognizing = false
                     activeCapture = null
                     recordingOverlay.hideRecording()
+                    // Discard any provisional live draft and apply the final (punctuation-corrected)
+                    // result exactly once from the pre-capture snapshot; only this final state enters undo.
+                    capture.provisional = false
+                    screen.restoreComposer(capture.base)
                     acceptRecognizedText(text, capture.selection)
+                    Log.i("F300AsrPerf", "final uiApplied t=${SystemClock.elapsedRealtime() - recordingStartedAt}ms")
                 }
             } catch (error: Throwable) {
                 handler.post {
@@ -566,6 +611,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     recognizing = false
                     activeCapture = null
                     recordingOverlay.hideRecording()
+                    if (capture.provisional) {
+                        capture.provisional = false
+                        screen.restoreComposer(capture.base)
+                    }
                     showError("离线识别失败：${readableError(error)}")
                 }
             }
@@ -656,6 +705,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     private fun failCapture(capture: CaptureSession, message: String) {
         capture.capturing = false
+        if (capture.provisional) {
+            capture.provisional = false
+            screen.restoreComposer(capture.base)
+        }
         activeCapture = null
         recognitionTicket++
         recording = false
@@ -669,6 +722,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private fun cancelActiveCapture() {
         val capture = activeCapture
         capture?.capturing = false
+        if (capture != null && capture.provisional) {
+            capture.provisional = false
+            screen.restoreComposer(capture.base)
+        }
         activeCapture = null
         if (capture != null) recognitionTicket++
         handler.removeCallbacks(stopLongRecording)

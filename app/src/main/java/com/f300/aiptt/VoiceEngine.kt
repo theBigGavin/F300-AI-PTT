@@ -2,6 +2,7 @@ package com.f300.aiptt
 
 import android.content.Context
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
@@ -41,6 +42,11 @@ class VoiceEngine(private val context: Context) {
             modelType = "paraformer",
             // F300 has four homogeneous Cortex-A7 cores. availableProcessors() only reports
             // currently online cores and can incorrectly select one thread during idle hotplug.
+            // Round 79 re-tested ORT intra-op threads with the real PTT capture path: 2 threads was
+            // clearly slower (6.46 s audio -> 2645 ms, 7.94 s not finished in the measurement
+            // window); 3 vs 4 threads was within run-to-run variance (7.94 s final: 2101/2681 ms
+            // vs 2515/2479/1616 ms), so the previously validated 4-thread setting is kept. The
+            // latency wins came from scheduling, snapshot reuse and warm-up, not fewer threads.
             numThreads = ASR_THREADS,
             provider = "cpu",
         )
@@ -152,9 +158,20 @@ class VoiceEngine(private val context: Context) {
         }
 
         fun decode(final: Boolean = false): String = synchronized(this@VoiceEngine) {
-            if (size < PttRecorder.SAMPLE_RATE / 2) return@synchronized ""
+            if (size < MIN_DECODE_SAMPLES) return@synchronized ""
             if (final && finalDecodedSize == size) return@synchronized finalText
             if (!final && previewedSize == size) return@synchronized lastText
+            val decodeStartedAt = SystemClock.elapsedRealtime()
+            val previousPreviewSize = previewedSize
+            if (final && previousPreviewSize > 0 && AsrFinalReuse.canReuseFinal(audio, previousPreviewSize, size)) {
+                val stats = AsrFinalReuse.tailStats(audio, previousPreviewSize, size)
+                val beforePunctuationAt = SystemClock.elapsedRealtime()
+                finalDecodedSize = size
+                previewedSize = size
+                finalText = punctuate(lastText)
+                Log.i(PERF_TAG, "decode final=true reusedPreview=true audioMs=${size * 1000 / PttRecorder.SAMPLE_RATE} previewAudioMs=${previousPreviewSize * 1000 / PttRecorder.SAMPLE_RATE} tailMs=${stats.tailMs} tailRms=${"%.4f".format(stats.rms)} tailPeak=${"%.4f".format(stats.peakFrameRms)} voicedRun=${stats.maxVoicedRunFrames} decodeMs=0 punctuateMs=${SystemClock.elapsedRealtime() - beforePunctuationAt} chars=${finalText.length}")
+                return@synchronized finalText
+            }
             val engine = recognizer ?: throw IllegalStateException("离线识别模型尚未就绪")
             fun decodeRange(start: Int, end: Int): String {
                 if (end - start < PttRecorder.SAMPLE_RATE / 5) return ""
@@ -195,11 +212,18 @@ class VoiceEngine(private val context: Context) {
                 finalDecodedSize = size
                 previewedSize = size
                 lastText = combined
+                val beforePunctuationAt = SystemClock.elapsedRealtime()
                 finalText = punctuate(combined)
+                val tailNote = if (previousPreviewSize > 0 && previousPreviewSize < size) {
+                    val stats = AsrFinalReuse.tailStats(audio, previousPreviewSize, size)
+                    " previewAudioMs=${previousPreviewSize * 1000 / PttRecorder.SAMPLE_RATE} tailMs=${stats.tailMs} tailRms=${"%.4f".format(stats.rms)} tailPeak=${"%.4f".format(stats.peakFrameRms)} voicedRun=${stats.maxVoicedRunFrames}"
+                } else ""
+                Log.i(PERF_TAG, "decode final=true reusedPreview=false audioMs=${size * 1000 / PttRecorder.SAMPLE_RATE} decodeMs=${beforePunctuationAt - decodeStartedAt} punctuateMs=${SystemClock.elapsedRealtime() - beforePunctuationAt} chars=${finalText.length}$tailNote")
                 finalText
             } else {
                 previewedSize = size
                 lastText = combined
+                Log.i(PERF_TAG, "decode final=false audioMs=${size * 1000 / PttRecorder.SAMPLE_RATE} decodeMs=${SystemClock.elapsedRealtime() - decodeStartedAt} chars=${combined.length}")
                 combined
             }
         }
@@ -238,6 +262,8 @@ class VoiceEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "F300VoiceEngine"
+        private const val PERF_TAG = "F300AsrPerf"
+        private const val MIN_DECODE_SAMPLES = PttRecorder.SAMPLE_RATE * 30 / 100 // 300 ms
         private const val ASR_THREADS = 4
         private const val PUNCTUATION_THREADS = 2
         private const val TTS_THREADS = 4
