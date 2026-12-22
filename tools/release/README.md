@@ -233,3 +233,11 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终六项：kiosk `b748fcf4…`（297,219,023 B / 283.45 MB）、standalone `665fad49…`（297,218,995 B / 283.45 MB）、release `1bfe42be…`（297,218,995 B / 283.45 MB）、debug `23f702e2…`（447,663,885 B / 426.93 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
 - 探针测试清理：临时 `DeviceOwnerInstallProbeInstrumentedTest.kt` 验证后删除（不入库）；`:app:packageDebugAndroidTest --rerun-tasks`（50 tasks，1m11s）重建 debugTest 为 `4521c5c5…`；再次 `build_release`（4 s、bridge 17/17、gate 43/43）重签 releaseTest 为 `972e9cfb…`；其它主 APK 哈希不变。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 5m 6s`、**218 actionable tasks: 218 executed**、`BRIDGE 17/17 passed`、`RELEASE GATE: PASS (43/43)`（versionCode 37）、**`compared=6 mismatches=0 elapsed=337.6s`、exit 0**、`CLEAN-CLONE PASS`；六项与 dist 一致。证据：`round58-clean-clone-pass.log`、`round58-clean-clone-build.log`、`round58-clean-clone-gate.json`。
+
+### Round 59 验证（HEAD `0c9945d2cf622a8459babfdbfa711bac9a704114`，官方 build 37，2026-12-22 11:50–12:25）
+
+- 代码：`PiperEnglishTokenizer` 多词数字拆分/`or` 覆盖/弯引号归一化 + `PiperEnglishTokenizerTest` 5；`TeMainScreen` 标题由硬编码 REV 3.16 改为 `OFFLINE VOICE / F300 · v0.4.0 / BUILD 37`。
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 4m6s`、bridge 17/17、gate 43/43；debug 旧增量 `6d0e7d37…`（448,009,073 B）经 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，2m7s）归一为 `1f94aa54…`（447,663,885 B）；debugTest 未变 `4521c5c5…`；刷新 5 s、gate 43/43；releaseTest 未变 `972e9cfb…`。
+- 最终六项：kiosk `c0dbfdb9…f5cf61f8e`（297,219,023 B / 283.45 MB）、standalone `1129382b…9f1322d6`（297,218,995 B / 283.45 MB）、release `8a67168e…87002fe0a`（297,218,995 B / 283.45 MB）、debug `1f94aa54…e54ab81`（447,663,885 B / 426.93 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 4m 37s`、**218 actionable tasks: 218 executed**、`BRIDGE 17/17 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=304.9s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round59-clean-clone-pass.log`、`round59-clean-clone-build.log`、`round59-clean-clone-gate.json`、`round59-piper-tokenizer-and-version-label.json`。
+- 推送：GitHub 网络约 12:18 恢复后 `git push origin main` 成功（`e615286..0c9945d main -> main`），`git ls-remote` = `0c9945d…`；Round 58/59 提交均已推送。
