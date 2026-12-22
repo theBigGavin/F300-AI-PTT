@@ -7,8 +7,8 @@
 - 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `686b2feeba1863668bb0aaf66647a6162344fa0653f80b8673e766ecc3a4dae9`（297,268,231 B / 283.50 MB）；standalone `387ab972…d228708`、release `b2d88e25…1eadd`、debug `5e26bb90…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
 - 设备当前安装：kiosk `686b2fee…`，`lastUpdateTime=2026-12-23 01:31:18`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
-- 可复现性：R85/R86/R87 历史构建均通过干净克隆 6/6；**R88 最终构建（HEAD `e809a1f`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m41s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 310.5s、exit 0；克隆内 JVM 51 suites/229 tests 通过；六项最终 APK 逐字节一致。
-- 最近提交：`297fcf3`（R89 审计链头显示）、`eadd7ac`（R88 干净克隆记录）、`e809a1f`（R88 Range 续传/空间预检）（R88 Range 续传/空间预检）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）、`69dff42`（R86 干净克隆记录）、`a110736`（R86 OTA 拒绝提示修复 + 失败分支演练 + 0.4.1/38 重建）、`aafdd6e`（0.4.1/38 首次发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
+- 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f` 历史构建均通过干净克隆 6/6；**R89 最终构建（HEAD `297fcf3`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 307.8s、exit 0；克隆内 JVM 51 suites/229 tests 通过；六项最终 APK 逐字节一致（kiosk `686b2fee…`、standalone `387ab972…`、release `b2d88e25…`、debug `5e26bb90…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
+- 最近提交：`a32e619`（R89 干净克隆记录）、`297fcf3`（R89 审计链头显示）、`eadd7ac`（R88 干净克隆记录）、`e809a1f`（R88 Range 续传/空间预检）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）。本地 `main` 领先 `origin/main`（`bb49c34`）4 个提交，GitHub HTTPS 恢复后需补推。
 
 ## 2. 结论（Go / No-Go）
 
@@ -59,8 +59,8 @@
 
 ## 6. 本轮（Round 74/84）动作
 
-- Round 79（本轮）：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 51/229、gate 43/43、重建 `686b2fee…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；推送/干净克隆见提交后补记。
-- Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 51/229、gate 43/43、重建 `686b2fee…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；清理并恢复最终态；推送/干净克隆见提交后补记。
+- Round 79（本轮）：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 51/229、gate 43/43、重建 `686b2fee…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
+- Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 50/226、gate 43/43、重建 `ad1fdf1d…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；干净克隆 HEAD `e809a1f` 首次 PASS 6/6（4m41s、elapsed 310.5s、exit 0）。
 - Round 77：实现签名备用更新源 `mirrors` + `AppUpdater` 回退（JVM 51/229、gate 43/43、重建 `686b2fee…`、`adb install -r` 后回环演练主源关闭→备用源下载成功）；清理并恢复最终态；GitHub 推送仍因 SSL 不可达待补。
 - Round 76：OTA 失败分支真机演练（minSdk 不兼容包被安装前校验拒绝；debug 签名包触发 DO 拒绝）→ 修复签名拒绝时的误导性回退 UI；重建 0.4.1/38 最终构建（kiosk `686b2fee…`）并 `adb install -r` 安装；51 suites/229 tests；gate 43/43；`adb install -r` 覆盖旧 38 后数据/审计/Keystore 保留；清理并恢复最终态。
 - Round 75：版本升级 **0.4.1 / BUILD 38**（release notes、脚本/gate/clean-clone 期望、示例清单更新）；全量构建 + gate 43/43 + debug 归一；**真实 37→38 OTA 成功**（证据 `round85-*`）；设备最终 `0.4.1/38`，配置还原、Kiosk LOCKED、DO 保留、审计绿色、`/health` ok/v1.2.0、LED 绿色待机。
