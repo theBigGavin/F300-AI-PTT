@@ -59,7 +59,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
-- Round 81（本轮）：真实 PackageInstaller 失败演练（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；推送/干净克隆见提交后补记。
+- Round 81（本轮）：真实 PackageInstaller 失败演练（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；**干净克隆 HEAD `542b1f1` 首次 PASS 6/6（4m43s、elapsed 312.9s、exit 0）**；推送待恢复。（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；推送/干净克隆见提交后补记。
 - Round 80：弱网组合演练（主源断连→同源 Range 503→备用源 Range 206 续传成功；临时目标随后被安装前校验拒绝，设备保持 38/0.4.1）；无产品改动；清理并恢复最终态；干净克隆沿用 R89 `297fcf3` PASS。
 - Round 79：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
 - Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 50/226、gate 43/43、重建 `ad1fdf1d…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；干净克隆 HEAD `e809a1f` 首次 PASS 6/6（4m41s、elapsed 310.5s、exit 0）。
