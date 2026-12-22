@@ -523,6 +523,7 @@ class TeSettingsActivity : Activity() {
             detail,
             bootCount = currentBootCount(),
             elapsedMs = SystemClock.elapsedRealtime(),
+            chainFile = File(filesDir, KioskAuditLog.CHAIN_FILE),
         )
     }
 

@@ -2,26 +2,56 @@ package com.f300.aiptt
 
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/** Result of verifying a Kiosk audit log against its hash-chain head file. */
+internal data class AuditChainVerification(
+    val ok: Boolean,
+    val reason: String,
+    val totalLines: Int,
+    val chainedLines: Int,
+    val seq: Long?,
+    val head: String?,
+)
+
 /**
  * Small append-only local audit trail for Kiosk exit attempts. One UTF-8 line per event:
  * `yyyy-MM-ddTHH:mm:ss.SSSZ|event|detail` in UTC, optionally followed by a fourth field
- * `boot=<BOOT_COUNT>;up=<elapsedRealtime>ms`. The wall-clock first field alone is not trusted
- * (the device clock can be changed); the monotonic boot counter + uptime anchor is supplied by
- * callers that have a Context and lets an operator order/compare events across wall-clock changes
- * and reboots. Stored in app-private files/ with owner-only permissions, bounded to [MAX_BYTES] by
- * dropping the oldest whole lines. Never receives a PIN; details are sanitised (newlines/pipes)
- * before writing. Failures are swallowed so auditing can never block the exit dialog or crash the
- * app.
+ * `boot=<BOOT_COUNT>;up=<elapsedRealtime>ms`, and — when a chain file is supplied by the caller —
+ * `|seq=<n>|chain=<sha256 hex>` as the newest fields. The wall-clock first field alone is not
+ * trusted (the device clock can be changed); the monotonic boot counter + uptime anchor lets an
+ * operator order/compare events across wall-clock changes and reboots.
+ *
+ * With [record]'s `chainFile` the log is also tamper-evident: each chained record carries its
+ * global sequence number and `chain = sha256(prevChain + "|" + payload + "|seq=" + seq)` (first
+ * record uses `GENESIS`). The chain file stores the newest `seq`/`head` plus the oldest retained
+ * chained record's `oldestSeq` and its predecessor hash `oldestPrev`, so even after 64 KiB rotation
+ * the earliest retained record is verified and deleting/inserting/editing/truncating any chained
+ * record breaks verification in [verify] (and the offline mirror
+ * `tools/release/verify_kiosk_audit.py`). This is an unkeyed hash chain, not a signature/HMAC: it
+ * detects accidental or naive tampering when the log/head pair is collected, not an attacker with
+ * root/app-private write access who recomputes the entire chain and head file.
+ *
+ * Stored in app-private files/ with owner-only permissions, bounded to [MAX_BYTES] by dropping the
+ * oldest whole lines. Never receives a PIN; details are sanitised (newlines/pipes) before writing.
+ * Failures are swallowed so auditing can never block the exit dialog or crash the app.
  */
 internal object KioskAuditLog {
     const val FILE_NAME = "kiosk_audit.log"
+    const val CHAIN_FILE = "kiosk_audit.chain"
     const val MAX_BYTES = 64 * 1024
+    const val CHAIN_GENESIS = "GENESIS"
     private const val MAX_DETAIL_CHARS = 240
+    private val CHAIN_FIELD = Regex("\\|seq=(\\d+)\\|chain=([0-9a-f]{64})$")
+    private val HEAD_FIELDS = Regex("[0-9a-f]{64}")
+
+    private data class ChainEntry(val index: Int, val base: String, val seq: Long, val chain: String)
+
+    private data class HeadState(val seq: Long, val oldestSeq: Long, val oldestPrev: String, val head: String)
 
     @Synchronized
     fun record(
@@ -31,17 +61,37 @@ internal object KioskAuditLog {
         nowMs: Long = System.currentTimeMillis(),
         bootCount: Int? = null,
         elapsedMs: Long? = null,
+        chainFile: File? = null,
     ) {
         try {
             val safeEvent = event.filter { it.isLetterOrDigit() || it == '_' }.take(32).ifEmpty { "event" }
             val safeDetail = detail.replace('\n', ' ').replace('\r', ' ').replace('|', '/').take(MAX_DETAIL_CHARS)
             val bootTag = bootClockTag(bootCount, elapsedMs)
-            val fields = if (bootTag == null) "${formatUtc(nowMs)}|$safeEvent|$safeDetail" else "${formatUtc(nowMs)}|$safeEvent|$safeDetail|$bootTag"
-            val line = "$fields\n".toByteArray(Charsets.UTF_8)
-            if (line.size > MAX_BYTES) return
+            val payload = if (bootTag == null) "${formatUtc(nowMs)}|$safeEvent|$safeDetail" else "${formatUtc(nowMs)}|$safeEvent|$safeDetail|$bootTag"
             val parent = file.parentFile
             if (parent != null && !parent.exists()) parent.mkdirs()
             val existing = if (file.isFile) file.readBytes() else ByteArray(0)
+
+            if (chainFile == null) {
+                val line = "$payload\n".toByteArray(Charsets.UTF_8)
+                if (line.size > MAX_BYTES) return
+                writeBounded(file, existing, line)
+                return
+            }
+
+            val previous = readHead(chainFile)
+            val seq = (previous?.seq ?: 0L) + 1L
+            val prevHash = previous?.head ?: CHAIN_GENESIS
+            val base = "$payload|seq=$seq"
+            val digest = sha256Hex("$prevHash|$base")
+            val line = "$base|chain=$digest\n".toByteArray(Charsets.UTF_8)
+            if (line.size > MAX_BYTES) return
+            var state = HeadState(
+                seq = seq,
+                oldestSeq = previous?.oldestSeq ?: 1L,
+                oldestPrev = previous?.oldestPrev ?: CHAIN_GENESIS,
+                head = digest,
+            )
             if (existing.size + line.size > MAX_BYTES) {
                 val all = existing + line
                 // Start at a whole-line boundary so the oldest retained record is never partial.
@@ -49,22 +99,49 @@ internal object KioskAuditLog {
                 while (start < all.size && all[start] != '\n'.code.toByte()) start++
                 if (start >= all.size) start = all.size - line.size
                 val kept = all.copyOfRange(start, all.size)
-                val temp = File(parent, "$FILE_NAME.tmp")
-                temp.writeBytes(kept)
-                harden(temp)
-                if (temp.renameTo(file)) {
-                    harden(file)
-                } else {
-                    temp.delete()
-                    file.writeBytes(kept)
-                    harden(file)
+                // Re-anchor the earliest retained chained record to the predecessor that was dropped.
+                val allText = String(all, Charsets.UTF_8)
+                val keptEntries = parseChainEntries(String(kept, Charsets.UTF_8), 0)
+                val firstRetained = keptEntries.firstOrNull()
+                if (firstRetained != null) {
+                    state = state.copy(oldestSeq = firstRetained.seq, oldestPrev = predecessorHash(allText, firstRetained.seq))
                 }
+                writeKept(file, kept)
             } else {
                 FileOutputStream(file, true).use { it.write(line) }
                 harden(file)
             }
+            writeHead(chainFile, state)
         } catch (_: Throwable) {
             // Audit is best-effort; never influence authentication or the UI.
+        }
+    }
+
+    private fun writeBounded(file: File, existing: ByteArray, line: ByteArray) {
+        val parent = file.parentFile
+        if (existing.size + line.size > MAX_BYTES) {
+            val all = existing + line
+            var start = all.size - MAX_BYTES
+            while (start < all.size && all[start] != '\n'.code.toByte()) start++
+            if (start >= all.size) start = all.size - line.size
+            writeKept(file, all.copyOfRange(start, all.size))
+        } else {
+            FileOutputStream(file, true).use { it.write(line) }
+            harden(file)
+        }
+    }
+
+    private fun writeKept(file: File, kept: ByteArray) {
+        val parent = file.parentFile
+        val temp = File(parent, "$FILE_NAME.tmp")
+        temp.writeBytes(kept)
+        harden(temp)
+        if (temp.renameTo(file)) {
+            harden(file)
+        } else {
+            temp.delete()
+            file.writeBytes(kept)
+            harden(file)
         }
     }
 
@@ -84,6 +161,130 @@ internal object KioskAuditLog {
         } else {
             null
         }
+
+    /**
+     * Verifies the audit log against its chain head file. Legacy lines (without chain/seq fields)
+     * are allowed only as a prefix before the first chained line and are reported as unverified
+     * legacy history. Chained records must be contiguous from the chain file's oldestSeq through
+     * seq, each hash must match its predecessor and payload, and the newest hash must equal head.
+     */
+    internal fun verify(file: File, chainFile: File): AuditChainVerification {
+        val lines = if (file.isFile) file.readLines(Charsets.UTF_8).filter { it.isNotEmpty() } else emptyList()
+        val head = readHead(chainFile)
+        val chained = ArrayList<ChainEntry>()
+        var firstChained = -1
+        for ((index, line) in lines.withIndex()) {
+            val match = CHAIN_FIELD.find(line)
+            if (match != null) {
+                val seq = match.groupValues[1].toLongOrNull()
+                if (seq == null || seq <= 0L) {
+                    return AuditChainVerification(false, "第 ${index + 1} 行 seq 无效", lines.size, chained.size, head?.seq, head?.head)
+                }
+                if (firstChained < 0) firstChained = index
+                chained.add(ChainEntry(index, line.substring(0, match.range.first), seq, match.groupValues[2]))
+            } else if (firstChained >= 0) {
+                return AuditChainVerification(false, "第 ${index + 1} 行在链开始后缺少有效的 seq/chain 字段", lines.size, chained.size, head?.seq, head?.head)
+            }
+        }
+        if (chained.isEmpty()) {
+            return if (head == null) {
+                AuditChainVerification(true, "仅旧格式记录（尚无链式记录）", lines.size, 0, null, null)
+            } else {
+                AuditChainVerification(false, "chain 文件存在但日志中没有链式记录", lines.size, 0, head.seq, head.head)
+            }
+        }
+        if (head == null) {
+            return AuditChainVerification(false, "缺少 kiosk_audit.chain 链头文件", lines.size, chained.size, null, null)
+        }
+        val expectedCount = head.seq - head.oldestSeq + 1L
+        if (expectedCount != chained.size.toLong()) {
+            return AuditChainVerification(false, "链式记录数 ${chained.size} 与链头范围 oldestSeq=${head.oldestSeq}..seq=${head.seq} 不一致（可能删除或插入了记录）", lines.size, chained.size, head.seq, head.head)
+        }
+        if (chained.first().seq != head.oldestSeq) {
+            return AuditChainVerification(false, "首条链式记录序号 ${chained.first().seq} 与链头 oldestSeq=${head.oldestSeq} 不一致", lines.size, chained.size, head.seq, head.head)
+        }
+        for (i in 1 until chained.size) {
+            if (chained[i].seq != chained[i - 1].seq + 1L) {
+                return AuditChainVerification(false, "第 ${chained[i].index + 1} 行序号 ${chained[i].seq} 不连续（前一条为 ${chained[i - 1].seq}）", lines.size, chained.size, head.seq, head.head)
+            }
+        }
+        val firstExpected = sha256Hex("${head.oldestPrev}|${chained[0].base}|seq=${chained[0].seq}")
+        if (firstExpected != chained[0].chain) {
+            return AuditChainVerification(false, "第 ${chained[0].index + 1} 行（seq=${chained[0].seq}）链式哈希不匹配（可能被篡改，或链头锚点被替换）", lines.size, chained.size, head.seq, head.head)
+        }
+        for (i in 1 until chained.size) {
+            val expected = sha256Hex("${chained[i - 1].chain}|${chained[i].base}|seq=${chained[i].seq}")
+            if (expected != chained[i].chain) {
+                return AuditChainVerification(false, "第 ${chained[i].index + 1} 行（seq=${chained[i].seq}）链式哈希不匹配（记录被修改、插入或删除）", lines.size, chained.size, head.seq, head.head)
+            }
+        }
+        if (chained.last().seq != head.seq || chained.last().chain != head.head) {
+            return AuditChainVerification(false, "日志末尾 seq/哈希与链头文件不一致（尾部被截断、追加或链头被替换）", lines.size, chained.size, head.seq, head.head)
+        }
+        val note = if (head.oldestSeq > 1L) {
+            "链完整（已轮转：共 ${head.seq} 条链式记录，日志保留 seq ${head.oldestSeq}..${head.seq}；最早保留记录已用链头保存的前驱锚点验证）"
+        } else {
+            "链完整：${head.seq} 条链式记录"
+        }
+        return AuditChainVerification(true, note, lines.size, chained.size, head.seq, head.head)
+    }
+
+    private fun parseChainEntries(text: String, indexOffset: Int): List<ChainEntry> {
+        val out = ArrayList<ChainEntry>()
+        for ((i, line) in text.split('\n').withIndex()) {
+            if (line.isEmpty()) continue
+            val match = CHAIN_FIELD.find(line) ?: continue
+            val seq = match.groupValues[1].toLongOrNull() ?: continue
+            out.add(ChainEntry(indexOffset + i, line.substring(0, match.range.first), seq, match.groupValues[2]))
+        }
+        return out
+    }
+
+    /** Hash of the chained record immediately before [seq] in [allText]; GENESIS when [seq] == 1. */
+    private fun predecessorHash(allText: String, seq: Long): String {
+        if (seq <= 1L) return CHAIN_GENESIS
+        val entries = parseChainEntries(allText, 0)
+        return entries.lastOrNull { it.seq == seq - 1L }?.chain ?: CHAIN_GENESIS
+    }
+
+    private fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun readHead(chainFile: File): HeadState? {
+        try {
+            if (!chainFile.isFile) return null
+            val values = HashMap<String, String>()
+            for (line in chainFile.readLines(Charsets.UTF_8)) {
+                val i = line.indexOf('=')
+                if (i > 0) values[line.substring(0, i).trimStart('\uFEFF')] = line.substring(i + 1)
+            }
+            val seq = values["seq"]?.toLongOrNull() ?: return null
+            val oldestSeq = values["oldestSeq"]?.toLongOrNull() ?: return null
+            val oldestPrev = values["oldestPrev"] ?: return null
+            val head = values["head"]?.lowercase() ?: return null
+            if (seq < 1L || oldestSeq < 1L || oldestSeq > seq) return null
+            if (oldestPrev != CHAIN_GENESIS && !HEAD_FIELDS.matches(oldestPrev.lowercase())) return null
+            if (!HEAD_FIELDS.matches(head)) return null
+            val normalizedPrev = if (oldestPrev == CHAIN_GENESIS) CHAIN_GENESIS else oldestPrev.lowercase()
+            return HeadState(seq, oldestSeq, normalizedPrev, head)
+        } catch (_: Throwable) {
+            return null
+        }
+    }
+
+    private fun writeHead(chainFile: File, state: HeadState) {
+        val parent = chainFile.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val content = "seq=${state.seq}\noldestSeq=${state.oldestSeq}\noldestPrev=${state.oldestPrev}\nhead=${state.head}\n"
+        val temp = File(parent, "${chainFile.name}.tmp")
+        temp.writeText(content, Charsets.UTF_8)
+        harden(temp)
+        if (!temp.renameTo(chainFile)) {
+            temp.delete()
+            chainFile.writeText(content, Charsets.UTF_8)
+        }
+        harden(chainFile)
+    }
 
     private fun harden(file: File) {
         file.setReadable(false, false); file.setReadable(true, true)

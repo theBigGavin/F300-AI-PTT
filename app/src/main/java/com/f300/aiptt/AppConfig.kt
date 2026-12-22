@@ -77,6 +77,7 @@ data class AppConfig(
                             File(privateFile.parentFile, KioskAuditLog.FILE_NAME),
                             "pin_migrated",
                             "replaced_existing_hash=$hadExistingHash",
+                            chainFile = File(privateFile.parentFile, KioskAuditLog.CHAIN_FILE),
                         )
                     }
                 }
