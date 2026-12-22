@@ -507,6 +507,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 100 验证（TTS 客观听感/OOV 初测 + 设备 instrumentation 事故；纯验证，无产品改动，2026-12-23 04:30–05:00）
+
+- 安装 release 测试 APK（`com.f300.aiptt.test`，release 签名），运行既有 instrumentation：
+  - `PronunciationProbeInstrumentedTest`：OK（1 test，73.6 s）；生成 13 个 WAV 到 `/sdcard/Android/data/com.f300.aiptt/files/tts-probes/`。该测试用 `VoiceEngine.ensureTts()`（原始 Matcha，非生产 Piper 路由）。Whisper base.en/tiny 转写：AI→Only soda / Don't leave me, Xiao Yan；hello→Hello talk / Hello Jo；Hello F300, this is an offline English test.→Hello, have some practices and offer your English test. / Hello, I'm Sunba, this is an official English test.；Agent WiFi→Go chintweisa / Go to the外 side.；not AI content→Not your easy account intent. / Let's go inside Conan tent.；混合句 tiny→本机测试回复不是OV小艺人内容。小模型+孤立短词有局限，但提示 Matcha 英文 OOV 弱。
+  - `TtsQualityInstrumentedTest`：OK（1 test，56.3 s）；生产 TtsClient 路由 + PcmPlayback 处理；中文 3 句生产 ASR 回读 **3/3 准确**（zh_check 仅问号/句号差异）；生产英文 `quality-en_hello.wav` 4.88 s → base.en「Hello, welcome to SHENGTAN, this is our Flying English Test.」、tiny「Hello, welcome to S-H-E-N-G-T-A-N. This is AirFline English Test.」——品牌与句式可辨，offline 被误听为 Flying/AirFline（需人工/更大模型确认）。
+- **设备事故**：TtsQuality 结束（04:36:27）后设备从 ADB/USB 消失；`adb devices` 空、重启 adb server 无效、无 DOSMONO USB PnP 设备、`fastboot devices` 空；持续轮询 >10 分钟未恢复。与 Round 58 记录一致：该 DOSMONO Android 7 ROM 上 instrumentation 触发 InstrumentationWatcher NPE/system_server 崩溃。**当前设备不可达，最终 app/审计/健康状态未核验，需物理断电/重新插拔恢复**；测试包 `com.f300.aiptt.test` 与 `/sdcard/Android/data/com.f300.aiptt/files/{tts-probes,benchmark}/` 测试 WAV 仍在设备上，恢复后需 `adb uninstall com.f300.aiptt.test` 并清理测试 WAV、复核审计/配置/健康；**后续避免在该 ROM 上运行 app instrumentation**。
+- 证据：`round100-tts-whisper-quality.json`、`round100-whisper-probe-results.json`、`round100-whisper-production-en-quality.json`、`round100-tts-quality.json`、`round100-pronunciation-instrument.log`、`round100-ttsquality-instrument.log`、`round100-tts-wavs/`（17 WAV）。无产品代码/APK 改动；R91 干净克隆 PASS（`542b1f1`）仍适用。
+
 ### Round 99 验证（单次连续 75 轮声学长稳 28 分 39 秒；纯验证，无产品改动，2026-12-23 03:56–04:36）
 
 - 方法同 R97，75 轮连续执行（03:56:44→04:25:23，每轮约 22–23s），每 5 轮采 PSS/堆/温度/电量/PID；本轮跳过逐轮撤销，草稿累积后统一清理。
