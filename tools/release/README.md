@@ -241,3 +241,11 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终六项：kiosk `c0dbfdb9…f5cf61f8e`（297,219,023 B / 283.45 MB）、standalone `1129382b…9f1322d6`（297,218,995 B / 283.45 MB）、release `8a67168e…87002fe0a`（297,218,995 B / 283.45 MB）、debug `1f94aa54…e54ab81`（447,663,885 B / 426.93 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 4m 37s`、**218 actionable tasks: 218 executed**、`BRIDGE 17/17 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=304.9s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round59-clean-clone-pass.log`、`round59-clean-clone-build.log`、`round59-clean-clone-gate.json`、`round59-piper-tokenizer-and-version-label.json`。
 - 推送：GitHub 网络约 12:18 恢复后 `git push origin main` 成功（`e615286..0c9945d main -> main`），`git ls-remote` = `0c9945d…`；Round 58/59 提交均已推送。
+
+### Round 60 验证（HEAD `188130ce59325d1b6d047bd7dce3187733d12a5d`，官方 build 37，2026-12-22 12:25–12:45）
+
+- 代码：桥接 `X-F300-Session-Id` 恢复/`X-F300-Session-Reset` 回退/`X-F300-Workspace-Id` 选工作区 + `GET/POST /shengtan/workspaces`、`GET /shengtan/sessions`（Bearer）；App `OpenAiClient.chatWithSession`/`AgentSessionStore`/`MainActivity` 按 Agent 复用/清除 session；`bridge-unit` 20/20、`OpenAiClientTest` 11。
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 2m47s`、bridge 20/20、gate 43/43；debug 旧增量 `c55123a5…`（448,011,324 B）经 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，57s）归一为 `0c614fa9…`（447,680,269 B / 426.94 MB）；debugTest 未变 `4521c5c5…`；刷新 3 s、bridge 20/20、gate 43/43；releaseTest 未变 `972e9cfb…`。
+- 最终六项：kiosk `60b9500a…ea1f266`（297,219,023 B / 283.45 MB）、standalone `cf80a347…088053`（297,218,995 B / 283.45 MB）、release `b9d49829…5c191f`（297,218,995 B / 283.45 MB）、debug `0c614fa9…83b1ee`（447,680,269 B / 426.94 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
+- 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 4m 23s`、**218 actionable tasks: 218 executed**、`BRIDGE 20/20 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=292.6s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round60-clean-clone-pass.log`、`round60-clean-clone-build.log`、`round60-clean-clone-gate.json`、`round60-dsh-sticky-session-workspace-api.json`。
+- 推送：`79e65ea..188130c main -> main`，`git ls-remote` = `188130c…`。
