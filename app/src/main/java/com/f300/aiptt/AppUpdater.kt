@@ -10,9 +10,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
+import javax.net.ssl.SSLException
 
 /**
  * Validates the configured update-manifest URL before any network access. Returns a user-facing
@@ -26,6 +31,31 @@ internal fun updateManifestUrlError(url: String): String? {
         trimmed.isBlank() -> "尚未配置更新地址。请在 config.json 中填写 updateUrl；离线时可请维护者通过电脑安装新版 APK。"
         !UpdateSigning.isSecureHttpUrl(trimmed) -> "更新地址必须使用 HTTPS（本机回环测试可用 HTTP）"
         else -> null
+    }
+}
+
+/**
+ * Maps update check/download failures to a short user-facing Chinese message. App-authored Chinese
+ * messages (signature/manifest/checksum/version/etc.) pass through unchanged; platform exceptions
+ * that used to leak raw English text (connection refused, DNS, TLS/certificate, cleartext) are
+ * explained in plain language. The original exception is still available at the catch site if a
+ * caller wants to log it.
+ */
+internal fun readableUpdateError(error: Throwable): String {
+    val message = error.message ?: error.javaClass.simpleName
+    return when {
+        error is UnknownHostException || message.contains("Unable to resolve host", ignoreCase = true) ->
+            "无法解析更新服务器地址，请检查网络或更新地址"
+        error is SocketTimeoutException || message.contains("timed out", ignoreCase = true) || message.contains("timeout", ignoreCase = true) ->
+            "网络超时，请检查 WiFi 后重试"
+        error is SSLException || error.cause is SSLException || message.contains("SSL", ignoreCase = true) ||
+            message.contains("Handshake", ignoreCase = true) || message.contains("certificate", ignoreCase = true) ->
+            "与更新服务器的安全连接失败（TLS/证书校验未通过）"
+        error is ConnectException || error is NoRouteToHostException || message.contains("Connection refused", ignoreCase = true) ||
+            message.contains("Failed to connect", ignoreCase = true) ->
+            "无法连接更新服务器，请检查 WiFi 或稍后重试"
+        message.contains("Cleartext", ignoreCase = true) -> "更新地址必须使用 HTTPS（本机回环测试可用 HTTP）"
+        else -> message.take(200)
     }
 }
 
@@ -124,7 +154,7 @@ internal class AppUpdater(private val context: Context, private val listener: Li
                     }
                 }
             } catch (error: Throwable) {
-                if (ticket == generation) post(ticket) { listener.onUpdateCheckFailed(readable(error)) }
+                if (ticket == generation) post(ticket) { listener.onUpdateCheckFailed(readableUpdateError(error)) }
             }
         }
     }
@@ -198,7 +228,7 @@ internal class AppUpdater(private val context: Context, private val listener: Li
             } catch (error: Throwable) {
                 temporary.delete()
                 if (ticket == generation && !released) {
-                    post(ticket) { listener.onUpdateDownloadFailed(readable(error)) }
+                    post(ticket) { listener.onUpdateDownloadFailed(readableUpdateError(error)) }
                 }
             } finally {
                 if (active === connection) active = null
@@ -259,11 +289,4 @@ internal class AppUpdater(private val context: Context, private val listener: Li
         handler.post { if (!released && ticket == generation) block() }
     }
 
-    private fun readable(error: Throwable): String {
-        val message = error.message ?: error.javaClass.simpleName
-        return when {
-            message.contains("timed out", ignoreCase = true) || message.contains("timeout", ignoreCase = true) -> "网络超时，请检查 WiFi 后重试"
-            else -> message.take(200)
-        }
-    }
 }

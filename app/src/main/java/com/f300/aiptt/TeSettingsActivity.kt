@@ -812,7 +812,9 @@ class TeSettingsActivity : Activity() {
             if (isDestroyed) return
             updateState = UpdateUiState.ERROR_DOWNLOAD
             refreshUpdateInfo("更新下载未完成", message, error = true)
-            setUpdateButton("重试下载")
+            // A failed download can mean the manifest/APK on the source changed, so offer a fresh
+            // manifest check instead of retrying the same possibly-stale manifest forever.
+            setUpdateButton("重新检查")
         }
     }
 
@@ -831,11 +833,6 @@ class TeSettingsActivity : Activity() {
                 val manifest = availableManifest ?: return
                 updateState = UpdateUiState.DOWNLOADING
                 refreshUpdateInfo("正在下载 v${manifest.versionName}…", "正在连接更新源…")
-                setUpdateButton("取消下载"); appUpdater.download()
-            }
-            UpdateUiState.ERROR_DOWNLOAD -> {
-                updateState = UpdateUiState.DOWNLOADING
-                refreshUpdateInfo("正在重新下载…", "正在重新连接更新源…")
                 setUpdateButton("取消下载"); appUpdater.download()
             }
             UpdateUiState.READY -> {
