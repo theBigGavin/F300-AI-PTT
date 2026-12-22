@@ -121,3 +121,13 @@
 - **端到端**：生产 sherpa C API decode 1787/1804→1815/1748 ms（均值 1795.5→1781.5，约 −0.8%，在轮间噪声内）；Round82 kiosk 声学 PTT（试听 TTS→真实麦克风→F9 8s→离线 ASR）草稿「this is a t t ege in a tall fine speech。」正常，最终全量解码 `audioMs=7940 decodeMs=2374 punctuateMs=177`（Round79/80 可比 2608/2555/2515 ms，单次观察）；`token_num=30` 与 sherpa 文本不变；TTS/ASR/草稿/审计（绿色 4 条/2 MAC）均正常。
 - **产物**：新 `libonnxruntime.so` 14,246,216 B，SHA-256 `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（旧 `c59a8113…` 14,244,456 B 备份 `.cache/r82-libonnxruntime-previous.so`）；kiosk `762dc83d…12d005`、standalone `6698c46a…e798db8`、release `69f578b0…11d496`、debug `7add58f0…ef5d67c`；JVM 48 suites/218 tests、bridge 22/22、gate 43/43；设备安装 22:39:54、拉回一致。
 - **边界**：LayerNorm 仅占画像 4.9%，端到端收益小且部分在噪声内；两遍均值/方差替代 Welford（maxAbs≤2.4e-6）；只验证一条 test_zh 语音 + 一次声学 PTT，未做广泛 WER/TTS 听感回归；仅 ARMv7 路径；in-ORT 加速 ~1.9×（ORT 行级并行/开销限制）；最大热点仍是 DQMM/ARMv7 QGEMM（42.9%），下一轮继续该内核/路径；直接 ORT 与 sherpa 口径差异仍在；干净克隆见提交后记录。
+
+## 7. Round 83：逐元素/Where NEON 快速路径尝试（阴性结果，已回退；2026-12-22 23:00–23:25）
+
+- **假设**：Round 82 画像中 Add 196.8、Mul 81.5、Where 53.8、Sub 46.7 ms/run（合计约 379 ms，16%）被归到 Eigen 广播内核；同形 30k-float Add 约 0.75 ms/次、1 元素标量 Sub 约 0.16 ms/次。若用直接 NEON 循环绕过 Eigen/广播机制，预期可省 ~300 ms/run。
+- **尝试**：临时写 `tools/native/mlas/elementwise_neon32.h`（`f300_ew::TryFastFloatBinary`，覆盖 Add/Sub/Mul 的同形、标量、纯行向量、纯列向量广播，16-float NEON 展开）并在 `where_op.cc` 加同形/标量条件快速路径；插入 ORT `element_wise_ops.cc` / `where_op.cc`，增量重建得到尝试库 `8f63813e…`（14,250,280 B；仅尝试，未进 jniLibs/APK）。
+- **可达性验证**：在快速路径加临时计数器，真机 T=94 一次运行：Add op0 ≥400 次、Mul op2 ≥300 次、Sub op1 ≥200+ 次实际走快速路径，`token_num=30` 不变 → 快速路径确实生效。
+- **结果（阴性）**：同条件 per-op 对比（R82 base → R83 尝试）：Add 196.8→197.6、Sub 46.7→45.6、Mul 81.5→78.6、Where 53.8→48.6、Relu 29.8→31.8 ms/run；非 Loop 合计 2341.2→2408.1 ms/run（无下降）。受控无 profiling A/B（同 profiler 二进制、同模型/特征、4 线程，两轮交替×3 次）：R82 旧库 `0cc155f9…` 热运行 2356/2370/2425/2399 ms；R83 尝试库 `8f63813e…` 2321/2365/2549/2492 ms → 无可测提升（噪声内，尝试均值略高）。
+- **解释**：这些轻量逐元素/广播节点的 ORT profile `dur` 和/或 wall time 主要不是 Eigen 算术，而是**非计算开销**（输出张量分配/arena、kernel 派发、profiling 记录、可能的线程池同步）；绕过 Eigen 没有收益。**per-op profile 求和不能单独用来预测墙钟收益**，任何优化必须做受控无 profiling A/B；LayerNorm（R82）是真正标量计算重的节点，per-op 确实 118.2→61.4 ms/run，但端到端也只有小/噪声内变化。
+- **回退**：删除临时头与计数器；`element_wise_ops.cc`、`where_op.cc` 还原为 ORT 1.28.2 原始文件 + R82 补丁（仅保留既有 Sin/Cos 等 hunk）；生成器与补丁还原为 R82（11 文件 / 46,792 B）；构建目录 `libonnxruntime.so` 还原为 jniLibs 的 `0cc155f9…`（哈希核对一致）；设备 `/data/local/tmp/ew` 等已清。**jniLibs/APK 本轮从未改动**，设备仍运行 R82 kiosk `762dc83d…`（拉回一致）。
+- **下一步**：只攻真正计算密集的 `DynamicQuantizeMatMul`/ARMv7 U8×S8 QGEMM（1032 ms/run；`qgemm_bench` 单线程基线 3.06–3.27 GFLOP/s、与朴素参考一致）和/或图级融合减少节点数；同时先查清直接 ORT harness（~2.4–2.6 s）与生产 sherpa decode（~1.8 s）的差异，后续 A/B 以生产口径为准。证据 `verification/audit-2026-12-21/round83-*`。
