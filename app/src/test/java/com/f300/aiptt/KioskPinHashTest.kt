@@ -1,5 +1,6 @@
 package com.f300.aiptt
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -11,7 +12,14 @@ class KioskPinHashTest {
         val encoded = KioskPinHash.derive("2468")
         assertTrue(KioskPinHash.isHashed(encoded))
         assertTrue(encoded.startsWith("pbkdf2-sha1\$30000\$"))
-        assertFalse(encoded.contains("2468"))
+        // Do not use encoded.contains("2468"): the random salt/hash hex can legitimately contain
+        // that digit sequence (~0.14% flake). Check the structure instead: four fields, with the
+        // PIN absent as a field and only fixed-length salt/hash hex after the KDF parameters.
+        val fields = encoded.split('$')
+        assertEquals(4, fields.size)
+        assertFalse("plaintext PIN must never be stored as a field", fields.any { it == "2468" })
+        assertTrue(fields[2].matches(Regex("[0-9a-f]{32}")))
+        assertTrue(fields[3].matches(Regex("[0-9a-f]{64}")))
         assertTrue(KioskPinHash.verify("2468", encoded))
         assertFalse(KioskPinHash.verify("2469", encoded))
         assertFalse(KioskPinHash.verify("", encoded))

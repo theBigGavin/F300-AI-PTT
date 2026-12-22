@@ -105,6 +105,9 @@ class TeSettingsActivity : Activity() {
         previewTtsClient = TtsClient(applicationContext)
         ttsLed = TtsLedController(File(filesDir, TtsLedController.STATE_FILE), { AppPreferences.ttsLedReactive(this) })
         ttsLed.idle()
+        // Voice preview on this page drives the same TTS-reactive RGB rhythm as replies. The LED
+        // controller runs on its own daemon thread, so frames keep moving while speak() blocks here.
+        previewPlayer.onPlaybackProgress = { _, _, rms -> ttsLed.onProgress(rms) }
         appUpdater = AppUpdater(applicationContext, updateListener)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = ui.pageBackground(); tag = "te-settings"
@@ -701,6 +704,7 @@ class TeSettingsActivity : Activity() {
         previewLabel.text = "停止试听"
         previewStatus.text = "正在准备 Matcha 离线播报…"
         previewStatus.setTextColor(palette.onPageSoft)
+        ttsLed.start()
         previewPlayer.speak(
             previewTtsClient,
             "你好，我是声谈。This is Matcha natural offline speech.",
@@ -711,6 +715,7 @@ class TeSettingsActivity : Activity() {
 
     private fun finishPreview(ticket: Int, message: String, failed: Boolean = false) {
         if (isDestroyed || ticket != previewGeneration) return
+        ttsLed.idle()
         previewBusy = false
         previewLabel.text = "试听中英混读"
         previewStatus.text = message
@@ -720,6 +725,7 @@ class TeSettingsActivity : Activity() {
     private fun stopPreview(message: String) {
         previewGeneration++
         previewPlayer.stop()
+        if (::ttsLed.isInitialized) ttsLed.idle()
         previewBusy = false
         if (::previewLabel.isInitialized) previewLabel.text = "试听中英混读"
         if (::previewStatus.isInitialized) {
