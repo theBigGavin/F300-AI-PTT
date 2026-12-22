@@ -507,6 +507,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 92 验证（大字体退出 PIN 弹窗；纯验证，无产品改动，2026-12-23 02:35–02:50）
+
+- `ui.xml` 已有 `font_scale=xlarge`；备份原 config 47B；写临时 config 仅含预计算 `kioskExitPinHash`（PBKDF2-HMAC-SHA1 30000 次、16B salt、32B hash；PIN 1234；无明文 → 无 `pin_migrated` 审计事件）；重启打开设置页滚动到底；审计/链 mtime 21:20 未变。
+- 点「退出 Kiosk」[349,370][448,431] → 弹窗节点：标题「退出 Kiosk」[63,293][416,332]；说明「请输入 4–8 位管理员 PIN 以解除单应用锁定。连续 5 次错误将锁定 30 秒。」[32,332][447,415]（3 行完整）；EditText「输入退出 PIN」[32,415][447,488]（73px 高，数字密码输入）；Button「取消」[244,493][326,554]（82×61）；Button「确认退出」[326,493][432,554]（106×61）。全部在 480×800 屏内、无截断/重叠；弹窗底约 554。
+- Back 取消：`kiosk_audit.log/chain` mtime 仍 21:20（3056B/189B 未变）；`kiosk_guard.xml` 仍 65B mtime 06:35（无错误次数/锁定）；无新审计事件。恢复原 config 47B、kill 旧进程重启；最终单实例 main 14160+asr 14178+tts 14183+frpc 14213、resumed t218、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样、审计 3056B+189B 链未动、guard 65B 未动、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:36:04；kiosk SHA-256 `2fae64a5…` 与 dist 一致。
+- 边界：仅验证布局/触控目标/取消安全性；未做错误/锁定/正确退出流程（会改审计/guard/Kiosk 状态）；TalkBack 仍无包未测；候选卡 xlarge/对比度仍待；无产品改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round92-*`。
+
 ### Round 91 验证（真实 PackageInstaller 失败 + 持久失败提示修复；0.4.1/38 最终重建 `2fae64a5…`，2026-12-23 02:00–02:30）
 
 - 演练：临时 release 签名 v39 `0.4.2-ota-missinglib`（297,268,279 B，sha `6bd1f2a5…`；临时 `app/build.gradle` version 39/0.4.2-ota-missinglib + AndroidManifest 加不存在的必需 `uses-library com.f300.ota.missinglib.drill`，构建后均 `git checkout` 还原；非交付）；清单发布密钥签名（单源 18080，canonical `708cc0b7…`）；`adb install -r` 前设备为最终 38。

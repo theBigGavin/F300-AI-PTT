@@ -42,7 +42,7 @@
 | **P1** | frp 隧道服务器证书校验 | `frpc` 配置 `transport.tls.enable=true` 但未校验证书（自签/无 SAN 的 frps 证书），存在 MITM 风险；Agent/内置 frpc 均如此 | 为 frps 配置带 SAN 的受控证书，frpc 设 `trustedCaFile`/`serverName`，把 CA 纳入 pairing invite/config 并真机验证 |
 | **P1** | Kiosk 审计回滚/整份删除 | HMAC 阻止重算/降级；R89 起设置页正常时显示短链头指纹（如 `f28c1d7d…3b35ba`）供操作员外部记录，contentDescription 提供完整 64-hex 链头 + MAC 起始序号，真机与链文件一致；但 root 清空审计+Keystore 密钥、回滚旧快照仍不能本地防，且**尚无自动定期上报/管理端或 OTA 对账**。 | 管理端/OTA 对账或定期自动上报锚点；操作员流程写入运维手册；真机触发 64KiB 轮转；`pin_migrated` 签名路径真机验证 |
 | **P1** | 真人语音与 TTS 听感 | ASR 仅用声学回环（TTS 外放→麦克风，内容/准确率非真人）与一条 test_zh 基准；Piper/Matcha 真机听感/OOV 未人工验收；R82 仅测一条语音+一次声学 PTT | 组织真人安静/嘈杂环境 WER 与延迟测试；Piper/Matcha 听感与 OOV 词表抽检；保留测试音频/脚本 |
-| **P1** | 无障碍（TalkBack/大字体 PIN） | 设备无 TalkBack 包，未人工听读；PIN 软键盘弹出后的 xlarge 布局、候选卡 xlarge 等未实拍；对比度仍有不达标项 | 安装 TalkBack 或人工逐页检查；补齐 PIN 键盘/候选卡 xlarge 截图与对比度修复 |
+| **P1** | 无障碍（TalkBack/大字体 PIN） | **大字体 PIN 弹窗已验（R92）**：应用字体 `xlarge` 下退出 PIN 弹窗标题/三行说明/输入框/「取消」「确认退出」均在 480×800 屏内无截断（按钮 82×61、106×61）；Back 取消不改审计/guard；恢复原 config 后审计/guard 未变。设备仍无 TalkBack 包，未人工听读/未测候选卡 xlarge 与对比度。 | 安装 TalkBack 或人工逐页听读；补候选卡 xlarge 与对比度修复；错误/锁定/正确 PIN 流程已由 JVM+历史真机覆盖，本轮未重做以免改审计 |
 | **P1** | 稳定性/热/长稳/CI/许可 | 无 30–60 分钟连续 PTT/TTS 热测与内存/温度曲线；无托管 CI（仅同机 clean clone）；第三方模型/库许可证清单未完成 | 设计 soak（连续 PTT/TTS/OTA/审计事件）记录温度/内存/PSS；建立托管 CI；整理 license/NOTICE |
 | **P2** | ASR 最坏松手延迟 / QGEMM | 松手时仍在说话最坏约 2.5–4.7s（在途预览不可取消 + 全量解码）；DQMM/ARMv7 QGEMM 占 42.9%，尚未有更快的自研内核 | 在 `qgemm_bench` 基础上实验自定义/特化内核或图融合；用生产 sherpa A/B 验证；评估双 recognizer/可取消推理 |
 | **P2** | A2UI 真实模型/发送/多轮 | 真实 DSH 会话与 A2UI 卡片已通，但真实大模型 DraftProposal/多轮边界/异常回复覆盖仍有限 | 补充真实模型长对话/异常/取消/重试回归 |
@@ -59,7 +59,8 @@
 
 ## 6. 本轮（Round 74/84）动作
 
-- Round 81（本轮）：真实 PackageInstaller 失败演练（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；**干净克隆 HEAD `542b1f1` 首次 PASS 6/6（4m43s、elapsed 312.9s、exit 0）**；推送待恢复。（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；推送/干净克隆见提交后补记。
+- Round 82（本轮）：大字体（应用 FontScale `xlarge`）退出 Kiosk PIN 弹窗实拍/布局验证（标题/说明/输入框/取消/确认退出均在 480×800 屏内无截断；Back 取消不改审计与 guard；临时 PBKDF2 PIN 哈希配置不产生 pin_migrated 事件；恢复原 config 后审计 3056B+189B 链、guard 65B 未动）；无产品改动；干净克隆沿用 R91 `542b1f1` PASS。
+- Round 81：真实 PackageInstaller 失败演练（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；**干净克隆 HEAD `542b1f1` 首次 PASS 6/6（4m43s、elapsed 312.9s、exit 0）**；推送待恢复。（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；推送/干净克隆见提交后补记。
 - Round 80：弱网组合演练（主源断连→同源 Range 503→备用源 Range 206 续传成功；临时目标随后被安装前校验拒绝，设备保持 38/0.4.1）；无产品改动；清理并恢复最终态；干净克隆沿用 R89 `297fcf3` PASS。
 - Round 79：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
 - Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 50/226、gate 43/43、重建 `ad1fdf1d…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；干净克隆 HEAD `e809a1f` 首次 PASS 6/6（4m41s、elapsed 310.5s、exit 0）。
