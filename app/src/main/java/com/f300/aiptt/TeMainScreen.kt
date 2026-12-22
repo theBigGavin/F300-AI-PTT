@@ -64,6 +64,7 @@ internal class TeMainScreen(
         isFillViewport = true
     }
     private val draftView = TeDraftView(activity, palette)
+    private lateinit var draftScroll: TeDraftScrollView
     private val agentView = TextView(activity)
     private val noticeView = TextView(activity)
     private val emptyView = TextView(activity)
@@ -403,8 +404,8 @@ internal class TeMainScreen(
         if (text.isEmpty()) {
             draftView.text = "按住左侧 PTT 说话"
             draftView.setTextColor(palette.onDockSoft)
-            draftView.scrollTo(0, 0)
             draftView.contentDescription = "草稿输入框，当前为空。按住左侧 PTT 说话，松开后文字写入草稿"
+            if (::draftScroll.isInitialized) draftScroll.post { draftScroll.scrollTo(0, 0) }
             return
         }
         val start = minOf(composer.selectionStart, composer.selectionEnd).coerceIn(0, text.length)
@@ -424,17 +425,38 @@ internal class TeMainScreen(
         draftView.setTextColor(palette.onDock)
         draftView.caret = composer.selectionEnd.coerceIn(0, text.length)
         draftView.invalidate()
-        draftView.post {
+        ensureDraftCaretVisible()
+    }
+
+    /** Keeps the caret/selection end visible inside the capped draft scroll viewport. */
+    private fun ensureDraftCaretVisible() {
+        if (!::draftScroll.isInitialized) return
+        draftScroll.post {
             val layout = draftView.layout ?: return@post
-            val maxScroll = (layout.height + draftView.totalPaddingTop + draftView.totalPaddingBottom - draftView.height).coerceAtLeast(0)
-            if (draftView.scrollY > maxScroll) draftView.scrollTo(0, maxScroll)
+            val viewport = (draftScroll.height - draftScroll.paddingTop - draftScroll.paddingBottom).coerceAtLeast(1)
+            val content = layout.height + draftView.totalPaddingTop + draftView.totalPaddingBottom
+            if (content <= viewport) {
+                draftScroll.scrollTo(0, 0)
+                return@post
+            }
+            val caret = draftView.caret.coerceIn(0, draftView.length())
+            val line = layout.getLineForOffset(caret)
+            val lineTop = layout.getLineTop(line) + draftView.totalPaddingTop
+            val lineBottom = layout.getLineBottom(line) + draftView.totalPaddingTop
+            val current = draftScroll.scrollY
+            val target = when {
+                lineTop < current -> lineTop
+                lineBottom > current + viewport -> lineBottom - viewport
+                else -> current
+            }
+            draftScroll.scrollTo(0, target.coerceIn(0, (content - viewport).coerceAtLeast(0)))
         }
     }
 
     private fun offsetAt(x: Float, y: Float): Int {
         val layout = draftView.layout ?: return composer.text.length
         val tx = (x - draftView.totalPaddingLeft).coerceAtLeast(0f)
-        val ty = (y + draftView.scrollY - draftView.totalPaddingTop).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
+        val ty = (y - draftView.totalPaddingTop).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
         val line = layout.getLineForVertical(ty)
         return layout.getOffsetForHorizontal(line, tx).coerceIn(0, composer.text.length)
     }
@@ -553,56 +575,49 @@ internal class TeMainScreen(
                 addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
             }
         })
-        var downX = 0f
-        var downY = 0f
-        var downScroll = 0
-        var dragMode = 0 // 0 = tap/undecided, 1 = select text, 2 = scroll overflowing draft
+        // The draft lives inside a capped ScrollView: it grows line by line, then scrolls with a
+        // permanently visible teal thumb (fadeScrollbars disabled). Vertical drags over overflowing
+        // text are handled by the ScrollView; horizontal drags still select text in TeDraftView.
+        draftScroll = TeDraftScrollView(activity, palette.tealHi, (palette.onDockSoft and 0x00FFFFFF) or 0x40000000).apply {
+            maxHeightPx = dp(160)
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            background = rounded(palette.dockField, TeTokens.R_CARD)
+            minimumHeight = dp(48)
+            addView(draftView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         draftView.apply {
             textSize = 21f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setLineSpacing(dp(3).toFloat(), 1f)
-            setBackground(rounded(palette.dockField, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
+            setPadding(dp(12), dp(11), dp(17), dp(11))
             includeFontPadding = false
-            // Drafts grow with their content (up to ~5 lines) instead of showing a single clipped
-            // line; taller drafts scroll vertically by dragging. Tap/select still work per line.
             isSingleLine = false
             minHeight = dp(48)
-            setMaxHeight(dp(140))
-            isVerticalScrollBarEnabled = true
-            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-            contentDescription = "草稿输入框，点按移动光标，拖动框选文字；内容较长时可上下拖动查看"
+            isVerticalScrollBarEnabled = false
+            contentDescription = "草稿输入框，点按移动光标，拖动框选文字；内容超过四行时右侧有滚动条，可上下拖动查看"
             setOnTouchListener { _, event ->
                 if (composer.text.isEmpty()) return@setOnTouchListener true
-                val layout = draftView.layout
-                val contentHeight = if (layout == null) 0 else layout.height + draftView.totalPaddingTop + draftView.totalPaddingBottom
-                val maxScroll = (contentHeight - draftView.height).coerceAtLeast(0)
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = event.x; downY = event.y; downScroll = draftView.scrollY; dragMode = 0
                         val anchor = offsetAt(event.x, event.y)
                         composer = ComposerState(composer.text, anchor, anchor)
                         draftView.anchor = anchor
-                        renderDraft()
+                        draftView.invalidate()
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = kotlin.math.abs(event.x - downX)
-                        val dy = kotlin.math.abs(event.y - downY)
-                        if (dragMode == 0 && maxScroll > 0 && dy > dp(8) && dy > dx) dragMode = 2
-                        if (dragMode == 2) {
-                            draftView.scrollTo(0, (downScroll - (event.y - downY).toInt()).coerceIn(0, maxScroll))
-                        } else {
-                            dragMode = 1
-                            val focus = offsetAt(event.x, event.y)
-                            val anchor = draftView.anchor.coerceIn(0, composer.text.length)
-                            composer = ComposerState(composer.text, anchor, focus)
-                            renderDraft()
-                        }
+                        val focus = offsetAt(event.x, event.y)
+                        val anchor = draftView.anchor.coerceIn(0, composer.text.length)
+                        composer = ComposerState(composer.text, anchor, focus)
+                        renderDraft()
                         true
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragMode = 0; true }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
             }
-        }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }) }
+        }
+        addView(draftScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) })
     }
 
     /**
