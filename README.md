@@ -90,6 +90,10 @@ Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。
 - 边界：LayerNorm 仅占 ~4.9%，端到端收益小；两遍均值/方差数值差 ≤2.4e-6；仅验证 test_zh.wav + 一次声学 PTT；仅 ARMv7 路径；最大热点仍是 DynamicQuantizeMatMul/ARMv7 QGEMM（42.9%），下一步继续；详见 `docs/asr-native-optimization-2026-12-22.md` §6 与 `verification/audit-2026-12-21/round82-*`。
 
 
+## 生产就绪度评估
+
+当前发布状态、已验证能力、未关闭风险（P0–P3）与下一次发布（0.4.1 / 38）门槛见 [docs/production-readiness-0.4.0.md](docs/production-readiness-0.4.0.md)。结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，需先关闭 OTA 安装阶段/生产 HTTPS 源与密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
+
 ## 构建
 
 ```bash

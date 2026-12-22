@@ -1,0 +1,61 @@
+# 生产就绪度评估与发布检查清单（0.4.0 / BUILD 37，2026-12-22，Round 74/84 汇总）
+
+> 目的：把 84 轮（goal round）以来的验证证据、仍未关闭的风险与下一次正式发布（建议 0.4.1 / 38）的门槛集中到一页，供发布决策与后续轮次排期。详细逐轮记录见 `verification/audit-2026-12-21/REMEDIATION-STATUS.md` 与 `docs/release-notes-0.4.0.md`。
+
+## 1. 当前基线
+
+- 版本：`0.4.0` / `versionCode 37`；官方 kiosk `762dc83d92c13c08c01205ac8a9f3ae70dcb4d8376c3383357ad9b80db12d005`（297,268,231 B / 283.50 MB）。
+- 设备当前安装：kiosk `762dc83d…`，`lastUpdateTime=2026-12-22 22:39:54`，拉回 SHA-256 与 dist 一致；`versionCode=37`。
+- 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
+- 可复现性：干净克隆 HEAD `55db76f`（mainDirty=False）**CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m41s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 311.6s、exit 0；JVM 48 suites / 218 tests 全通过。
+- 最近提交：`5961eb7`（R82 NEON LayerNorm 生产 A/B 复核）、`b7e5d2d`（R83 阴性结果回退记录）、`76fd92b`（R82 clean-clone 记录）。当前工作区干净。
+
+## 2. 结论（Go / No-Go）
+
+- **受控试点 / 内部试用：Go（有条件）**。核心语音链路、离线 ASR/TTS、Kiosk 锁定与审计、OTA 验签/下载/失败处理、DSH 桥接、升级安装（build 37 之前的 Round58 已验证 Device Owner 静默安装路径）均有真机证据；kiosk 构建可逐字节复现。
+- **无人值守生产发布：No-Go（暂缓）**，直到关闭 §4 中的 P0/P1 项：真实 OTA 安装阶段（37→38 静默安装/重启/数据保留、失败/PENDING/超时/回滚）未闭环、真实生产 HTTPS 更新源与发布密钥轮换未落地、frp 服务器证书校验缺失、外部锚定/回滚防护未落地、真人语音 WER/TTS 听感/TalkBack/长稳热测未做。
+- 建议下一版本：**0.4.1 / versionCode 38**，作为一次真实 OTA 升级与上述 P0/P1 关闭的载体；不要继续在 37 上堆叠仅验证类轮次。
+
+## 3. 已验证能力（证据索引）
+
+| 领域 | 已验证 | 关键证据 |
+|---|---|---|
+| 构建/发布工程 | 干净克隆逐字节一致（6 APK）、gate 43/43、bridge 22/22、JVM 48 suites/218 tests；debug 强制 `--rerun-tasks` 归一 | `round82-clean-clone-*`、`round82-build-release*.log`、`round82-repackage-debug.log` |
+| 离线 ASR | 真实 PTT→麦克风→离线 Paraformer→草稿/发送；部分结果/修订/最终回写；声学回环（TTS 外放→麦克风）多次成功；F9/F10/F11 真实按键 | `round79-asr-streaming-latency-live-corrections.json`、`round76-*`、`round82-acoustic-*` |
+| ASR 性能（应用层） | 首字 2.97s→约 0.66–1.44s；修订随解码即时刷新并同步暂定草稿；尾静音复用松手→草稿 0.25–1.45s；松手仍在说话时回退全量解码（约 2.5–4.7s） | `round79-*`、`round82-operator-profile-comparison.txt` |
+| ASR 原生算子 | ARMv7 NEON LayerNorm/RMSNorm（ORT 源码补丁，11 文件）；单线程微基准 4–5.8×；per-op 118.2→61.4 ms/run（−48%）；生产 sherpa A/B：1760 vs 1816.5 ms 中位（约 −3%）；文本不变 | `round82-armv7-neon-layernorm.json`、`round73-production-ab-layernorm.*` |
+| 原生调研 | 真机 per-op 画像：DQMM 1032 ms/run（42.9%）为最大热点；QGEMM 单线程基线 3.06–3.27 GFLOP/s；逐元素 NEON 快速路径阴性（已回退） | `round81-*`、`round83-*`、`tools/native/mlas/{qgemm_bench,layernorm_bench}.cpp` |
+| TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
+| Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
+| OTA | 清单 URL 校验、RSA 验签、版本/降级拒绝、SHA-256/大小校验、TLS/DNS/超时/HTTP 500 中文映射、下载失败原地重新检查；Device Owner 静默安装（Round58，历史 build）；真实公网 HTTPS 签名清单读取（httpbin.io/Amazon 证书） | `round73-*`、`round74-*`、`round75-*`、`round78-*`、Round58 记录 |
+| 设备/运行态 | F300/DOSMONO T2 Android 7.1/API24；Kiosk LOCKED、Device Owner；visitor `/health` ok/v1.2.0；LED 守护绿色待机；frpc 常驻；重启/进程恢复多轮验证 | 各轮最终状态与 `REMEDIATION-STATUS.md` |
+| 草稿/UI | 多行草稿、限高 160dp + 自绘滚动条、光标可见；主题/大字体覆盖主界面/设置/Agents/扫码/旧 VoiceUi；审计状态行 | `round62/68/72/80/82` 记录 |
+| DSH/Agent | 44 个声谈会话（43 原 + App 验证），live bridge 正常，真实 DSH 回复/A2UI 中文卡片/朗读；会话迁移到官方目录 | `round64/67/69/70` 记录、`docs/te-native-dsh.md` |
+
+## 4. 未关闭风险登记（按优先级）
+
+| 优先级 | 项 | 现状 / 影响 | 建议下一步 |
+|---|---|---|---|
+| **P0** | OTA 安装阶段未闭环 | 37 仍无真正可安装的更高版本演练：37→38 静默安装/自动重启/数据保留、`PENDING_USER_ACTION`、commit 失败、90s 超时、回滚/断电恢复均未真机验证（Round73/74/75/78 只覆盖清单/下载/校验/失败提示） | 决定并执行 0.4.1/38 版本升级；先做 37→38 真实 OTA；再构造失败/PENDING/回滚场景（或明确 OEM 回滚边界） |
+| **P0** | 生产 HTTPS 更新源与密钥轮换 | 仅用第三方 echo（httpbin.io）验证真实公网 HTTPS 签名清单；无生产托管/CDN/灰度/可用性；发布密钥轮换流程未演练；Android 7 不信任 Let's Encrypt YE2 链（须用 Amazon/DigiCert/SSL.com 等并在旧设备实测） | 选定并部署生产 HTTPS 主机（设备信任的 CA 链），演练灰度/回滚/密钥轮换；把 CA 要求写入运维手册（已记 `docs/ota-deployment.md` §8） |
+| **P1** | frp 隧道服务器证书校验 | `frpc` 配置 `transport.tls.enable=true` 但未校验证书（自签/无 SAN 的 frps 证书），存在 MITM 风险；Agent/内置 frpc 均如此 | 为 frps 配置带 SAN 的受控证书，frpc 设 `trustedCaFile`/`serverName`，把 CA 纳入 pairing invite/config 并真机验证 |
+| **P1** | Kiosk 审计回滚/整份删除 | HMAC 阻止重算/降级，但 root 清空审计或应用数据（同时销毁 Keystore 密钥）、回滚旧快照仍不可本地防 | 链头定期外部锚定/上报（管理端/OTA 对账）；真机触发 64KiB 轮转；`pin_migrated` 签名路径真机验证 |
+| **P1** | 真人语音与 TTS 听感 | ASR 仅用声学回环（TTS 外放→麦克风，内容/准确率非真人）与一条 test_zh 基准；Piper/Matcha 真机听感/OOV 未人工验收；R82 仅测一条语音+一次声学 PTT | 组织真人安静/嘈杂环境 WER 与延迟测试；Piper/Matcha 听感与 OOV 词表抽检；保留测试音频/脚本 |
+| **P1** | 无障碍（TalkBack/大字体 PIN） | 设备无 TalkBack 包，未人工听读；PIN 软键盘弹出后的 xlarge 布局、候选卡 xlarge 等未实拍；对比度仍有不达标项 | 安装 TalkBack 或人工逐页检查；补齐 PIN 键盘/候选卡 xlarge 截图与对比度修复 |
+| **P1** | 稳定性/热/长稳/CI/许可 | 无 30–60 分钟连续 PTT/TTS 热测与内存/温度曲线；无托管 CI（仅同机 clean clone）；第三方模型/库许可证清单未完成 | 设计 soak（连续 PTT/TTS/OTA/审计事件）记录温度/内存/PSS；建立托管 CI；整理 license/NOTICE |
+| **P2** | ASR 最坏松手延迟 / QGEMM | 松手时仍在说话最坏约 2.5–4.7s（在途预览不可取消 + 全量解码）；DQMM/ARMv7 QGEMM 占 42.9%，尚未有更快的自研内核 | 在 `qgemm_bench` 基础上实验自定义/特化内核或图融合；用生产 sherpa A/B 验证；评估双 recognizer/可取消推理 |
+| **P2** | A2UI 真实模型/发送/多轮 | 真实 DSH 会话与 A2UI 卡片已通，但真实大模型 DraftProposal/多轮边界/异常回复覆盖仍有限 | 补充真实模型长对话/异常/取消/重试回归 |
+| **P2** | 其他 | Kiosk 4 位 PIN 熵有限、无应用内改 PIN UI、无递增惩罚；内置 frpc 监督整进程被杀；TTS filler 对比；扫码确认三态/超时；旧 VoiceUi 等 | 按产品优先级排期 |
+| **P3** | 文档/证据本地化 | `verification/audit-2026-12-21/` 被 gitignore（仅本地）；干净克隆复用本机 `.toolchain`/密钥/Gradle 缓存，非托管 CI | 发布时归档证据包；逐步把关键证据/脚本纳入可复现流水线 |
+
+## 5. 下一次发布（0.4.1 / 38）建议门槛
+
+1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
+2. 生产 HTTPS 更新源（Android 7 信任 CA 链）就绪；签名密钥轮换演练；至少一个失败/PENDING/回滚场景真机记录。
+3. frp 证书校验落地并真机连通；审计链头外部锚定方案落地。
+4. 真人语音 WER/延迟 + Piper/Matcha 听感/OOV 验收；TalkBack/大字体 PIN 验收；soak/热测报告。
+5. 发布门禁：gate 43/43、bridge 22/22、JVM 全量、六项 SHA-256 归档；已知问题清单签字。
+
+## 6. 本轮（Round 74/84）动作
+
+- 无产品代码/APK 改动；整理本评估与检查清单，提交 `docs/production-readiness-0.4.0.md`、README 链接、REMEDIATION 记录。设备保持 R82 kiosk `762dc83d…`，运行态/审计/配置未变。
