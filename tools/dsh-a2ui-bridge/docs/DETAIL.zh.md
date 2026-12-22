@@ -58,6 +58,12 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 - 只统计已提交的 `assistant/message` 文本块；推理块、临时流式尝试、工具输出、用户输入和错误片段都不会冒充助手回复。
 - 错误格式为 `{"error":{"message","type","param":null,"code"}}`：格式错误的 JSON 或无效请求返回 400，未知路径 404，方法错误 405，请求体过大 413，并发或供应商限流 429，桥接或供应商超时 504，模型轮次失败或未完成 502，桥接/运行时故障 500 或 503。不会回显原始上游错误或密钥；诊断日志仅记录安全的状态、错误码和会话标识。
 
+## 会话复用与工作区选择（Round 60）
+
+- `POST /v1/chat/completions` 可选请求头：`X-F300-Session-Id` 通过 `ctx.agents.resume` 恢复已持久化的 DSH 会话，只提交本次新的用户文本（不再注入 `conversationContext` 历史），响应的 `X-DSH-Session-Id` 为实际会话 id；恢复失败（会话不存在/运行时不支持）时在所选或默认工作区新建会话、使用正常上下文提示，并返回 `X-F300-Session-Reset: 1` 让客户端覆盖旧 id。`X-F300-Workspace-Id` 仅对新建会话生效（`meta.cwd`=所选工作区并 attach）；恢复的会话保持原工作区。
+- 选择 API（与 chat 相同的每设备 Bearer）：`GET /shengtan/workspaces` 返回 `{status, default:{title,path}, workspaces:[{id,title,path,sessionCount,isDefault}]}`；`POST /shengtan/workspaces`（JSON `{path,title?}`，≤8 KiB）校验绝对路径/`~/`、`mkdirSync` 并 `workspaceRegistry.create(path,title)`，返回 `{workspace}`；`GET /shengtan/sessions?workspaceId=…` 返回该工作区（省略时取当前「声谈」工作区）最多 50 条会话的 `id/title/createdAt/updatedAt/cwd`（标题来自 `sessionQuery.readTitle`，失败时回退“会话 <shortId>”；不返回消息正文），未知工作区返回 404 `workspace_not_found`。
+- F300 App：`OpenAiClient.chatWithSession` 发送 `X-F300-Session-Id`/`X-F300-Workspace-Id` 并读取 `X-DSH-Session-Id`/`X-F300-Session-Reset`；`AgentSessionStore` 按 Agent 私有保存 session/workspace id；`MainActivity` 在发送时携带已存会话 id、成功后保存返回值、“新建对话”清除当前 Agent 的会话 id（工作区保留）。旧桥不识别这些头时仍可工作（每轮新建并覆盖 id）。原生工作区/会话浏览与选择 UI（Phase C）尚未实现；真实生效需重载 DSH 插件。
+
 ## 限制与运维说明
 
 - **每个请求新 DSH 会话 + 可选有界文本上下文。** 每个请求仍创建全新 DSH 会话且只返回该轮最终文本；不是完整 Chat Completions 实现（不支持流式/`"stream":true` 返回 400、工具/函数调用、多模态片段、`n`/logprobs）。`conversationContext:"last_user"`（默认）只发送最后一条用户消息；`"bounded"` 会在提示前附上最近最多 6 条 user/assistant 文本作为上下文（助手 `a2ui/1` 信封解码为朗读文本；system/developer/tool 消息始终忽略；单条 ≤1500 字符、总长 ≤6000 字符）。这使 F300 在其保存的最近 12 条消息窗口内可进行追问，但 DSH 自身系统提示仍来自 Host（F300 的 `systemPrompt` 不转发）、更早轮次会被截断、提示 token 随历史增长。

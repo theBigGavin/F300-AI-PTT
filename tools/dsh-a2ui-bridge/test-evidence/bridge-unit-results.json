@@ -1,16 +1,16 @@
 {
   "schema": "dsh-shengtan-a2ui-bridge/unit-evidence/1",
-  "testedAt": "2026-12-22T04:08:46.646Z",
+  "testedAt": "2026-12-22T04:32:58.598Z",
   "runtime": "v24.22.3",
   "kind": "in-process mock DSH services (no model calls)",
-  "total": 17,
-  "passed": 17,
+  "total": 20,
+  "passed": 20,
   "failed": 0,
   "results": [
     {
       "name": "real reply with quotes/newlines/Markdown/backslashes/emoji becomes valid compact a2ui/1 JSON; usage is real and converted to OpenAI accounting",
       "ok": true,
-      "elapsedMs": 167,
+      "elapsedMs": 74,
       "detail": {
         "reply": "**声谈** 回复：\n\"第一行\" \\ slash / 🚀  \n第二行 with `code`",
         "usage": {
@@ -23,7 +23,7 @@
     {
       "name": "config provider/model/reasoningEffort/allowHostTools override; text-parts array is joined with newline and only last user turn is sent",
       "ok": true,
-      "elapsedMs": 31,
+      "elapsedMs": 25,
       "detail": {
         "forwardedPrompt": "第一段\nsecond part",
         "route": "override-provider/override-model",
@@ -33,7 +33,7 @@
     {
       "name": "provider turn error returns OpenAI-style error without echoing raw upstream detail, and still disposes handle",
       "ok": true,
-      "elapsedMs": 14,
+      "elapsedMs": 9,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -43,7 +43,7 @@
     {
       "name": "completed turn without non-blank assistant text returns 502 empty_assistant_reply (no fabricated fallback)",
       "ok": true,
-      "elapsedMs": 10,
+      "elapsedMs": 11,
       "detail": {
         "status": 502,
         "code": "empty_assistant_reply"
@@ -52,7 +52,7 @@
     {
       "name": "timeout cancels the real agent activity with hook cause, returns 504, disposes handle, and server stays healthy",
       "ok": true,
-      "elapsedMs": 182,
+      "elapsedMs": 183,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -66,7 +66,7 @@
     {
       "name": "maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session",
       "ok": true,
-      "elapsedMs": 43,
+      "elapsedMs": 26,
       "detail": {
         "first": 200,
         "excessWhileBusy": 429,
@@ -77,9 +77,9 @@
     {
       "name": "dispose with an in-flight request cancels agent, disposes handle, closes listener/socket, releases port, and rejects new health",
       "ok": true,
-      "elapsedMs": 17,
+      "elapsedMs": 13,
       "detail": {
-        "stopElapsedMs": 2,
+        "stopElapsedMs": 1,
         "inFlightOutcome": 503,
         "cancelCause": {
           "kind": "hook",
@@ -91,7 +91,7 @@
     {
       "name": "rejects forged Host and browser Origin before parsing body or creating an agent",
       "ok": true,
-      "elapsedMs": 22,
+      "elapsedMs": 14,
       "detail": {
         "health": 200,
         "loopbackVisitorHost": 200,
@@ -104,7 +104,7 @@
     {
       "name": "optional per-device Bearer token protects chat completions while health stays reachable",
       "ok": true,
-      "elapsedMs": 17,
+      "elapsedMs": 13,
       "detail": {
         "healthWithoutAuth": 200,
         "missingToken": 401,
@@ -116,7 +116,7 @@
     {
       "name": "rejects weak authToken and non-loopback host without explicit allowedHosts",
       "ok": true,
-      "elapsedMs": 1,
+      "elapsedMs": 2,
       "detail": {
         "weakTokenRejected": true,
         "nonLoopbackWithoutAllowedHostsRejected": true
@@ -125,7 +125,7 @@
     {
       "name": "bounded conversation context prepends prior user/assistant text and decodes a2ui speech",
       "ok": true,
-      "elapsedMs": 12,
+      "elapsedMs": 7,
       "detail": {
         "status": 200,
         "historyMessagesIncluded": 4,
@@ -136,7 +136,7 @@
     {
       "name": "pairing invite endpoint returns a dense QR only to the allowed DSH origin and loopback Host",
       "ok": true,
-      "elapsedMs": 95,
+      "elapsedMs": 65,
       "detail": {
         "allowedOrigin": 200,
         "evilOrigin": 403,
@@ -148,7 +148,7 @@
     {
       "name": "pairing invite reports not configured without exposing secrets",
       "ok": true,
-      "elapsedMs": 5,
+      "elapsedMs": 6,
       "detail": {
         "status": 503,
         "code": "pairing_not_configured",
@@ -158,7 +158,7 @@
     {
       "name": "pairing setup route writes credentials 0600-equivalent and generated apiToken bootstraps Bearer",
       "ok": true,
-      "elapsedMs": 133,
+      "elapsedMs": 95,
       "detail": {
         "setupAuth": "required",
         "evilOrigin": 403,
@@ -170,7 +170,7 @@
     {
       "name": "pairing setup seeds authToken once and rotateApiToken revokes old Bearer clients",
       "ok": true,
-      "elapsedMs": 154,
+      "elapsedMs": 121,
       "detail": {
         "seededOldToken": true,
         "oldTokenAfterRotate": 401,
@@ -181,7 +181,7 @@
     {
       "name": "managed frpc writes a generated config from pairing credentials and skips a missing binary safely",
       "ok": true,
-      "elapsedMs": 33,
+      "elapsedMs": 28,
       "detail": {
         "configGenerated": true,
         "missingBinarySkipped": true,
@@ -191,11 +191,43 @@
     {
       "name": "voice sessions run in the explicit workspace cwd, register/attach there, and expose it in /health",
       "ok": true,
-      "elapsedMs": 15,
+      "elapsedMs": 12,
       "detail": {
         "workspaceCwd": true,
         "attached": true,
         "healthWorkspace": true
+      }
+    },
+    {
+      "name": "X-F300-Session-Id resumes the stored DSH session, sends only the new user text and reports only this turn usage",
+      "ok": true,
+      "elapsedMs": 5,
+      "detail": {
+        "resumed": true,
+        "sessionSame": true,
+        "promptIsNewUserOnly": true,
+        "usageCurrentTurnOnly": true
+      }
+    },
+    {
+      "name": "failed resume falls back to a fresh session with bounded history and X-F300-Session-Reset",
+      "ok": true,
+      "elapsedMs": 13,
+      "detail": {
+        "fallbackCreated": true,
+        "boundedPrompt": true,
+        "resetHeader": true
+      }
+    },
+    {
+      "name": "workspace/session APIs list and create workspaces, list titles, and X-F300-Workspace-Id routes new sessions to the chosen workspace",
+      "ok": true,
+      "elapsedMs": 22,
+      "detail": {
+        "workspacesListed": true,
+        "workspaceCreated": true,
+        "sessionsTitled": true,
+        "chosenWorkspaceCwd": true
       }
     }
   ]

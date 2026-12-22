@@ -104,6 +104,20 @@ function shortSessionId(sessionId) {
   return stripped.slice(0, 8) || sessionId.slice(0, 8);
 }
 
+/** Accept only DSH-shaped session ids supplied by clients; anything else is treated as absent. */
+function normalizeSessionId(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^session-[0-9a-fA-F-]{8,80}$/.test(trimmed) ? trimmed : '';
+}
+
+/** Accept only registry-shaped workspace ids supplied by clients. */
+function normalizeWorkspaceId(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9_-]{1,80}$/.test(trimmed) ? trimmed : '';
+}
+
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
@@ -730,15 +744,69 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
-  async function prepareWorkspace() {
+  function sessionQueryService() {
+    try {
+      const viaGet = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : undefined;
+      if (viaGet) return viaGet;
+    } catch { /* optional service */ }
+    try {
+      return ctx.sessionQuery;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function sameWorkspacePath(a, b) {
+    try {
+      const left = resolve(a);
+      const right = resolve(b);
+      return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+    } catch {
+      return false;
+    }
+  }
+
+  function workspaceSummary(workspace, defaultPath) {
+    return {
+      id: workspace.id,
+      title: workspace.title,
+      path: workspace.path,
+      sessionCount: Array.isArray(workspace.sessionIds) ? workspace.sessionIds.length : 0,
+      isDefault: sameWorkspacePath(workspace.path, defaultPath),
+    };
+  }
+
+  async function prepareWorkspace(workspaceId = '') {
     const settings = workspaceConfig();
+    const registry = workspaceRegistryService();
+    if (workspaceId !== '') {
+      // Explicit workspace selection from the client (new sessions only; resumed sessions keep
+      // the workspace recorded in their immutable header/cwd and existing attachment).
+      if (!registry || typeof registry.get !== 'function') {
+        throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用，无法切换到所选工作区。', 'server_error');
+      }
+      const chosen = registry.get(workspaceId);
+      if (!chosen) throw new BridgeError(404, 'workspace_not_found', '指定的工作区不存在或已被删除。', 'not_found_error');
+      if (!chosen.path || typeof chosen.path !== 'string') {
+        throw new BridgeError(503, 'workspace_unavailable', '所选工作区没有可用目录。', 'server_error');
+      }
+      try {
+        mkdirSync(chosen.path, { recursive: true });
+      } catch (error) {
+        logWarn(`selected workspace directory unavailable code=${safeErrorCode(error)}`);
+        throw new BridgeError(503, 'workspace_unavailable', `所选工作区目录不可用：${chosen.path}`, 'server_error');
+      }
+      if (typeof chosen.attachSession === 'function') {
+        return { id: chosen.id, path: chosen.path, title: chosen.title, workspace: chosen };
+      }
+      return { id: chosen.id ?? null, path: chosen.path, title: chosen.title ?? settings.title, workspace: null };
+    }
     try {
       mkdirSync(settings.path, { recursive: true });
     } catch (error) {
       logWarn(`workspace directory unavailable code=${safeErrorCode(error)}`);
       throw new BridgeError(503, 'workspace_unavailable', `声谈工作区目录不可用：${settings.path}`, 'server_error');
     }
-    const registry = workspaceRegistryService();
     if (registry && typeof registry.create === 'function') {
       try {
         const workspace = await registry.create(settings.path, settings.title);
@@ -751,6 +819,132 @@ export async function apply(ctx, rawConfig) {
       }
     }
     return { id: null, path: resolve(settings.path), title: settings.title, workspace: null };
+  }
+
+  /**
+   * GET /shengtan/workspaces — list DSH workspaces for the F300 selection UI.
+   * POST /shengtan/workspaces — create/reuse a workspace for an existing or new directory.
+   * Both require the per-device Bearer credential (same as chat completions).
+   */
+  async function handleWorkspacesRequest(req, res) {
+    if (req.method === 'GET') {
+      const registry = workspaceRegistryService();
+      if (!registry || typeof registry.list !== 'function') {
+        throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用。', 'server_error');
+      }
+      const settings = workspaceConfig();
+      const workspaces = registry.list().map((workspace) => workspaceSummary(workspace, settings.path));
+      sendJson(res, 200, {
+        status: 'ok',
+        default: { title: settings.title, path: settings.path },
+        workspaces,
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    if (req.method === 'POST') {
+      const registry = workspaceRegistryService();
+      if (!registry || typeof registry.create !== 'function') {
+        throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用。', 'server_error');
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      if (!isRecord(body)) throw new BridgeError(400, 'invalid_request', 'Request body must be a JSON object.', 'invalid_request_error');
+      let workspacePath;
+      try {
+        workspacePath = expandWorkspacePath(typeof body.path === 'string' ? body.path : '', 'workspacePath');
+      } catch {
+        throw new BridgeError(400, 'invalid_request', '工作区目录必须是绝对路径或以 ~/ 开头。', 'invalid_request_error');
+      }
+      if (workspacePath === '') {
+        throw new BridgeError(400, 'invalid_request', '请提供工作区目录 path。', 'invalid_request_error');
+      }
+      let title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (title === '') title = workspacePath.split(/[\\/]/).filter(Boolean).pop() || '声谈';
+      if (title.length > 64) throw new BridgeError(400, 'invalid_request', '工作区名称最多 64 个字符。', 'invalid_request_error');
+      try {
+        mkdirSync(workspacePath, { recursive: true });
+      } catch (error) {
+        logWarn(`workspace creation directory unavailable code=${safeErrorCode(error)}`);
+        throw new BridgeError(503, 'workspace_unavailable', `无法创建或访问工作区目录：${workspacePath}`, 'server_error');
+      }
+      let workspace;
+      try {
+        workspace = await registry.create(workspacePath, title);
+      } catch (error) {
+        logWarn(`workspace create rejected code=${safeErrorCode(error)}`);
+        throw new BridgeError(400, 'workspace_invalid', '工作区目录无效或无法登记；请确认它是已存在/可创建的目录。', 'invalid_request_error');
+      }
+      if (!workspace || typeof workspace.id !== 'string') {
+        throw new BridgeError(503, 'workspace_unavailable', 'DSH 未返回有效的工作区。', 'server_error');
+      }
+      logInfo(`workspace created/reused id=${workspace.id} sessions=${Array.isArray(workspace.sessionIds) ? workspace.sessionIds.length : 0}`);
+      sendJson(res, 200, { status: 'ok', workspace: workspaceSummary(workspace, workspaceConfig().path) }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET or POST for /shengtan/workspaces.', 'invalid_request_error')), { Allow: 'GET, POST' });
+  }
+
+  /**
+   * GET /shengtan/sessions?workspaceId=… — sessions attached to a workspace (default: the
+   * configured 声谈 workspace). Titles come from DSH's log-backed title fold; createdAt/updatedAt
+   * are best-effort metadata. Returns at most 50 newest entries; never returns message bodies.
+   */
+  async function handleSessionsRequest(req, res, url) {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
+      return;
+    }
+    const registry = workspaceRegistryService();
+    if (!registry || typeof registry.list !== 'function') {
+      throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用。', 'server_error');
+    }
+    const settings = workspaceConfig();
+    const requested = normalizeWorkspaceId(url.searchParams.get('workspaceId') || '');
+    let workspace = null;
+    if (requested !== '') {
+      workspace = typeof registry.get === 'function' ? registry.get(requested) : undefined;
+      if (!workspace) throw new BridgeError(404, 'workspace_not_found', '指定的工作区不存在或已被删除。', 'not_found_error');
+    } else {
+      workspace = registry.list().find((candidate) => sameWorkspacePath(candidate.path, settings.path)) ?? null;
+    }
+    if (!workspace) {
+      sendJson(res, 200, { status: 'ok', workspace: null, sessions: [] }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    const headers = typeof workspace.getSessionHeaders === 'function' ? workspace.getSessionHeaders() : [];
+    const byId = new Map();
+    for (const header of Array.isArray(headers) ? headers : []) {
+      if (isRecord(header) && typeof header.id === 'string') byId.set(header.id, header);
+    }
+    const query = sessionQueryService();
+    const ids = (Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []).slice(0, 50);
+    const sessions = await Promise.all(ids.map(async (id) => {
+      let title = '';
+      let updatedAt = 0;
+      if (query && typeof query.readTitle === 'function') {
+        try {
+          const snapshot = await query.readTitle(id);
+          if (isRecord(snapshot) && typeof snapshot.title === 'string') {
+            title = snapshot.title;
+            updatedAt = Number(snapshot.updatedAt) || 0;
+          }
+        } catch { /* title is best-effort metadata */ }
+      }
+      const header = byId.get(id);
+      const createdAt = header && Number.isFinite(Number(header.createdAt)) ? Number(header.createdAt) : 0;
+      return {
+        id,
+        title: title || `会话 ${shortSessionId(id)}`,
+        createdAt,
+        updatedAt: updatedAt || createdAt,
+        cwd: header && typeof header.cwd === 'string' ? header.cwd : workspace.path,
+      };
+    }));
+    sessions.sort((left, right) => (right.updatedAt || right.createdAt) - (left.updatedAt || left.createdAt));
+    sendJson(res, 200, {
+      status: 'ok',
+      workspace: workspaceSummary(workspace, settings.path),
+      sessions,
+    }, { 'Cache-Control': 'no-store' });
   }
 
   function sessionHeaders(sessionId) {
@@ -1202,50 +1396,84 @@ async function servePairingSetupRoute(req, res) {
   }
 }
 
-async function runCompletion(prompt, entry, res) {
+async function runCompletion(prompt, entry, res, options = {}) {
     const { selection } = resolveSelection();
-    const sessionId = `session-${randomUUID()}`;
+    const freshSessionId = `session-${randomUUID()}`;
+    const requestedSessionId = normalizeSessionId(options.requestedSessionId);
+    const workspaceId = normalizeWorkspaceId(options.workspaceId);
     const aborter = entry.aborter;
     let timer;
-    let workspace;
+    let resumed = false;
 
     try {
-      try {
-        workspace = await prepareWorkspace();
-      } catch (error) {
-        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
-        throw error;
-      }
       let handle;
-      try {
-        const createOptions = {
-          sessionId,
-          meta: { cwd: workspace.path },
-          agentOptions: { ...selection },
-          signal: aborter.signal,
-        };
-        if (!config.allowHostTools) {
-          // Voice turns are plain conversation by default. A scoped, documented
-          // ToolRestriction removes every inherited Host tool from this Agent
-          // only; it does not change other sessions or the global registry.
-          createOptions.setup = (agentCtx) => {
-            agentCtx.tools.restrict({ allow: [] });
+      // Voice turns are plain conversation by default. A scoped, documented ToolRestriction
+      // removes every inherited Host tool from this Agent only; it does not change other
+      // sessions or the global registry.
+      const restrictTools = config.allowHostTools ? undefined : (agentCtx) => {
+        agentCtx.tools.restrict({ allow: [] });
+      };
+      // Sticky F300 conversation -> one DSH session: resume the existing session and send only
+      // the new user message (DSH already owns the prior turns). If resume fails (deleted/corrupt
+      // session, older runtime), fall back to a fresh session using the bounded prompt and tell
+      // the client to replace its stored session id.
+      if (requestedSessionId !== '' && typeof ctx.agents.resume === 'function') {
+        try {
+          const resumeOptions = {
+            resumeSessionId: requestedSessionId,
+            agentOptions: { ...selection },
+            signal: aborter.signal,
           };
+          if (restrictTools !== undefined) resumeOptions.setup = restrictTools;
+          handle = await ctx.agents.resume(resumeOptions);
+          resumed = true;
+          logInfo(`session resumed id=${handle.agent.id}`);
+        } catch (error) {
+          if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+          logWarn(`session resume failed requested=${requestedSessionId} (${safeErrorCode(error)}); starting a new session`);
         }
-        handle = await ctx.agents.create(createOptions);
-      } catch (error) {
-        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
-        logWarn(`agent creation failed (${safeErrorCode(error)})`);
-        throw new BridgeError(503, 'runtime_unavailable', 'DSH could not start an agent session.', 'server_error');
+      }
+      if (!resumed) {
+        let workspace;
+        try {
+          workspace = await prepareWorkspace(workspaceId);
+        } catch (error) {
+          if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+          throw error;
+        }
+        try {
+          const createOptions = {
+            sessionId: freshSessionId,
+            meta: { cwd: workspace.path },
+            agentOptions: { ...selection },
+            signal: aborter.signal,
+          };
+          if (restrictTools !== undefined) createOptions.setup = restrictTools;
+          handle = await ctx.agents.create(createOptions);
+        } catch (error) {
+          if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+          logWarn(`agent creation failed (${safeErrorCode(error)})`);
+          throw new BridgeError(503, 'runtime_unavailable', 'DSH could not start an agent session.', 'server_error');
+        }
+        if (workspace.workspace && typeof workspace.workspace.attachSession === 'function') {
+          try {
+            await workspace.workspace.attachSession(handle.agent.id);
+          } catch (error) {
+            logWarn(`workspace attach failed session=${handle.agent.id} (${safeErrorCode(error)})`);
+          }
+        }
       }
       entry.handle = handle;
       entry.agent = handle.agent;
       entry.sessionId = handle.agent.id;
-      if (workspace.workspace && typeof workspace.workspace.attachSession === 'function') {
+      entry.resumed = resumed;
+      let baselineEvents = 0;
+      if (resumed) {
         try {
-          await workspace.workspace.attachSession(handle.agent.id);
-        } catch (error) {
-          logWarn(`workspace attach failed session=${handle.agent.id} (${safeErrorCode(error)})`);
+          const prior = await handle.agent.session.readEvents();
+          baselineEvents = Array.isArray(prior) ? prior.length : 0;
+        } catch {
+          baselineEvents = 0;
         }
       }
 
@@ -1260,7 +1488,9 @@ async function runCompletion(prompt, entry, res) {
       const userMessage = {
         id: randomUUID(),
         role: 'user',
-        content: [{ type: 'text', text: prompt }],
+        // A resumed DSH session already owns its prior turns, so submit only the new user text.
+        // A fresh/fallback session receives the configured context prompt (bounded or last_user).
+        content: [{ type: 'text', text: resumed ? (options.resumePrompt ?? prompt) : prompt }],
         source: { kind: 'user' },
       };
       try {
@@ -1293,13 +1523,17 @@ async function runCompletion(prompt, entry, res) {
       }
       if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
 
-      const result = analyzeEvents(events);
+      const activeSessionId = entry.sessionId;
+      // For a resumed session readEvents() includes the whole persisted history. Only the events
+      // committed for this turn may contribute reply text, terminal reason or usage accounting.
+      const currentEvents = baselineEvents > 0 && Array.isArray(events) ? events.slice(baselineEvents) : events;
+      const result = analyzeEvents(currentEvents);
       const reason = result.terminalReason;
       if (!isRecord(reason) || typeof reason.kind !== 'string') {
         throw new BridgeError(502, 'missing_turn_end', 'The DSH session ended without a terminal turn outcome.', 'upstream_error');
       }
       if (reason.kind === 'error') {
-        logWarn(`model request failed session=${sessionId} (${isRecord(reason.error) ? String(reason.error.code ?? 'unknown') : 'unknown'})`);
+        logWarn(`model request failed session=${activeSessionId} (${isRecord(reason.error) ? String(reason.error.code ?? 'unknown') : 'unknown'})`);
         throw upstreamFailure(reason.error);
       }
       if (reason.kind !== 'completed' && reason.kind !== 'max-tokens') {
@@ -1319,7 +1553,7 @@ async function runCompletion(prompt, entry, res) {
       const envelope = buildA2uiEnvelope(result.text, {
         provider: actualProvider,
         model: actualModel,
-        sessionId,
+        sessionId: activeSessionId,
       });
       const response = {
         id: `chatcmpl-${randomUUID()}`,
@@ -1333,9 +1567,10 @@ async function runCompletion(prompt, entry, res) {
         }],
         ...(result.usage === undefined ? {} : { usage: result.usage }),
       };
-      const sent = sendJson(res, 200, response, sessionHeaders(sessionId));
-      logInfo(`completed session=${sessionId} model=${actualProvider}/${actualModel} sent=${sent}`);
-      return { status: 200, sessionId };
+      const resetHeader = requestedSessionId !== '' && !resumed ? { 'X-F300-Session-Reset': '1' } : {};
+      const sent = sendJson(res, 200, response, { ...sessionHeaders(activeSessionId), ...resetHeader });
+      logInfo(`completed session=${activeSessionId} resumed=${resumed} model=${actualProvider}/${actualModel} sent=${sent}`);
+      return { status: 200, sessionId: activeSessionId };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
@@ -1354,7 +1589,10 @@ async function runCompletion(prompt, entry, res) {
         if (error instanceof BridgeError && error.status === 413) req.resume();
         throw error;
       }
-      const prompt = extractPrompt(body, config.conversationContext);
+      const requestedSessionId = normalizeSessionId(req.headers['x-f300-session-id']);
+      const workspaceId = normalizeWorkspaceId(req.headers['x-f300-workspace-id']);
+      const lastUserPrompt = extractPrompt(body, 'last_user');
+      const freshPrompt = config.conversationContext === 'last_user' ? lastUserPrompt : extractPrompt(body, config.conversationContext);
       if (closing) {
         throw new BridgeError(503, 'bridge_stopping', 'The DSH A2UI bridge is stopping.', 'server_error');
       }
@@ -1389,7 +1627,11 @@ async function runCompletion(prompt, entry, res) {
       };
       res.once('close', onClose);
 
-      await runCompletion(prompt, entry, res);
+      await runCompletion(freshPrompt, entry, res, {
+        requestedSessionId,
+        workspaceId,
+        resumePrompt: lastUserPrompt,
+      });
     } catch (error) {
       if (entry !== undefined && entry.abortKind !== null) {
         const mapped = abortKindToError(entry.abortKind);
@@ -1426,8 +1668,10 @@ async function runCompletion(prompt, entry, res) {
     try {
       guardRequest(req);
       let pathname;
+      let requestUrl;
       try {
-        pathname = new URL(req.url ?? '/', 'http://a2ui-bridge.invalid').pathname;
+        requestUrl = new URL(req.url ?? '/', 'http://a2ui-bridge.invalid');
+        pathname = requestUrl.pathname;
       } catch {
         sendJson(res, 400, openAIError(invalidRequest('invalid_url', 'The request URL is not valid.')));
         return;
@@ -1473,6 +1717,16 @@ async function runCompletion(prompt, entry, res) {
       }
       if (pathname === '/pairing/invite') {
         handlePairingInvite(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/workspaces') {
+        requireBearer(req);
+        await handleWorkspacesRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/sessions') {
+        requireBearer(req);
+        await handleSessionsRequest(req, res, requestUrl);
         return;
       }
       if (pathname === '/v1/chat/completions') {

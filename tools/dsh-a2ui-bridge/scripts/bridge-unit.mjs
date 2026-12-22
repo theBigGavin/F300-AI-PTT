@@ -37,11 +37,13 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null }) {
-  const state = { effects: [], logs: [], creations: [], disposedSessions: [], cancelled: [], routes: new Map() };
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null }) {
+  const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map() };
   const ctx = {
     get(name) {
-      return name === 'workspaceRegistry' ? workspaceRegistry : undefined;
+      if (name === 'workspaceRegistry') return workspaceRegistry;
+      if (name === 'sessionQuery') return sessionQuery;
+      return undefined;
     },
     logger: {
       info: (message) => state.logs.push(`info ${message}`),
@@ -58,6 +60,12 @@ function makeHarness({ createAgent, webServer = false, selection = { provider: '
         state.creations.push(options);
         return createAgent(options, state);
       },
+      ...(resumeAgent === null ? {} : {
+        async resume(options) {
+          state.resumes.push(options);
+          return resumeAgent(options, state);
+        },
+      }),
     },
   };
   if (webServer) {
@@ -979,6 +987,224 @@ await test('voice sessions run in the explicit workspace cwd, register/attach th
     await rm(dir, { recursive: true, force: true });
   }
   return { workspaceCwd: true, attached: true, healthWorkspace: true };
+});
+
+await test('X-F300-Session-Id resumes the stored DSH session, sends only the new user text and reports only this turn usage', async () => {
+  const storedId = 'session-11111111-2222-3333-4444-555555555555';
+  const captured = {};
+  const prior = [
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', source: { kind: 'model', provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '旧回答' }] }, usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 } } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+  ];
+  let events = prior.slice();
+  const bridge = await startBridge({
+    createAgent() { throw new Error('resume success must not create a new session'); },
+    resumeAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.resumeSessionId,
+          followup(message) {
+            captured.message = message;
+            events = [
+              ...events,
+              { type: 'assistant/message', seq: 10, data: { message: { role: 'assistant', source: { kind: 'model', provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '新的回答' }] }, usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 } } },
+              { type: 'turn/end', seq: 11, data: { turn: 2, reason: { kind: 'completed' } } },
+            ];
+            idle.resolve();
+          },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return events; } },
+        },
+        async dispose() { state.disposedSessions.push(options.resumeSessionId); },
+      };
+    },
+  });
+  try {
+    const response = await postChat(bridge.url, {
+      model: 'dsh-a2ui',
+      messages: [
+        { role: 'user', content: '旧问题' },
+        { role: 'assistant', content: '旧回答' },
+        { role: 'user', content: '  新问题  ' },
+      ],
+    }, { headers: { 'X-F300-Session-Id': storedId } });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get('x-dsh-session-id'), storedId);
+    assert.equal(response.headers.get('x-dsh-protocol'), 'a2ui/1');
+    assert.equal(response.headers.get('x-f300-session-reset'), null);
+    assert.equal(bridge.state.creations.length, 0, 'resume must not create a fresh session');
+    assert.equal(bridge.state.resumes.length, 1);
+    assert.equal(bridge.state.resumes[0].resumeSessionId, storedId);
+    assert.deepEqual(bridge.state.resumes[0].agentOptions, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.equal(captured.message.content[0].text, '新问题', 'resumed turn must receive only the new user text');
+    const content = response.json.choices[0].message.content;
+    assert.ok(content.includes('新的回答'), content);
+    assert.deepEqual(response.json.usage, {
+      prompt_tokens: 5,
+      completion_tokens: 3,
+      total_tokens: 8,
+      prompt_tokens_details: { cached_tokens: 0 },
+    }, 'usage must exclude prior turns already committed to the resumed session');
+    await waitFor(() => bridge.state.disposedSessions.includes(storedId), 'resumed handle disposal');
+  } finally {
+    await bridge.stop();
+  }
+  return { resumed: true, sessionSame: true, promptIsNewUserOnly: true, usageCurrentTurnOnly: true };
+});
+
+await test('failed resume falls back to a fresh session with bounded history and X-F300-Session-Reset', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-resume-fallback-'));
+  const workspaceDir = path.join(dir, 'ws');
+  let freshPrompt = '';
+  let createdOptions;
+  const bridge = await startBridge({
+    config: { workspacePath: workspaceDir, conversationContext: 'bounded', pairingConfigPath: path.join(dir, 'none.json') },
+    resumeAgent() { throw new Error('session no longer exists'); },
+    createAgent(options, state) {
+      createdOptions = options;
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup(message) { freshPrompt = message.content[0].text; idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [{ type: 'turn/start', seq: 1, data: { turn: 1 } }, { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', source: { kind: 'model', provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '回退回答' }] } } }, { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } }]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const oldId = 'session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const response = await postChat(bridge.url, {
+      model: 'dsh-a2ui',
+      messages: [{ role: 'user', content: '旧问题' }, { role: 'assistant', content: '旧回答' }, { role: 'user', content: '新问题' }],
+    }, { headers: { 'X-F300-Session-Id': oldId } });
+    assert.equal(response.status, 200, response.text);
+    const newId = response.headers.get('x-dsh-session-id');
+    assert.match(newId, /^session-[0-9a-f-]{36}$/);
+    assert.notEqual(newId, oldId);
+    assert.equal(response.headers.get('x-f300-session-reset'), '1');
+    assert.equal(bridge.state.resumes.length, 1);
+    assert.equal(bridge.state.resumes[0].resumeSessionId, oldId);
+    assert.equal(bridge.state.creations.length, 1);
+    assert.equal(createdOptions.sessionId, newId);
+    assert.equal(createdOptions.meta.cwd, workspaceDir);
+    assert.ok(freshPrompt.includes('旧问题') && freshPrompt.includes('旧回答') && freshPrompt.includes('新问题'), freshPrompt);
+    assert.ok(!freshPrompt.includes('[]'), freshPrompt);
+    assert.ok(response.json.choices[0].message.content.includes('回退回答'));
+    assert.ok(bridge.state.logs.some((line) => line.includes('session resume failed requested=')));
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { fallbackCreated: true, boundedPrompt: true, resetHeader: true };
+});
+
+await test('workspace/session APIs list and create workspaces, list titles, and X-F300-Workspace-Id routes new sessions to the chosen workspace', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-workspace-api-'));
+  const defDir = path.join(dir, 'default-ws');
+  const workDir = path.join(dir, 'work-ws');
+  const newDir = path.join(dir, 'learn-ws');
+  const token = 'w'.repeat(32);
+  const attachCalls = [];
+  const makeWorkspace = (id, title, workspacePath, sessionIds = [], headers = []) => {
+    const ws = { id, title, path: workspacePath, sessionIds: [...sessionIds], getSessionHeaders: () => headers };
+    ws.attachSession = async (sessionId) => { attachCalls.push(`${title}:${sessionId}`); ws.sessionIds.unshift(sessionId); };
+    return ws;
+  };
+  const oldSessionId = 'session-00000000-0000-0000-0000-000000000001';
+  const defaultWs = makeWorkspace('ws-default', '声谈', defDir, [oldSessionId], [{ id: oldSessionId, createdAt: 1700000000000, cwd: defDir }]);
+  const workWs = makeWorkspace('ws-work', '项目', workDir);
+  const workspaces = [defaultWs, workWs];
+  const registry = {
+    list: () => workspaces.slice(),
+    get: (id) => workspaces.find((ws) => ws.id === id),
+    async create(workspacePath, title) {
+      const existing = workspaces.find((ws) => ws.path === workspacePath);
+      if (existing) return existing;
+      const ws = makeWorkspace(`ws-created-${workspaces.length}`, title, workspacePath);
+      workspaces.push(ws);
+      return ws;
+    },
+  };
+  const sessionQuery = {
+    async readTitle(sessionId) {
+      return sessionId === oldSessionId ? { title: '旧会话标题', updatedAt: 1700000005000 } : undefined;
+    },
+  };
+  let createdOptions;
+  const bridge = await startBridge({
+    workspaceRegistry: registry,
+    sessionQuery,
+    config: { workspacePath: defDir, authToken: token, pairingConfigPath: path.join(dir, 'none.json') },
+    createAgent(options, state) {
+      createdOptions = options;
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return [{ type: 'turn/start', seq: 1, data: { turn: 1 } }, { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', source: { kind: 'model', provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '工作区选择回答' }] } } }, { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } }]; } },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const unauth = await fetch(`${bridge.url}/shengtan/workspaces`);
+    assert.equal(unauth.status, 401);
+    const listed = await (await fetch(`${bridge.url}/shengtan/workspaces`, { headers: auth })).json();
+    assert.equal(listed.status, 'ok');
+    assert.equal(listed.workspaces.length, 2);
+    assert.equal(listed.workspaces.find((ws) => ws.id === 'ws-default').isDefault, true);
+    assert.equal(listed.workspaces.find((ws) => ws.id === 'ws-default').sessionCount, 1);
+    assert.equal(listed.workspaces.find((ws) => ws.id === 'ws-work').isDefault, false);
+
+    const createdResponse = await fetch(`${bridge.url}/shengtan/workspaces`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: newDir, title: '学习' }),
+    });
+    const created = await createdResponse.json();
+    assert.equal(createdResponse.status, 200, JSON.stringify(created));
+    assert.equal(created.workspace.title, '学习');
+    assert.equal(created.workspace.path, newDir);
+    assert.ok(existsSync(newDir), 'workspace directory must be created');
+
+    const sessionsResponse = await fetch(`${bridge.url}/shengtan/sessions?workspaceId=ws-default`, { headers: auth });
+    const sessions = await sessionsResponse.json();
+    assert.equal(sessionsResponse.status, 200, JSON.stringify(sessions));
+    assert.equal(sessions.workspace.id, 'ws-default');
+    assert.equal(sessions.sessions.length, 1);
+    assert.equal(sessions.sessions[0].id, oldSessionId);
+    assert.equal(sessions.sessions[0].title, '旧会话标题');
+    assert.equal(sessions.sessions[0].updatedAt, 1700000005000);
+    assert.equal(sessions.sessions[0].createdAt, 1700000000000);
+
+    const missing = await fetch(`${bridge.url}/shengtan/sessions?workspaceId=ws-missing`, { headers: auth });
+    assert.equal(missing.status, 404);
+
+    const chat = await postChat(bridge.url, { model: 'dsh-a2ui', messages: [{ role: 'user', content: '在新工作区提问' }] }, { headers: { ...auth, 'X-F300-Workspace-Id': 'ws-work' } });
+    assert.equal(chat.status, 200, chat.text);
+    const newSessionId = chat.headers.get('x-dsh-session-id');
+    assert.equal(createdOptions.meta.cwd, workDir, 'chosen workspace path must become the session cwd');
+    assert.deepEqual(attachCalls, [`项目:${newSessionId}`], 'session must attach to the chosen workspace');
+    assert.equal(workWs.sessionIds[0], newSessionId);
+    assert.equal(defaultWs.sessionIds.length, 1, 'default workspace must not receive the chosen-workspace session');
+    assert.match(chat.headers.get('x-dsh-protocol'), /^a2ui\/1$/);
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { workspacesListed: true, workspaceCreated: true, sessionsTitled: true, chosenWorkspaceCwd: true };
 });
 
 // ---------------------------------------------------------------------------

@@ -75,3 +75,10 @@
 - 不把 `~/.dsh/profiles/desktop` 当默认工作区，也不静默回退到它；默认是 `~/Documents/声谈`，可在配对设置/插件配置中改。
 - 不在 F300 本地伪造/重写 DSH 会话历史；DSH 会话存储仍是唯一事实来源，F300 只做选择/只读展示。
 - 不修改 DSH profile 的 `package.json`/`cordis.patch.yml`；桥接仍是已安装的本地 bundle（junction），DSH 重载后生效。
+
+## 6. Round 60 进展（Phase B 后端 + 自动会话续聊已完成；UI 待做）
+
+- **桥接（已实现，20/20 bridge-unit）**：`X-F300-Session-Id` → `ctx.agents.resume`，只发送新用户文本；按 followup 前的基线切分事件，usage/终态只统计本轮；恢复失败回退新会话（正常上下文提示）并返回 `X-F300-Session-Reset: 1`。`X-F300-Workspace-Id` 让新会话在所选工作区创建并 attach；`GET/POST /shengtan/workspaces`、`GET /shengtan/sessions?workspaceId=` 提供工作区列表/创建与会话列表（标题来自 `sessionQuery.readTitle`，最多 50 条，不含正文）。均要求每设备 Bearer。
+- **F300 App（已实现，JVM 41 suites / 176 tests）**：`OpenAiClient.chatWithSession` 发送 `X-F300-Session-Id`/`X-F300-Workspace-Id`、读取 `X-DSH-Session-Id`/`X-F300-Session-Reset`；`AgentSessionStore` 按 Agent 保存 session/workspace id；`MainActivity` 发送时带已存 session id、成功后保存返回 id、“新建对话”只清当前 Agent 的 session（保留工作区）。**效果**：同一 F300 对话的后续语音轮次会恢复同一个 DSH 会话（不再每轮新建），在 DSH 工作区里表现为一条连续会话；新建对话产生新 DSH 会话。
+- **尚未实现（下一轮重点 Phase C）**：F300 原生「工作区与会话」页面（工作区列表/切换/新建；会话列表/选择/新建/恢复；只读历史回放——需新增会话消息 API）；主界面显示当前工作区/会话。桥接与 App 的自动续聊路径需在 DSH 重载插件后做真实语音 E2E。
+- **兼容**：未重载的旧桥忽略新请求头，App 仍能工作（每轮新建并覆盖 id）；新 API 在旧进程返回 404。

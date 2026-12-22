@@ -32,6 +32,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private lateinit var runtime: TeAgentRuntime
     private val a2uiStore = A2uiStore()
     private lateinit var store: ConversationStore
+    private lateinit var sessionStore: AgentSessionStore
     private lateinit var config: AppConfig
     private val recorder = PttRecorder()
     private val player = SpeechPlayer()
@@ -114,6 +115,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         VoiceResidentService.mainActivityAlive = true
         VoiceResidentService.sync(this)
         store = ConversationStore(this)
+        sessionStore = AgentSessionStore(this)
         config = AppConfig.load(this)
         AgentLinkTracker.syncConfig(config)
         runtime = TeAgentRuntime.shared(applicationContext)
@@ -353,6 +355,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         sending = false
         screen.setSending(false)
         if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
+        runtime.current()?.let { sessionStore.clearSession(it.agentId) }
         store.clear()
         a2uiStore.removeAll()
         screen.clearThread()
@@ -681,7 +684,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                         baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken, model = agent.defaultModel.ifBlank { "dsh-a2ui" },
                         testMode = false, loadError = null,
                     )
-                    aiClient.chat(agentConfig, history, text)
+                    val storedSession = sessionStore.sessionId(agent.agentId)
+                    val storedWorkspace = sessionStore.workspaceId(agent.agentId)
+                    val result = aiClient.chatWithSession(
+                        agentConfig, history, text,
+                        sessionId = storedSession,
+                        workspaceId = if (storedSession.isBlank()) storedWorkspace else "",
+                    )
+                    if (result.sessionId.isNotBlank()) sessionStore.saveSession(agent.agentId, result.sessionId)
+                    result.reply
                 } else {
                     aiClient.chat(config, history, text)
                 }

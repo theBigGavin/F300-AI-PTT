@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit
  * an in-flight turn can be really cancelled (closing the socket and unblocking the reader);
  * HttpURLConnection.disconnect() alone does not reliably interrupt a blocked read.
  */
+data class ChatResult(val reply: String, val sessionId: String = "", val sessionReset: Boolean = false)
+
 class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     @Volatile private var activeCall: Call? = null
 
@@ -33,9 +35,23 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         try { call?.cancel() } catch (_: Throwable) {}
     }
 
-    fun chat(config: AppConfig, history: List<ChatMessage>, userText: String): String {
+    fun chat(config: AppConfig, history: List<ChatMessage>, userText: String): String =
+        chatWithSession(config, history, userText).reply
+
+    /**
+     * Same OpenAI-compatible call, with optional sticky DSH session/workspace selection headers.
+     * The server returns its actual session id in X-DSH-Session-Id and sets X-F300-Session-Reset: 1
+     * when a requested session could not be resumed and a fresh one was created instead.
+     */
+    fun chatWithSession(
+        config: AppConfig,
+        history: List<ChatMessage>,
+        userText: String,
+        sessionId: String = "",
+        workspaceId: String = "",
+    ): ChatResult {
         if (config.testMode) {
-            return "本机测试回复，不是 AI 内容。离线识别和播报流程已走到这里。你刚才说的是：$userText"
+            return ChatResult("本机测试回复，不是 AI 内容。离线识别和播报流程已走到这里。你刚才说的是：$userText")
         }
         if (!config.isAiConfigured) {
             throw IOException("尚未配置 AI 接口。请通过 config.json 设置接口地址、密钥和模型。")
@@ -58,11 +74,13 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
             })
             .toString()
 
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(endpoint)
             .header("Authorization", "Bearer ${config.apiKey}")
             .post(body.toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
-            .build()
+        if (sessionId.isNotBlank()) builder.header("X-F300-Session-Id", sessionId.trim())
+        if (workspaceId.isNotBlank()) builder.header("X-F300-Workspace-Id", workspaceId.trim())
+        val request = builder.build()
         val call = client.newCall(request)
         activeCall = call
         try {
@@ -75,7 +93,11 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
                     } catch (_: Exception) { "" }
                     throw IOException("AI 接口返回 HTTP $code${if (detail.isBlank()) "" else "：$detail"}")
                 }
-                return parseResponse(responseText)
+                return ChatResult(
+                    reply = parseResponse(responseText),
+                    sessionId = response.header("X-DSH-Session-Id").orEmpty().trim(),
+                    sessionReset = response.header("X-F300-Session-Reset") == "1",
+                )
             }
         } finally {
             if (activeCall === call) activeCall = null

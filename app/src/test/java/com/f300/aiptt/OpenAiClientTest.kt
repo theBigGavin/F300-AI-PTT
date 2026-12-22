@@ -158,4 +158,71 @@ class OpenAiClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun chatWithSessionSendsStickyHeadersAndReturnsTheActualSessionId() {
+        val server = MockWebServer()
+        val oldSession = "session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val actualSession = "session-11111111-2222-3333-4444-555555555555"
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("X-DSH-Protocol", "a2ui/1")
+                .addHeader("X-DSH-Session-Id", actualSession)
+                .setBody("""{"choices":[{"message":{"content":"继续回答"}}]}"""),
+        )
+        server.start()
+        try {
+            val config = AppConfig(baseUrl = server.url("/v1").toString().trimEnd('/'), apiKey = "test-secret", model = "dsh-a2ui")
+            val result = OpenAiClient().chatWithSession(
+                config,
+                listOf(ChatMessage("user", "旧问题"), ChatMessage("assistant", "旧回答")),
+                "继续追问",
+                sessionId = oldSession,
+                workspaceId = "ws-work",
+            )
+            assertEquals("继续回答", result.reply)
+            assertEquals(actualSession, result.sessionId)
+            assertTrue(!result.sessionReset)
+            val request = server.takeRequest()
+            assertEquals(oldSession, request.getHeader("X-F300-Session-Id"))
+            assertEquals("ws-work", request.getHeader("X-F300-Workspace-Id"))
+            // The client still sends its normal messages array; the bridge ignores history when it
+            // successfully resumes the stored session.
+            val messages = JSONObject(request.body.readUtf8()).getJSONArray("messages")
+            assertEquals("继续追问", messages.getJSONObject(messages.length() - 1).getString("content"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun chatWithSessionReportsServerResetAndPlainChatSendsNoSessionHeaders() {
+        val server = MockWebServer()
+        val oldSession = "session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val newSession = "session-99999999-8888-7777-6666-555555555555"
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("X-DSH-Session-Id", newSession)
+                .addHeader("X-F300-Session-Reset", "1")
+                .setBody("""{"choices":[{"message":{"content":"新会话回答"}}]}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"content":"普通回答"}}]}"""))
+        server.start()
+        try {
+            val config = AppConfig(baseUrl = server.url("/v1").toString().trimEnd('/'), apiKey = "test-secret", model = "dsh-a2ui")
+            val result = OpenAiClient().chatWithSession(config, emptyList(), "新问题", sessionId = oldSession)
+            assertEquals("新会话回答", result.reply)
+            assertEquals(newSession, result.sessionId)
+            assertTrue("server reset flag must be surfaced so the app overwrites the stale id", result.sessionReset)
+            assertEquals(oldSession, server.takeRequest().getHeader("X-F300-Session-Id"))
+
+            val plain = OpenAiClient().chat(config, emptyList(), "普通问题")
+            assertEquals("普通回答", plain)
+            val plainRequest = server.takeRequest()
+            assertTrue(plainRequest.getHeader("X-F300-Session-Id") == null)
+            assertTrue(plainRequest.getHeader("X-F300-Workspace-Id") == null)
+        } finally {
+            server.shutdown()
+        }
+    }
 }
