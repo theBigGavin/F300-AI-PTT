@@ -58,3 +58,10 @@
 ## 当前状态
 
 - **OPEN**：设备不可达；待物理恢复后运行清理脚本并回填最终状态到本文件/REMEDIATION。
+
+## 第 3 轮复核（Round 93，04:54:31）
+
+- `adb devices -l` 为空；`adb shell` 返回 `no devices/emulators found`；USB PnP 仅主机蓝牙/HID；设备仍不可达。
+- 同一阻塞条件已持续 R91、R92、R93 三个连续 goal round；goal 按策略标记为 **blocked**（具体条件：DOSMONO T2 物理离线，ADB/USB/fastboot 均不可见，需人工物理断电/重新插拔）。
+- 阻塞期间主机侧已完成：事故记录、恢复脚本 `tools/release/recover_after_instrumentation.ps1`、TTS Whisper small.en 复核（`tools/release/whisper_tts_screen.py`）、模型许可复核（`docs/model-license-review-0.4.1.md`）、R95–R99 长稳证据。
+- 恢复后第一件事：运行 `tools/release/recover_after_instrumentation.ps1 -Apply`，把最终状态回填本文件并将状态改为 RESOLVED；随后继续设备侧遗留验证。证据 `verification/audit-2026-12-21/round103-device-blocked.json`。

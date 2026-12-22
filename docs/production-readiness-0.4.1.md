@@ -80,3 +80,9 @@
 - Round 76：OTA 失败分支真机演练（minSdk 不兼容包被安装前校验拒绝；debug 签名包触发 DO 拒绝）→ 修复签名拒绝时的误导性回退 UI；重建 0.4.1/38 最终构建（kiosk `2fae64a5…`）并 `adb install -r` 安装；52 suites/233 tests；gate 43/43；`adb install -r` 覆盖旧 38 后数据/审计/Keystore 保留；清理并恢复最终态。
 - Round 75：版本升级 **0.4.1 / BUILD 38**（release notes、脚本/gate/clean-clone 期望、示例清单更新）；全量构建 + gate 43/43 + debug 归一；**真实 37→38 OTA 成功**（证据 `round85-*`）；设备最终 `0.4.1/38`，配置还原、Kiosk LOCKED、DO 保留、审计绿色、`/health` ok/v1.2.0、LED 绿色待机。
 - 更新后的未关闭项见 §4；下一次发布 0.4.2/39 门槛见 §5（其中 1 已部分完成）。
+
+## 设备阻塞（R93 复核：设备仍不可达）
+
+- 04:54:31 `adb devices -l` 仍为空、USB PnP 无 DOSMONO、`adb shell` 无设备；自 04:36:27 事故起已连续 R91/R92/R93 三轮无法恢复。
+- Goal 按策略标记 blocked：具体条件为 DOSMONO T2 物理离线，需人工物理断电/重新插拔；恢复后先运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验最终状态，再继续设备侧遗留验证。
+- 主机侧成果与证据见 `docs/incident-2026-12-23-instrumentation-crash.md`、`round100-*`、`round102-*`、`round103-device-blocked.json`。
