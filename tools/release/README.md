@@ -507,6 +507,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 95 验证（短时声学压力/稳定性演练；纯验证，无产品改动，2026-12-23 02:56–03:15）
+
+- 方法：最终 0.4.1/38 设备（main 15600/asr 15619/tts 15631/frpc 15663）；每轮：设置页试听 TTS（427,77→240,483，等 4.5s）→ 回主界面 → 临时 KeyHold（F9 按住 5000ms key 139）→ 等 5s → dump 草稿 → 动态点「撤销上一步」→ 等 0.9s；10 轮，每轮 27–28s，共约 5 分钟；开始前 `logcat -c`，结束删 helper/临时文件。
+- 结果：10 轮草稿 7 非空/3 空（含「嗯。」「对对嗯。」「没的。」等短句；第 1 轮为混杂长句），非准确率测试；`F300AsrPerf` 187 行（final=true 5、预览 decode final=false 61、partialUi 45）；FATAL 0、E AndroidRuntime 0、ANR 0、F300Ota 0。
+- 资源：温度 zone0 30760→33115 m°C（30.76→33.12°C）、zone1 32564→33368 m°C（32.56→33.37°C）；电池 100%→100%、20.0°C→20.0°C；Native Heap 7035→12725 KB、Dalvik 1761→6476 KB、Java 2504→7328 KB；末次 `TOTAL 40537` KB（未采基线总 PSS，堆增长可能含 JIT/缓存，需更长 soak 复核）；进程 PID 不变。
+- 完整性：审计 43 行/3056B + 189B 链 mtime 21:20 未变、head `f28c1d7d…` 未变；config 原样 47B；MainActivity resumed t222、Kiosk LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、回复卡+REPLAY+空草稿、提示「已撤销上一步，草稿仍未发送。」；boot 221、auto_time=1。
+- 边界：仅 10 轮约 5 分钟短时压力，非 30–60 分钟长稳；未采基线总 PSS；未含 OTA/审计事件风暴/重启/弱网混合；TTS 预览音量/输出不稳导致部分草稿为空/填充词；无产品改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round95-*`。
+
 ### Round 94 验证（GitHub Release 直连真机尝试；阴性，纯验证，无产品改动，2026-12-23 02:50–03:10）
 
 - 主机：公开 `cli/cli` v2.62.0 release asset `gh_2.62.0_checksums.txt`（1856 B，sha `89dc6f52…`）curl HTTP 200 获取成功；`gh_2.62.0_windows_amd64.zip` HEAD 显示 302→release-assets、200、Content-Length 13,139,194、Accept-Ranges: bytes，但主机下载在 1,077,504 B 中断（missing close_notify）。

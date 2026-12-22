@@ -18,6 +18,7 @@
 - **大字体退出 PIN 弹窗验证（R92，纯验证）**：应用字体 `xlarge` 下设置页「退出 Kiosk」弹窗：标题/三行说明/输入框/「取消」「确认退出」全部位于 480×800 屏幕内无截断（按钮 82×61、106×61，底部约 554）；Back 取消不产生审计事件、不改 `kiosk_guard.xml`；恢复原 config 后审计 43 行/3056B + 189B 链与 guard 未变。TalkBack 仍因设备无包未测。
 - **取消/重启后续传演练（R93，纯验证）**：限速下载至 104,988,672 B → 点「取消下载」→ 强停应用 → 重启后重新检查/下载 → 服务器日志 `GET Range=bytes=104988672- -> 206 ... (195,113,979 bytes)` → 续传完成通过大小/SHA-256 后被安装前校验拒绝（「更新包不是声谈安装包」）；证明 `.part`/`.part.meta` 跨进程持久化与重启后 Range 续传。另尝试真实 GitHub Release 传输验证，但主机访问 GitHub 不稳定（下载中断/后续 TLS 失败），未完成、不作结论。
 - **GitHub Release 直连真机尝试（R94，纯验证，阴性）**：临时签名清单 v39 `0.4.2-github-transport`，`apkUrl` 直指公开 GitHub Release 资产 `cli/cli v2.62.0` 的 `gh_2.62.0_checksums.txt`（1856 B，sha `89dc6f52…`；主机可 HTTP 200 获取）。设备设置页发现该版本；两次点下载均在约 30s/23s 后失败：UI「更新下载未完成 / 网络超时，请检查 WiFi 后重试」，updates 目录为空，设备保持 38/0.4.1；未进入 SHA/归档校验。证明**当前设备 Wi-Fi 直连 GitHub 连 1.8 KB 资产都超时**，不适合作为直连/唯一生产更新路径；自有 HTTPS/CDN + 签名 mirrors 仍为推荐方案。
+- **短时声学压力/稳定性演练（R95，纯验证）**：10 轮连续「设置页试听 TTS → 真实麦克风 F9 按住 5s → 离线 ASR 草稿 → 撤销」，每轮约 27–28s、共约 5 分钟；ASR 日志 187 行（final=true 5、预览 decode 61、partialUi 45），**0 FATAL / 0 E AndroidRuntime / 0 ANR / 0 F300Ota**；进程 PID 稳定（main 15600/asr 15619/tts 15631/frpc 15663）。温度 zone0 30.76→33.12°C、zone1 32.56→33.37°C，电池 20.0°C/100%；Native Heap 7035→12725 KB、Dalvik 1761→6476 KB、Java 2504→7328 KB（末次总 PSS 40,537 KB；未采基线总 PSS，堆增长可能含 JIT/缓存，需更长 soak 复核）。审计 43 行/3056B + 189B 链未动、config 原样、/health ok、Kiosk LOCKED、主界面恢复空草稿与撤销提示。
 - **文档**：`docs/asr-native-optimization-2026-12-22.md`、`docs/production-readiness-0.4.1.md`、`docs/ota-deployment.md` §8、README 更新。
 
 ## 兼容性与升级
