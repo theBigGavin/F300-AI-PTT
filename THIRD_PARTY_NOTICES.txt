@@ -74,7 +74,12 @@ Dedicated English TTS voice (Piper)
 - Bundled production file:
   - assets/models/tts-piper-en/en_US-lessac-low.onnx — 17,454,133 bytes,
     SHA-256 4606896756d4a0ec83db246811bf0f59fb66ed32f8fc76837f5f98b04919465d
-- Model redistribution terms not independently established.
+- MODEL_CARD (bundled) states: Dataset — Blizzard 2013 lessac
+  (https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/);
+  License — https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html
+  This dataset license has NOT been reviewed. Blizzard Challenge data commonly
+  carries research/non-commercial restrictions; treat this voice as a potential
+  commercial-use blocker until legal/owner review or replacement.
 
 UI icon font
 - Material Icons Round, from https://github.com/google/material-design-icons
@@ -86,3 +91,21 @@ Test-only dependencies and the official ASR test WAV are not included in the
 application APK. Model redistribution permissions were not independently
 established by this notice. Review the upstream model and dataset terms before
 public or commercial redistribution.
+
+Model license review status (2026-12-23, 0.4.1 / BUILD 38)
+----------------------------------------------------------
+- ASR Paraformer and punctuation models: bundled READMEs state only provenance
+  (ModelScope crazyant / iic); no license text or redistribution grant is
+  included and the upstream model pages have not been reviewed offline.
+- Matcha acoustic, Vocos vocoder, lexicons/FSTs: no MODEL_CARD or license text is
+  bundled; upstream terms (ModelScope dengcunqin/matcha_tts_zh_en_20251010,
+  sherpa-onnx vocoder releases / Vocos) have not been reviewed offline.
+- Piper en_US-lessac-low: MODEL_CARD points to the Blizzard 2013 lessac dataset
+  license (not reviewed; potential commercial-use blocker).
+- Software components: sherpa-onnx Apache-2.0, ONNX Runtime 1.28.2 MIT,
+  kaldi-native-fbank Apache-2.0, Material Icons Round Apache-2.0 — license texts
+  included in this repository (THIRD_PARTY_*_LICENSE.txt).
+- Engineering review and pre-release checklist: docs/model-license-review-0.4.1.md.
+  Internal pilot may proceed with this recorded risk; public/commercial
+  distribution is NOT cleared until the model/dataset terms are confirmed and,
+  if needed, the English voice is replaced.

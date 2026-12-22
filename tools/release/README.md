@@ -507,6 +507,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 98 验证（模型/数据集许可复核；文档，无产品代码改动，2026-12-23 03:50–04:05）
+
+- 新增 `docs/model-license-review-0.4.1.md`：核对生产实际打包的 ASR/标点/Matcha/Vocos/Piper 模型 SHA-256 与随包 README/MODEL_CARD；更新 `THIRD_PARTY_NOTICES.txt`。
+- 关键发现：Piper `en_US-lessac-low` 的随包 MODEL_CARD 写明 Dataset=Blizzard 2013 lessac、License=`https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html`（未复核；Blizzard 数据常带研究/非商业限制）→ 公开/商业分发前视为潜在 blocker；ASR（ModelScope crazyant）、标点（iic）、Matcha/Vocos 均无随包许可文本，上游条款未复核；软件组件许可文本（ORT MIT、kaldi-native-fbank Apache-2.0、sherpa-onnx Apache-2.0、Material Icons Apache-2.0）已齐。
+- 判定：内部受控试点可带记录风险继续；公开/商业分发许可未通过，需法务/负责人复核或替换英文声音。
+- 附：尝试用 `app_process` AudioRecord（root 与 setuid 10092 包装）采集 TTS 外放供 Whisper base.en 转写；两种方式均 segfault，未取得音频，助手/临时文件已删，**未形成 TTS 听感结论**。无产品代码/APK 改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据：`docs/model-license-review-0.4.1.md`、`THIRD_PARTY_NOTICES.txt`、`THIRD_PARTY_ONNXRUNTIME_LICENSE.txt`、`THIRD_PARTY_KALDI_NATIVE_FBANK_LICENSE.txt`。
+
 ### Round 97 验证（第三轮声学压力采样 30 轮 + 许可清单更新；纯验证/文档，无产品代码改动，2026-12-23 03:28–03:48）
 
 - 方法同 R96，30 轮每轮约 23–28s；每 5 轮采 PSS/堆/温度/电量/PID；本轮跳过逐轮撤销，草稿累积后统一清理。
