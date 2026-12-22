@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $WorkDir) { $WorkDir = Join-Path $root '.cache\clean-clone-build' }
 $clean = [System.IO.Path]::GetFullPath($WorkDir)
-$version = '0.4.0'
+$version = '0.4.1'
 if ([System.IO.Path]::GetDirectoryName($clean) -ne [System.IO.Path]::GetFullPath((Join-Path $root '.cache'))) {
     throw "WorkDir must be a direct child of $root\.cache (got $clean)"
 }

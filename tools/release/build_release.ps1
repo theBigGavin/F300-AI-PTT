@@ -73,7 +73,7 @@ Copy-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\release\app-relea
 Copy-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk') -Destination (Join-Path $dist "F300-ShengTan-$versionName-debug.apk") -Force
 Copy-Item -LiteralPath $inputTest -Destination (Join-Path $dist "F300-ShengTan-$versionName-debug-androidTest.apk") -Force
 Copy-Item -LiteralPath $releaseTest -Destination (Join-Path $dist "F300-ShengTan-$versionName-release-androidTest.apk") -Force
-Copy-Item -LiteralPath (Join-Path $root 'docs\release-notes-0.4.0.md') -Destination (Join-Path $dist 'RELEASE-NOTES.md') -Force
+Copy-Item -LiteralPath (Join-Path $root "docs\release-notes-$versionName.md") -Destination (Join-Path $dist 'RELEASE-NOTES.md') -Force
 
 $sums = Get-ChildItem -LiteralPath $dist -Filter '*.apk' | Sort-Object Name | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()

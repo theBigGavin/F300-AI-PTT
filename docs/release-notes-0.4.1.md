@@ -1,0 +1,39 @@
+# 声谈 F300 0.4.1 / BUILD 38 发布说明（2026-12-22）
+
+> 0.4.0 / BUILD 37 的完整历史见 `docs/release-notes-0.4.0.md`；生产就绪度评估与已知问题见 `docs/production-readiness-0.4.1.md`。本版本是 0.4.0 之后的第一次正式升级，也是首次在当前 OTA 代码上做 **37→38 真机 OTA** 的载体。
+
+## 主要变更（相对 0.4.0 / 37）
+
+- **ASR 实时性优化（R79）**：离线 Paraformer 预览调度改为需求驱动（300ms 首解、180ms 新音频增长、16ms yield；去掉 `max(1600ms, 上次解码耗时)` 空闲）；每次预览/修订即时刷新覆盖层并从采集前草稿快照重放暂定草稿（短/改写假设替换旧文字，不进撤销栈）；松手时若最新预览之后的尾段为静音（能量门控 ≤6s）则复用预览文本仅跑标点（实测松手→草稿 0.25–1.45s，旧 4.97s）；尾段仍有持续语音则回退全量解码。首字 2.97s→约 0.66–1.44s；`AsrPreviewPacingTest` 3 项 + `AsrFinalReuseTest` 6 项。
+- **Kiosk 审计设备绑定 HMAC + 应用内完整性校验（R80）**：链式行增加 `|mac=HMAC-SHA256(Keystore 不可导出密钥, f300-kiosk-audit-v1|seq|chain)`；链头 `mac`/`macFromSeq`；`verify` 常量时间校验并拒绝缺失/降级/链头不一致；设置页新增「审计完整性」绿色/红色状态行。真机验证 root 重算整链/剥离 MAC 均被检测；离线 `verify_kiosk_audit.py` 支持 MAC 结构与 `--require-mac`（离线无密钥不能验 HMAC）。
+- **ARMv7 NEON LayerNorm/RMSNorm（R82）**：ORT 1.28.2 源码补丁新增 `onnxruntime/core/mlas/lib/layernorm.cpp` ARMv7 NEON 实现（补丁 11 文件 / 46,792 B）；生产 `libonnxruntime.so` 重建为 `0cc155f9…`；per-op LayerNorm 118.2→61.4 ms/run（−48%），生产 sherpa 受控 A/B 中位 1816.5→1760 ms（约 −3%），识别文本不变。
+- **OTA 健壮性（R73/74/75/78）**：非回环 HTTP 更新地址在联网前给出中文 HTTPS 提示；网络错误中文化（连接拒绝/DNS/超时/TLS/HTTP 非 2xx）；下载失败后主按钮「重新检查」可原地恢复；真实公网 HTTPS 签名清单/下载校验/HTTP 500 已真机验证；明确 Android 7 不信任 Let's Encrypt YE2 链，生产 HTTPS 更新源须使用设备信任的 CA 链（Amazon/DigiCert/SSL.com 等，见 `docs/ota-deployment.md` §8）。
+- **原生调研/工具（R81/R83）**：新增 `tools/native/asr_{fbank_dump,stage_profiler,sherpa_runner}.*`、`tools/native/mlas/{layernorm_bench,qgemm_bench}.cpp` 与真机 per-op 画像；逐元素/Where NEON 快速路径经受控 A/B 证明无收益，已回退（不进入本版本）。
+- **文档**：`docs/asr-native-optimization-2026-12-22.md`、`docs/production-readiness-0.4.1.md`、`docs/ota-deployment.md` §8、README 更新。
+
+## 兼容性与升级
+
+- 包名 `com.f300.aiptt`，`versionCode 38`，`versionName 0.4.1`；release 签名证书不变（SHA-256 `238906f6273af1e90763fdc1e87a3be6811b5289d4e6c08b1f8b136319c252ed`）。
+- 支持 Android 7.1（API 24）F300/DOSMONO T2；Device Owner Kiosk 环境可由内置 OTA 静默升级（37→38 已真机验证）；非 Device Owner 的 standalone/release 仍受 OEM 安装白名单限制（见 `docs/ota-deployment.md`）。
+- 升级保留应用数据（会话、草稿、config、agents、审计日志/链头、Keystore 密钥）；不可降级（versionCode 38 > 37；非调试包不可回退）。
+- 旧 `0.4.0` 的 release notes、证据与 dist 目录保留作历史归档。
+
+## 构建与产物
+
+- 构建：`tools/release/build_release.ps1`（JVM 48 suites/218 tests、bridge 22/22、release gate 43/43、dist 刷新）；首次构建 3m26s（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；干净克隆验证见提交后记录。
+- 产物（`dist/F300-ShengTan-0.4.1/`，SHA-256 以 `SHA256SUMS.txt` 为准）：
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| `F300-ShengTan-0.4.1-kiosk.apk` | 283.50 MB（297,268,231 B） | `eb1e203de86f2a312682ca2abd2781b06b8c19ea3ef589c356ac3cb7c8e31fe8` |
+| `F300-ShengTan-0.4.1-standalone.apk` | 283.50 MB（297,268,211 B） | `eb3f10667ee68022c3e23ae9f557f5c90e48800f81d671448e95698a5f8559fc` |
+| `F300-ShengTan-0.4.1-release.apk` | 283.50 MB（297,268,211 B） | `d676b53c3b83bda9e0e5a3780f2635dece934f1e65544b47421076d0e192f7d0` |
+| `F300-ShengTan-0.4.1-debug.apk` | 426.99 MB（447,729,489 B） | `883e0d51f4a6f6fa7d9c3e29137140d47a2936ad258f686ba8e2442bc7dccc57` |
+| `F300-ShengTan-0.4.1-debug-androidTest.apk` | 0.78 MB（820,243 B） | `756242b00dbd99fe38c4efedf809b4f99ad59c3044f0a33a99b265fcc269001b` |
+| `F300-ShengTan-0.4.1-release-androidTest.apk` | 0.79 MB（826,819 B） | `95a24a988e7344110c64671a2dd744d198b7cedb5e3d227e1ca6530514829c0e` |
+
+## 验证摘要（详见 `docs/production-readiness-0.4.1.md`）
+
+- JVM 全量测试、bridge 22/22、release gate 43/43、干净克隆 6/6 逐字节一致。
+- 真机：**37→38 OTA 真实成功**（回环 HTTP+adb reverse，清单验签→发现 v0.4.1/38→下载/校验→Device Owner 静默会话 `id=166403558`，`silent session created` 23:36:49 → `committed` 23:37:13 → 系统换包/自动拉起，82s 内 `versionCode=38/0.4.1`，`lastUpdateTime=2026-12-22 23:37:24`，`firstInstallTime` 仍 `2026-12-21 16:46:50` 原位升级；无 `PackageInstallerActivity`/`hyst` 白名单拦截）。升级后自动启动：main 3724+asr 3745+tts 3751+frpc 3809、MainActivity resumed t190、Kiosk LOCKED、Device Owner 保留；会话/草稿/`agents.xml`/`conversation.xml`/审计 43 行 3056B + 189B 链/Keystore 三个密钥全部保留；设置页 `v0.4.1 / BUILD 38` + 审计绿色；visitor `/health` ok/v1.2.0、LED 绿色待机。还原原 config 并重启后：main 4074+asr 4108+tts 4113+frpc 4146、resumed t191、LOCKED、`/health` ok、草稿空、3 轮 A2UI 对话+17:34、boot 221、时钟 23:39:45。
+- 已知未关闭项：OTA 失败/PENDING/超时/回滚场景、生产 HTTPS 更新源/密钥轮换、frp 服务器证书校验、审计外部锚定、真人语音 WER/Piper 听感、TalkBack/大字体 PIN、长稳/热测/托管 CI/许可等（P0–P3 见 readiness 文档）。

@@ -66,11 +66,11 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        // Build 37: official 0.4.0 rebuild after the Round 58 Device Owner silent OTA verification
-        // packages (35 base / 36 target) were installed on the test device; vendor PackageManager
-        // refuses non-debug downgrades, so the official build number advances past the test package.
-        versionCode 37
-        versionName '0.4.0'
+        // Build 38: 0.4.1 release with ASR latency/live corrections, Keystore-HMAC audit,
+        // ARMv7 NEON LayerNorm ORT, and real 37->38 OTA. Build 37 was the 0.4.0 rebuild after
+        // the Round 58 Device Owner silent OTA verification (test packages 35/36).
+        versionCode 38
+        versionName '0.4.1'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         // The split-decoder Piper streaming candidate, its models/JNI and benchmark-only
         // assets are packaged only in the debug variant. Production variants keep them out.

@@ -1,16 +1,17 @@
-# OTA 更新部署与设备端安装手册（0.4.0 / build 37 起）
+# OTA 更新部署与设备端安装手册（0.4.1 / build 38 起；历史 0.4.0/37）
 
 本文覆盖 F300 声谈的签名更新清单、更新源、设备端安装链路、升级/降级约束，以及 2026-12-22 在 DOSMONO T2（HYST）测试机上的两阶段结果：**系统安装器 Activity 被厂商白名单拦截（Round 38/39）**，以及 **Device Owner 静默会话安装绕过该 Activity 并完成真实在线升级（Round 58）**。应用侧实现见 `AppUpdater.kt`、`UpdateSigning.kt`、`DeviceOwnerInstaller.kt`、`UpdateInstallReceiver.kt`、`UpdateInstallResult.kt`、`UpdateInstallResultStore.kt`、`TeSettingsActivity.kt`、`OtaInstallGuidance.kt`、`tools/release/sign_update_manifest.py`。
 
 ## 1. 版本号规则（重要）
 
-- 当前官方版本：**versionName `0.4.0` / versionCode `37`**（Round 58 起；此前官方为 34）。
+- 当前官方版本：**versionName `0.4.1` / versionCode `38`**（Round 85 起；此前官方为 0.4.0/37）。
 - 任何更新清单的 `versionCode` 必须 **大于设备当前已安装的 versionCode**；否则应用显示“已是最新版本”，不会下载。
 - 厂商 PackageManager 对非调试包**拒绝降级**（`INSTALL_FAILED_VERSION_DOWNGRADE`）。因此：
   - 一旦在设备上安装了更高 versionCode 的测试/预发布包，就必须用更高版本号发布正式包，不能回退到旧号；
   - Round 38 的 `0.4.1-test / 33` 不交付，仅用于验证；官方重建升为 34；
   - Round 58 在测试机依次安装了 `0.4.1-ota-base / 35` 与 `0.4.2-ota-target / 36` 两个临时测试包，因此官方重建升为 **37**；35/36 不交付；
-  - 仓库内 `deploy/update/update-manifest-0.4.0.example.json` 仍是旧版 `versionCode 32` 的签名格式示例，**不可用于真实更新**；`verification/audit-2026-12-21/round58-ota-signed-update-manifest.json` 是本地回环测试清单（指向测试包 36），也不可用于生产。
+  - Round 85 在测试机由官方 37 **真实 OTA 到 0.4.1/38**（回环 HTTP+adb reverse，Device Owner 静默安装成功、自动重启、数据保留）；官方版本升为 **38**。
+  - 仓库内 `deploy/update/update-manifest-0.4.1.example.json` 是 0.4.1/38 的签名格式示例（占位主机 `updates.example.invalid`，**不可用于真实更新**）；`verification/audit-2026-12-21/round85-ota-signed-update-manifest.json` 是本次回环 OTA 清单（相对 `apkUrl`，仅测试机回环使用），也不可用于生产。
 - 卸载重装会删除应用 Keystore 的 vault 加密密钥、Device Owner/Kiosk 授权与用户数据；不要用卸载解决版本回退。
 
 ## 2. 构建更新包与签名清单
@@ -23,7 +24,7 @@
    ```
    `signature` = base64(RSA PKCS#1 v1.5 / SHA-256 of canonical payload)，应用内置发布公钥验签。清单字段：`versionCode`、`versionName`、`apkUrl`（HTTPS 或相对清单 URL 的路径）、`sha256`（64 hex）、`size`（字节）、`notes`（≤300 字符）、`signature`。
 3. 更新签名密钥与 APK 签名密钥同属发布 keystore（`CN=F300 ShengTan Release`，证书 SHA-256 `238906f6…c252ed`，即 `UpdateSigning.RELEASE_PUBLIC_KEY_PEM` 的 RSA 公钥）。私钥平时只应离线保存；Round 58 测试时从发布 keystore 临时导出到 `.cache`，签名后已立即删除 PEM。不要把私钥、keystore 密码写入命令历史/日志或提交。
-4. 示例（仅格式）见 `deploy/update/update-manifest-0.4.0.example.json`；其 `apkUrl` 为占位域名，不是可用更新源。
+4. 示例（仅格式）见 `deploy/update/update-manifest-0.4.1.example.json`；其 `apkUrl` 为占位域名，不是可用更新源。
 
 ## 3. 更新源与设备配置
 
@@ -68,11 +69,12 @@
 
 - Round 38：`adb install -r` 安装 `0.4.1-test/33` 覆盖官方 32 → Success；数据/Kiosk/DO 保留；随后 `adb install -r` 官方 `0.4.0/34` 覆盖 33 → Success（完成后升 34）。
 - Round 58：`adb install -r` 安装 `0.4.1-ota-base/35` 覆盖官方 34 → Success（10:11:22，数据保留）；设置页在线升级到 `0.4.2-ota-target/36` → **Device Owner 静默安装成功**（10:16:13，自动重启/Kiosk/数据/DO 保留）；`adb install -r` 安装最终官方 `0.4.0/37` 覆盖测试 36 → Success（10:25:57，数据保留，拉回 SHA-256 `b748fcf4…` 与 dist 一致）。
-- 尚未验证：真实 HTTPS/CDN/移动网络下载；Android 8+ 非 DO/DO 行为；非 DO 设备上的安装成功；跨大版本（0.3.x→0.4.x）OTA；失败/PENDING 分支真机演练；断电/升级中重启恢复。
+- **Round 85（0.4.1/38 正式发布）**：设备官方 0.4.0/37 → 临时 config `updateUrl=http://127.0.0.1:18080/update-manifest.json`（回环 HTTP + `adb reverse tcp:18080 tcp:18080`）→ 设置页检查发现「新版本 v0.4.1 / 版本代码 38 / 283.5 MB」→ 下载并安装：23:36:49 `silent session created id=166403558 apkBytes=297268231 target=0.4.1/38 deviceOwner=true` → 23:37:13 `silent session committed` → 23:37:24 系统换包/自动拉起，**82s 内 `versionCode=38 / versionName 0.4.1`**，`lastUpdateTime=2026-12-22 23:37:24`，`firstInstallTime=2026-12-21 16:46:50` 不变；无 `PackageInstallerActivity`/`hyst` 白名单。升级后 main 3724+asr 3745+tts 3751+frpc 3809、resumed t190、Kiosk LOCKED、DO 保留、`/health` ok/v1.2.0、LED 绿色；会话/草稿/`agents.xml`/`conversation.xml`/审计 43 行 3056B+189B 链/Keystore 三密钥全部保留；设置页 `v0.4.1 / BUILD 38` + 审计绿色。还原原 config（47B）并重启后最终态：main 4074+asr 4108+tts 4113+frpc 4146、resumed t191、LOCKED、`/health` ok、草稿空、3 轮 A2UI 对话+17:34、boot 221、时钟 23:39:45；updates 缓存 0 文件、HTTP 服务停止、adb reverse 移除、临时私钥删除。证据 `round85-ota-*`、`round85-settings-audit-38.*`、`round85-final-main.*`。
+- 尚未验证：真实 HTTPS/CDN/移动网络下载；Android 8+ 非 DO/DO 行为；非 DO 设备上的安装成功；跨大版本（0.3.x→0.4.x）OTA；失败/PENDING/超时分支真机演练；断电/升级中重启恢复。0.4.1/38 的成功路径（37→38）已由 Round 85 验证。
 
 ## 6. 发布前 OTA 检查清单
 
-- [ ] 新 APK `versionCode` 严格大于目标设备当前版本，且大于所有已发出的测试/预发布包（当前官方 37）。
+- [ ] 新 APK `versionCode` 严格大于目标设备当前版本，且大于所有已发出的测试/预发布包（当前官方 38）。
 - [ ] `dist` 门禁 43/43 PASS，`SHA256SUMS.txt`/release notes 与清单 `sha256`/`size` 一致。
 - [ ] 清单 HTTPS 可达、签名用发布公钥自校验通过；`apkUrl` 与清单同源或 HTTPS 绝对地址。
 - [ ] 目标设备为 Kiosk/Device Owner 构建：确认 `dumpsys device_policy` 中 Device Owner 为 `com.f300.aiptt/.KioskDeviceAdminReceiver`；非 DO 目标确认 OEM 已放行或提供受支持升级通道。

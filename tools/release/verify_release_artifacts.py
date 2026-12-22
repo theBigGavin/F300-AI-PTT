@@ -3,7 +3,7 @@
 
 Checks the contents of dist/F300-ShengTan-<version>/ before handing artifacts to anyone:
   1. SHA256SUMS.txt matches every APK actually present in the dist directory.
-  2. Every main APK is com.f300.aiptt versionCode 37 / versionName 0.4.0.
+  2. Every main APK is com.f300.aiptt versionCode 38 / versionName 0.4.1.
   3. Signatures: kiosk / standalone / release and the release-signed test APK use the
      production release certificate; debug + debug test APK use Android Debug.
   4. Manifest layering: production APKs are not debuggable and contain no TePreviewActivity;
@@ -42,12 +42,12 @@ DEBUG_ONLY_ASSETS = {
     "assets/models/tts-piper-streaming-a12/encoder.onnx",
 }
 FILES = {
-    "kiosk": "F300-ShengTan-0.4.0-kiosk.apk",
-    "standalone": "F300-ShengTan-0.4.0-standalone.apk",
-    "release": "F300-ShengTan-0.4.0-release.apk",
-    "debug": "F300-ShengTan-0.4.0-debug.apk",
-    "debugTest": "F300-ShengTan-0.4.0-debug-androidTest.apk",
-    "releaseTest": "F300-ShengTan-0.4.0-release-androidTest.apk",
+    "kiosk": "F300-ShengTan-0.4.1-kiosk.apk",
+    "standalone": "F300-ShengTan-0.4.1-standalone.apk",
+    "release": "F300-ShengTan-0.4.1-release.apk",
+    "debug": "F300-ShengTan-0.4.1-debug.apk",
+    "debugTest": "F300-ShengTan-0.4.1-debug-androidTest.apk",
+    "releaseTest": "F300-ShengTan-0.4.1-release-androidTest.apk",
 }
 PRODUCTION = ("kiosk", "standalone", "release")
 
@@ -94,7 +94,7 @@ def find_java(explicit: str | None) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "dist" / "F300-ShengTan-0.4.0"))
+    ap.add_argument("--dist", default=str(ROOT / "dist" / "F300-ShengTan-0.4.1"))
     ap.add_argument("--sdk", default=str(ROOT / ".toolchain" / "android-sdk"))
     ap.add_argument("--java", default=None)
     ap.add_argument("--json-out", default=None)
@@ -141,7 +141,7 @@ def main() -> int:
         apk = dist / FILES[key]
         badging = run([str(aapt), "dump", "badging", str(apk)])
         m = re.search(r"package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'", badging.stdout)
-        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == "37" and m.group(3) == "0.4.0", m.group(0) if m else badging.stderr[:120])
+        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == "38" and m.group(3) == "0.4.1", m.group(0) if m else badging.stderr[:120])
 
         signer = run([java, "-jar", str(apksigner_jar), "verify", "--print-certs", str(apk)])
         cert = re.search(r"certificate SHA-256 digest: ([0-9a-fA-F]{64})", signer.stdout)
