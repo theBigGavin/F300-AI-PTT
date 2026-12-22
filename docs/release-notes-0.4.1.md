@@ -21,7 +21,7 @@
 
 ## 构建与产物
 
-- 构建（最终重建，含 R86 拒绝提示修复）：`build_release.ps1` 3m12s，JVM 49 suites/220 tests、bridge 22/22、release gate 43/43；强制 `--rerun-tasks` 59s 归一 debug `63cbe6d2…`；随后刷新 3s、gate 43/43。R85 首次发布构建为 3m26s（JVM 48/218）（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；R85 首次发布（旧 38 构建 `eb1e203d…`，HEAD `aafdd6e`）曾通过干净克隆 6/6；R86 修复后最终构建（`cede6831…`）的干净克隆见提交后补记。
+- 构建（最终重建，含 R86 拒绝提示修复）：`build_release.ps1` 3m12s，JVM 49 suites/220 tests、bridge 22/22、release gate 43/43；强制 `--rerun-tasks` 59s 归一 debug `63cbe6d2…`；随后刷新 3s、gate 43/43。R85 首次发布构建为 3m26s（JVM 48/218）（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；R85 首次发布（旧 38 构建 `eb1e203d…`，HEAD `aafdd6e`）曾通过干净克隆 6/6；**R86 修复后最终构建（HEAD `a110736`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m42s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.1s、exit 0；六项最终 APK 逐字节一致（kiosk `cede6831…`、standalone `8713cd5a…`、release `fcda0bb9…`、debug `63cbe6d2…`、debugTest `756242b0…`、releaseTest `95a24a98…`）；克隆内 JVM 49 suites/220 tests 通过。
 - 产物（`dist/F300-ShengTan-0.4.1/`，SHA-256 以 `SHA256SUMS.txt` 为准）：
 
 | 文件 | 大小 | SHA-256 |

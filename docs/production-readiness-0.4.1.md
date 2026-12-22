@@ -8,7 +8,7 @@
 - 设备当前安装：kiosk `cede6831…`，`lastUpdateTime=2026-12-22 23:37:24`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：**干净克隆 HEAD `aafdd6e`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m37s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 306.5s、exit 0；克隆内 JVM 49 suites / 220 tests 通过；六项 0.4.1 APK 逐字节一致（R82 的 `55db76f` clean-clone PASS 为历史证据）。
-- 最近提交：`aafdd6e`（0.4.1/38 发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
+- 最近提交：`a110736`（R86 OTA 拒绝提示修复 + 失败分支演练 + 最终 0.4.1/38 重建）、`aafdd6e`（0.4.1/38 首次发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
 
 ## 2. 结论（Go / No-Go）
 
