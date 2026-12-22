@@ -1,15 +1,16 @@
-# OTA 更新部署与厂商白名单运维手册（0.4.0 / build 34 起）
+# OTA 更新部署与设备端安装手册（0.4.0 / build 37 起）
 
-本文覆盖 F300 声谈的签名更新清单、更新源、设备端安装链路、升级/降级约束，以及 2026-12-22 在 DOSMONO T2（HYST）测试机上发现的**系统 PackageInstaller 厂商白名单阻塞**。应用侧实现见 `AppUpdater.kt`、`UpdateSigning.kt`、`TeSettingsActivity.kt`、`OtaInstallGuidance.kt`、`tools/release/sign_update_manifest.py`。
+本文覆盖 F300 声谈的签名更新清单、更新源、设备端安装链路、升级/降级约束，以及 2026-12-22 在 DOSMONO T2（HYST）测试机上的两阶段结果：**系统安装器 Activity 被厂商白名单拦截（Round 38/39）**，以及 **Device Owner 静默会话安装绕过该 Activity 并完成真实在线升级（Round 58）**。应用侧实现见 `AppUpdater.kt`、`UpdateSigning.kt`、`DeviceOwnerInstaller.kt`、`UpdateInstallReceiver.kt`、`UpdateInstallResult.kt`、`UpdateInstallResultStore.kt`、`TeSettingsActivity.kt`、`OtaInstallGuidance.kt`、`tools/release/sign_update_manifest.py`。
 
 ## 1. 版本号规则（重要）
 
-- 当前官方版本：**versionName `0.4.0` / versionCode `34`**（Round 38 起；此前官方为 32）。
+- 当前官方版本：**versionName `0.4.0` / versionCode `37`**（Round 58 起；此前官方为 34）。
 - 任何更新清单的 `versionCode` 必须 **大于设备当前已安装的 versionCode**；否则应用显示“已是最新版本”，不会下载。
-- 厂商 PackageManager 对非调试包**拒绝降级**，即使 `adb install -r -d` / root `pm install -r -d` 也失败 `INSTALL_FAILED_VERSION_DOWNGRADE`（实测日志 `Downgrade detected: Update version code 32 is older than current 33`）。因此：
+- 厂商 PackageManager 对非调试包**拒绝降级**（`INSTALL_FAILED_VERSION_DOWNGRADE`）。因此：
   - 一旦在设备上安装了更高 versionCode 的测试/预发布包，就必须用更高版本号发布正式包，不能回退到旧号；
-  - Round 38 的 OTA 测试包 `0.4.1-test / 33` 不交付，仅用于验证；官方重建因此升为 **34**；
-  - 仓库内 `deploy/update/update-manifest-0.4.0.example.json` 仍是旧版 `versionCode 32` 的签名格式示例，**不可用于真实更新**。
+  - Round 38 的 `0.4.1-test / 33` 不交付，仅用于验证；官方重建升为 34；
+  - Round 58 在测试机依次安装了 `0.4.1-ota-base / 35` 与 `0.4.2-ota-target / 36` 两个临时测试包，因此官方重建升为 **37**；35/36 不交付；
+  - 仓库内 `deploy/update/update-manifest-0.4.0.example.json` 仍是旧版 `versionCode 32` 的签名格式示例，**不可用于真实更新**；`verification/audit-2026-12-21/round58-ota-signed-update-manifest.json` 是本地回环测试清单（指向测试包 36），也不可用于生产。
 - 卸载重装会删除应用 Keystore 的 vault 加密密钥、Device Owner/Kiosk 授权与用户数据；不要用卸载解决版本回退。
 
 ## 2. 构建更新包与签名清单
@@ -21,57 +22,67 @@
      --out update-manifest.json --public-key C:\path\release-pub.pem
    ```
    `signature` = base64(RSA PKCS#1 v1.5 / SHA-256 of canonical payload)，应用内置发布公钥验签。清单字段：`versionCode`、`versionName`、`apkUrl`（HTTPS 或相对清单 URL 的路径）、`sha256`（64 hex）、`size`（字节）、`notes`（≤300 字符）、`signature`。
-3. 私钥只应离线保存；临时导出到本机后必须立即删除（`.cache` 曾用于 Round 38 测试，已删除）。不要把私钥、keystore 密码写入命令历史/日志。
+3. 更新签名密钥与 APK 签名密钥同属发布 keystore（`CN=F300 ShengTan Release`，证书 SHA-256 `238906f6…c252ed`，即 `UpdateSigning.RELEASE_PUBLIC_KEY_PEM` 的 RSA 公钥）。私钥平时只应离线保存；Round 58 测试时从发布 keystore 临时导出到 `.cache`，签名后已立即删除 PEM。不要把私钥、keystore 密码写入命令历史/日志或提交。
 4. 示例（仅格式）见 `deploy/update/update-manifest-0.4.0.example.json`；其 `apkUrl` 为占位域名，不是可用更新源。
 
 ## 3. 更新源与设备配置
 
 - 生产：把 `update-manifest.json` 与对应 APK 放在 **HTTPS** 静态源（应用拒绝非回环 HTTP，并要求清单与 `apkUrl` 均为 HTTPS 或回环 HTTP）。建议清单短缓存、APK 长期缓存；`sha256`/`size` 与文件严格一致。
-- 设备：在私有 `config.json` 配置 `"updateUrl": "https://<host>/<path>/update-manifest.json"`（0600，UTF-8 无 BOM；备份/恢复注意见 `docs/kiosk-pin-recovery.md` 第 6 节），force-stop/启动应用后：设置 → 设备与系统 → 软件更新 → 检查更新。
-- 环回测试：主机 `python -m http.server 18080 --bind 127.0.0.1` + `adb reverse tcp:18080 tcp:18080`，`updateUrl` 可为 `http://127.0.0.1:18080/update-manifest.json`（`UpdateSigning.isSecureHttpUrl` 仅对回环放行 HTTP）。测试完移除 reverse、删除 updateUrl、清理设备 `/sdcard/Android/data/com.f300.aiptt/files/updates`。
-- 下载缓存：`/sdcard/Android/data/com.f300.aiptt/files/updates/update.apk`（先写 `.part`，校验通过后替换）；283.5 MB 包在 adb reverse 上约 33 s 完成。应用已做大小上限/精确大小/SHA-256 校验；目前无断点续传、空间预检、差分更新。
+- 设备：在私有 `config.json` 配置 `"updateUrl": "https://<host>/<path>/update-manifest.json"`（0600，UTF-8 无 BOM；备份/恢复注意见 `docs/kiosk-pin-recovery.md` 第 6 节），应用每次检查更新时重新读取配置。
+- 环回测试：主机 `python -m http.server 18080 --bind 127.0.0.1 --directory <www>` + `adb reverse tcp:18080 tcp:18080`，`updateUrl` 可为 `http://127.0.0.1:18080/update-manifest.json`（`UpdateSigning.isSecureHttpUrl` 仅对回环放行 HTTP）。测试完停止服务、移除 reverse、还原配置、清理设备 `/sdcard/Android/data/com.f300.aiptt/files/updates`。
+- 下载缓存：`/sdcard/Android/data/com.f300.aiptt/files/updates/update.apk`（先写 `.part`，校验通过后替换）；应用已做大小上限/精确大小/SHA-256/包名/versionCode 校验；目前无断点续传、空间预检、差分更新。Round 58 实测 283.5 MB 包经 adb reverse 约 29 s 完成下载。
 
-## 4. 设备端安装链路与 OEM 白名单（阻断项）
+## 4. 设备端安装链路
 
-应用流程：检查更新（验签清单）→ 发现新版本 → 下载 → 校验大小/SHA-256 → 通过 `UpdateFileProvider`（`<package>.updates/update.apk`，只读、非导出、临时 URI 授权）以 `ACTION_VIEW` 交给系统安装器。Kiosk 模式会短暂允许系统安装器显示。
+流程：检查更新（验签清单）→ 发现新版本 → 下载 → 校验大小、SHA-256、包名、versionCode → 安装。安装分两条路径：
 
-**在 DOSMONO T2（制造商 `HYST`、型号 `DOSMONO T2`、品牌 `DOSMONO`）测试机上，最终安装被厂商白名单拦截**：
+### 4.1 Device Owner 静默会话安装（Kiosk / DO 构建，Round 58 新增并真机验证）
 
-- 系统安装器 `com.android.packageinstaller/.PackageInstallerActivity` 显示“正在准备安装应用…”约 30 s 后，logcat 输出：
-  `W PackageInstaller: hyst app not in white list,not allow install!!!!!!`
-  随后安装器退出，应用仍为旧版本。
-- 拆解系统 `/system/priv-app/PackageInstaller/PackageInstaller.apk`（`aapt2 dump resources`）可见厂商资源：
-  - `array/hyst_allow_install_apps` 默认仅 3 项：`com.dosmono.moui`、`com.dosmono.upgrade`、`com.ucloudlink.uservice`；
-  - `bool/hyst_install_app_white_list_enable` 默认 `true`。
-  证据：`verification/audit-2026-12-21/round39-dosmono-installer-whitelist.txt`、`round38-installer-blocked.log`、`round38-ota-e2e.json`。
-- **因此：在相同或类似 DOSMONO/HYST 固件的目标 F300 上，应用内 OTA 很可能同样无法完成安装。** 上线前必须由 OEM/固件侧完成至少一项：
-  1. 将 `com.f300.aiptt` 加入 `hyst_allow_install_apps`（或设备出厂配置中的等价白名单）；
-  2. 关闭 `hyst_install_app_white_list_enable`（或提供受支持的升级 API/通道，例如 `com.dosmono.upgrade` 的受控入口）；
-  3. 提供真正的 Device Owner/系统级静默安装通道（需要 OEM 在固件/系统签名层配合；当前应用使用系统安装器 Intent，未实现静默 session 安装）。
-- 在 OEM 未放行前，**运维兜底**：把已校验的更新包通过电脑安装（升级保留数据）：
-  ```powershell
-  adb install -r dist\F300-ShengTan-0.4.0\F300-ShengTan-0.4.0-kiosk.apk
-  # 或设备端 root: adb push ... /data/local/tmp/update.apk; adb shell su -c 'pm install -r /data/local/tmp/update.apk'
-  ```
-  不要使用 `-d` 期望降级成功（见第 1 节）。
-- 应用侧诊断提示：`OtaInstallGuidance` 在安装器返回但应用仍是当前版本时显示“系统安装未完成”，并说明当前版本/缓存/重试/adb；当设备制造商/型号/品牌包含 `DOSMONO` 或 `HYST` 时附加白名单根因与 OEM 动作（`hyst_allow_install_apps` / `hyst_install_app_white_list_enable`）。通用文案已于 Round 38 真机复验；DOSMONO 附加提示由 `OtaInstallGuidanceTest`（3 项）与真机属性 `HYST / DOSMONO T2 / DOSMONO` 验证，尚未在放行白名单的设备上验证最终安装成功。
+- 当 `DeviceOwnerInstaller.isDeviceOwner(context)` 为 true（测试机为 `com.f300.aiptt/.KioskDeviceAdminReceiver`）时，`TeSettingsActivity.openSystemInstaller()` 先走静默路径：
+  1. 清除旧的安装结果缓存（`UpdateInstallResultStore.clear`，必须在 commit 之前，避免竞态覆盖快速返回的结果）；
+  2. `DeviceOwnerInstaller.start()` 再校验更新 APK 的签名与当前已安装应用一致；创建 `PackageInstaller.SessionParams(MODE_FULL_INSTALL)`（`setAppPackageName`/`setSize`），`openSession` → `openWrite` 写入 APK → `fsync` → `commit(PendingIntent → UpdateInstallReceiver)`；失败时 `abandonSession`；
+  3. UI 显示「正在后台安装更新…」/按钮「正在安装…」禁用，每 650 ms 轮询结果，90 s 超时；
+  4. 成功：系统替换包并自动启动 HOME `MainActivity`（实测 t120、Kiosk `LOCKED`、服务/frpc 自动恢复）；失败：显示「后台安装未完成」+ 原因 +「再次尝试」；`PENDING_USER_ACTION`：回退到系统安装界面；无法启动 session：同样回退到系统安装界面并沿用原有提示。
+- **Android 7.0（API 24）说明**：实测 `SessionParams` 没有公开的 `setRequiresUserAction(boolean)`/`setRequireUserAction(int)` 方法（反射均找不到），使用默认参数以 Device Owner 身份 commit 即可被系统静默处理；更高 Android 版本可能需要对应 API（API 35 公共 `setRequireUserAction(USER_ACTION_NOT_REQUIRED)`），如返回待用户确认则走回退。
+- **Round 58 真机 E2E**（`verification/audit-2026-12-21/round58-ota-silent-install.json`）：base `0.4.1-ota-base/35` → target `0.4.2-ota-target/36`，回环 HTTP + adb reverse。
+  - 设置 → 软件更新 → 重新检查：`发现新版本 v0.4.2-ota-target`（版本代码 36，283.5 MB）；点「下载并安装」；
+  - 下载约 29 s 后：`F300Ota: silent session created id=1349547134 apkBytes=297219031 target=0.4.2-ota-target/36 deviceOwner=true`；UI 显示「正在后台安装更新… / 正在安装…」；
+  - `10:16:04.404 silent session committed`；约 84.8 s 时 `dumpsys package` 已为 `versionCode=36 / versionName=0.4.2-ota-target / lastUpdateTime=2026-12-22 10:16:13`；
+  - **没有** `PackageInstallerActivity` 启动，**没有** `hyst app not in white list` 日志；包由系统直接替换；
+  - 新版本进程自动拉起：主进程 14634 + asr 14654 + tts 14665 + 内置 frpc 14696；MainActivity resumed（t120）、Kiosk `LOCKED`、Device Owner 仍为 `KioskDeviceAdminReceiver`、visitor `/health` ok/v1.2.0；
+  - `firstInstallTime` 保持 `2026-12-21 16:46:50`（原位升级）；config（测试用 updateUrl 已还原）、kiosk_audit 2,241 B、agents.xml 809 B、conversation.xml 11,660 B、kiosk_guard.xml `<map />`、Keystore vault 与 DO 全部保留；
+  - 成功结果广播与换包清理存在竞态：logcat 显示系统为 `UpdateInstallReceiver` 启动进程后立即因 pkg removed 强制停止，`receivers:(0)`，结果 prefs 仍为 `<map />`；成功路径不依赖该广播（系统自动重启 HOME）。失败/待确认时包不会被替换，接收器保持存活写入结果；该分支目前由纯映射单测与代码审查覆盖，未在真机故障 session 上端到端演练。
+
+### 4.2 系统安装器 ACTION_VIEW 回退（非 Device Owner 构建 / 静默不可用）
+
+- 非 DO（`standalone`/`release` 普通安装）或静默启动失败时，仍通过 `UpdateFileProvider`（`<package>.updates/update.apk`，只读、非导出、临时 URI 授权）以 `ACTION_VIEW` 交给系统安装器；Kiosk 模式会短暂允许系统安装器显示；返回后用 `OtaInstallGuidance` 显示“系统安装未完成”及原因。
+- **DOSMONO T2（HYST）白名单阻断（Round 38/39 实测，对非 DO 路径仍成立）**：系统 `com.android.packageinstaller/.PackageInstallerActivity` 约 30 s 后 logcat 输出 `W PackageInstaller: hyst app not in white list,not allow install!!!!!!` 并退出。系统资源 `array/hyst_allow_install_apps` 仅 `com.dosmono.moui`、`com.dosmono.upgrade`、`com.ucloudlink.uservice`，`bool/hyst_install_app_white_list_enable=true`。非 DO 目标仍需 OEM 把 `com.f300.aiptt` 加入白名单、关闭白名单或提供受支持升级通道。
+
+### 4.3 测试机 Device Owner 探针（Round 58，临时）
+
+- 为确认“静默 session 是否绕过白名单”，临时构建 release 签名的 instrumentation 探针，以 Device Owner 身份安装最小测试包 `com.f300.aiptt.otaprobe`（带 `classes.dex`，release 签名）。
+- 首次探针因 APK 无 code 返回 `status=4 INSTALL_FAILED_INVALID_APK code is missing`（未出现白名单拦截、未开安装界面）；补 `classes.dex` 后第二次探针：`status=0 INSTALL_SUCCEEDED`，`firstInstallTime=2026-12-22 10:04:13`，无 `PackageInstallerActivity`/白名单日志。探针包与测试 APK 已卸载，未进入交付。
+- **ROM 已知问题**：两次 instrumentation 运行结束时触发 DOSMONO Android 7 `InstrumentationWatcher` 空指针（dropbox `system_server_crash`，`InstrumentationInfo.targetPackage on a null object reference`），导致 system_server 软重启（`boot_count` 216→218），应用/Kiosk 每次自动恢复；这是测试 ROM 的 instrumentation 缺陷，与 PackageInstaller 会话无关。后续避免在该 ROM 上常规跑 instrumentation。
 
 ## 5. 升级验证记录与数据保留
 
-- Round 38 用 `adb install -r` 安装 `0.4.1-test/33` 覆盖官方 32 → Success；`lastUpdateTime=01:44:48`，Kiosk `LOCKED`、Device Owner、config、`kiosk_audit.log` 634 B、`agents.xml` 809 B、`conversation.xml` 5692 B 全部保留。
-- `adb install -r` 官方 `0.4.0/34` 覆盖测试 33 → Success；数据/Kiosk/DO 同样保留，最终 `lastUpdateTime=2026-12-22 02:16:21`（Round 39 最终重建），设备拉回哈希与 dist 一致。
-- 未验证：应用内安装成功后的自动重启/新版本首次启动（因测试 ROM 拦截）、跨大版本（如 0.3.x→0.4.x）OTA、Android 高版本 `setRequireUserAction`/静默安装行为。
+- Round 38：`adb install -r` 安装 `0.4.1-test/33` 覆盖官方 32 → Success；数据/Kiosk/DO 保留；随后 `adb install -r` 官方 `0.4.0/34` 覆盖 33 → Success（完成后升 34）。
+- Round 58：`adb install -r` 安装 `0.4.1-ota-base/35` 覆盖官方 34 → Success（10:11:22，数据保留）；设置页在线升级到 `0.4.2-ota-target/36` → **Device Owner 静默安装成功**（10:16:13，自动重启/Kiosk/数据/DO 保留）；`adb install -r` 安装最终官方 `0.4.0/37` 覆盖测试 36 → Success（10:25:57，数据保留，拉回 SHA-256 `b748fcf4…` 与 dist 一致）。
+- 尚未验证：真实 HTTPS/CDN/移动网络下载；Android 8+ 非 DO/DO 行为；非 DO 设备上的安装成功；跨大版本（0.3.x→0.4.x）OTA；失败/PENDING 分支真机演练；断电/升级中重启恢复。
 
 ## 6. 发布前 OTA 检查清单
 
-- [ ] 新 APK `versionCode` 严格大于目标设备当前版本，且大于所有已发出的测试/预发布包（当前官方 34）。
+- [ ] 新 APK `versionCode` 严格大于目标设备当前版本，且大于所有已发出的测试/预发布包（当前官方 37）。
 - [ ] `dist` 门禁 43/43 PASS，`SHA256SUMS.txt`/release notes 与清单 `sha256`/`size` 一致。
 - [ ] 清单 HTTPS 可达、签名用发布公钥自校验通过；`apkUrl` 与清单同源或 HTTPS 绝对地址。
-- [ ] 目标设备/固件确认 PackageInstaller 白名单策略（`hyst_allow_install_apps`、`hyst_install_app_white_list_enable`），或在受控环境实测应用内安装成功。
-- [ ] 测试设备保留升级前备份（config/audit/vault 文件及必要恢复方案）；知晓不可降级。
-- [ ] 验证失败提示：安装器取消/返回后应显示“系统安装未完成”，不应停留在“正在打开系统安装界面”。
-- [ ] 测后清理：`updateUrl`、updates 缓存、`adb reverse`、测试 HTTP 服务、临时私钥/测试包。
+- [ ] 目标设备为 Kiosk/Device Owner 构建：确认 `dumpsys device_policy` 中 Device Owner 为 `com.f300.aiptt/.KioskDeviceAdminReceiver`；非 DO 目标确认 OEM 已放行或提供受支持升级通道。
+- [ ] 测试设备保留升级前备份（config/audit/vault 文件及必要恢复方案）；知晓不可降级（测试包会推高正式 versionCode）。
+- [ ] 验证失败提示：静默失败/超时显示「后台安装未完成」+原因+重试；系统安装器取消/返回后显示“系统安装未完成”，不残留“正在打开”。
+- [ ] 测后清理：`updateUrl`、updates 缓存、`adb reverse`、测试 HTTP 服务、临时私钥/测试包（35/36 不交付）、探针 APK。
 
 ## 7. 仍未闭环
 
-- 真实 HTTPS/TLS 源、CDN/灰度发布、回滚（受版本降级限制，需要 OEM/系统级方案）、签名轮换；旧版本 App（<0.4.0 Round 6）不验签；断点续传/空间检查；真实 F300/OEM 固件白名单放行后的应用内安装端到端；Device Owner 静默安装实现与验证；示例清单仍为 versionCode 32。
+- 真实 HTTPS/TLS 源、CDN/灰度发布、回滚（受版本降级限制，需要 OEM/系统级方案）、签名轮换；旧版本 App（<0.4.0 Round 6）不验签；断点续传/空间检查/差分更新。
+- 非 Device Owner 设备的在线升级仍受 DOSMONO/HYST 白名单阻塞（OEM 侧动作）。
+- `PENDING_USER_ACTION`、失败、超时分支的真机端到端演练；成功结果广播竞态下不会写入 prefs（不影响安装成功/自动重启，但“安装成功”瞬态提示在进程被杀时不可见）。
+- 其它 Android 版本/OEM 上的静默 session 行为；升级中断电/重启恢复；正式发布的 HTTPS 更新源运维。

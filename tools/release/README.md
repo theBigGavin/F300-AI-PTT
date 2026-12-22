@@ -225,3 +225,11 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 
 - `build_release.ps1` 首次：`BUILD SUCCESSFUL in 3m41s`、bridge 16/16、gate 43/43；强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m39s）归一后再次刷新（5 s、gate 43/43）。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 13m 56s`、**218 actionable tasks: 218 executed**、`BRIDGE 16/16 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=1429s`、exit 0**、`CLEAN-CLONE PASS`。耗时偏长：与主树重打包并行，且清理阶段等待 clean-clone 内残留的 Gradle daemon；停止两个 java 进程后清理完成。六项哈希与 dist 一致：kiosk `b06c0627…`、standalone `3c97ef1d…`、release `9151eb66…`、debug `94054d1a…`、debugTest `d2096819…`、releaseTest `40c786d1…`。证据：`round56-clean-clone-pass.log`、`round56-clean-clone-build.log`、`round56-clean-clone-gate.json`、`round56-legacy-cleanup.json`。
+
+### Round 58 验证（官方 build 37，Device Owner 静默 OTA，2026-12-22 10:05–10:55）
+
+- 代码：新增 `DeviceOwnerInstaller`、`UpdateInstallReceiver`、`UpdateInstallResult(Store)`、`UpdateInstallResultTest`(4)；`TeSettingsActivity` DO 静默安装状态机；`app/build.gradle` 37/0.4.0；`verify_release_artifacts.py` 期望 versionCode 37。
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 3m48s`、bridge 17/17、gate 43/43；debug `23f702e2…`（447,663,885 B）已一致；debugTest 旧增量 `7c558ef3…` 经 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m51s）归一为 `febdf72b…`（823,683 B）；刷新 4 s、bridge 17/17、gate 43/43，releaseTest 重签 `df7f4692…`（830,915 B）。
+- 最终六项：kiosk `b748fcf4…`（297,219,023 B / 283.45 MB）、standalone `665fad49…`（297,218,995 B / 283.45 MB）、release `1bfe42be…`（297,218,995 B / 283.45 MB）、debug `23f702e2…`（447,663,885 B / 426.93 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
+- 探针测试清理：临时 `DeviceOwnerInstallProbeInstrumentedTest.kt` 验证后删除（不入库）；`:app:packageDebugAndroidTest --rerun-tasks`（50 tasks，1m11s）重建 debugTest 为 `4521c5c5…`；再次 `build_release`（4 s、bridge 17/17、gate 43/43）重签 releaseTest 为 `972e9cfb…`；其它主 APK 哈希不变。
+- 干净克隆结果待提交后补记。

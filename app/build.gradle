@@ -66,10 +66,10 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        // Build 34: official 0.4.0 rebuild after the OTA 0.4.1-test (33) verification package was
-        // installed on the test device; vendor PackageManager refuses non-debug downgrades, so the
-        // official build number advances past the test package instead of requiring data loss.
-        versionCode 34
+        // Build 37: official 0.4.0 rebuild after the Round 58 Device Owner silent OTA verification
+        // packages (35 base / 36 target) were installed on the test device; vendor PackageManager
+        // refuses non-debug downgrades, so the official build number advances past the test package.
+        versionCode 37
         versionName '0.4.0'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         // The split-decoder Piper streaming candidate, its models/JNI and benchmark-only

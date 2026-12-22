@@ -25,6 +25,8 @@ import android.widget.TextView
 import java.io.File
 import java.util.Locale
 
+private const val SILENT_INSTALL_TIMEOUT_MS = 90_000L
+
 /**
  * TE-native settings page. All controls are wired to the same preferences/services as the legacy
  * page: theme round-trip, Agent management entry, Matcha/Piper preview, network, Kiosk and updates.
@@ -65,6 +67,9 @@ class TeSettingsActivity : Activity() {
     private var updateDetailLine = ""
     private var awaitingInstallerReturn = false
     private var updateError = false
+    private var silentInstallInProgress = false
+    private var silentInstallStartedAt = 0L
+    private var silentInstallManifest: UpdateManifest? = null
     private val positiveTeal: Int
         get() = palette.tealInk
 
@@ -75,6 +80,14 @@ class TeSettingsActivity : Activity() {
             if (isDestroyed) return
             renderKioskState()
             if (AppPreferences.kioskEnabled(this@TeSettingsActivity) && !KioskController.isActive(this@TeSettingsActivity)) handler.postDelayed(this, 250)
+        }
+    }
+
+    private val silentInstallPoll = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !silentInstallInProgress) return
+            pollSilentInstall()
+            if (silentInstallInProgress && !isDestroyed) handler.postDelayed(this, 650)
         }
     }
 
@@ -137,6 +150,13 @@ class TeSettingsActivity : Activity() {
                         Build.BRAND.orEmpty(),
                     ),
                 )
+            }
+        }
+        if (silentInstallInProgress) {
+            pollSilentInstall()
+            if (silentInstallInProgress) {
+                handler.removeCallbacks(silentInstallPoll)
+                handler.postDelayed(silentInstallPoll, 200)
             }
         }
     }
@@ -748,6 +768,7 @@ class TeSettingsActivity : Activity() {
     }
 
     private fun onUpdateButton() {
+        if (silentInstallInProgress) return
         when (updateState) {
             UpdateUiState.CHECKING -> {
                 appUpdater.cancel(); updateState = UpdateUiState.IDLE
@@ -786,6 +807,34 @@ class TeSettingsActivity : Activity() {
     }
 
     private fun openSystemInstaller(file: File) {
+        val manifest = availableManifest
+        if (manifest != null && DeviceOwnerInstaller.isDeviceOwner(this)) {
+            // Clear any previous session result BEFORE committing: the receiver may deliver the
+            // new result before start() returns, so clearing afterwards could erase it.
+            UpdateInstallResultStore.clear(this)
+            val start = DeviceOwnerInstaller.start(this, file, manifest.versionName, manifest.versionCode)
+            if (start.started) {
+                silentInstallInProgress = true
+                silentInstallStartedAt = SystemClock.elapsedRealtime()
+                silentInstallManifest = manifest
+                refreshUpdateInfo(
+                    "正在后台安装更新…",
+                    "更新包已校验；正在通过设备所有者通道静默安装 v${manifest.versionName}（BUILD ${manifest.versionCode}）。" +
+                        "安装完成后声谈会重启并保留本机数据，请保持电量充足、不要断电。",
+                )
+                setUpdateButton("正在安装…")
+                updateButton.isEnabled = false
+                updateButton.alpha = 0.5f
+                handler.removeCallbacks(silentInstallPoll)
+                handler.postDelayed(silentInstallPoll, 450)
+                return
+            }
+            // Not fatal: fall back to the system installer UI (and its existing guidance) below.
+        }
+        launchSystemInstaller(file)
+    }
+
+    private fun launchSystemInstaller(file: File) {
         try {
             if (!file.isFile) throw IllegalStateException("更新包已不存在")
             KioskController.allowSystemInstaller(this)
@@ -802,6 +851,57 @@ class TeSettingsActivity : Activity() {
             refreshUpdateInfo("更新包已就绪", "无法自动打开系统安装界面：${error.message ?: error.javaClass.simpleName}\n可点右侧按钮重试。", error = true)
             setUpdateButton("再次打开安装")
         }
+    }
+
+    private fun pollSilentInstall() {
+        if (!silentInstallInProgress || isDestroyed) return
+        val record = UpdateInstallResultStore.read(this)
+        if (record != null) {
+            when (UpdateInstallResult.phaseFor(record.statusCode)) {
+                UpdateInstallPhase.SUCCEEDED -> {
+                    silentInstallInProgress = false
+                    val name = record.versionName.ifBlank { silentInstallManifest?.versionName.orEmpty() }
+                    refreshUpdateInfo(
+                        "安装成功，正在启动新版…",
+                        "系统已安装 v$name（BUILD ${record.versionCode}）。若界面未自动切换，请重新打开声谈；本机数据会保留。",
+                    )
+                    setUpdateButton("正在启动…")
+                    updateButton.isEnabled = false
+                    updateButton.alpha = 0.5f
+                    return
+                }
+                UpdateInstallPhase.PENDING_USER_ACTION -> {
+                    silentInstallInProgress = false
+                    val file = downloadedUpdate
+                    if (file != null && file.isFile) {
+                        refreshUpdateInfo("需要确认安装", "系统要求手动确认本次安装，正在打开系统安装界面…")
+                        launchSystemInstaller(file)
+                    } else {
+                        showSilentInstallFailure("系统要求手动确认安装，但更新包已不存在，请重新检查更新。")
+                    }
+                    return
+                }
+                UpdateInstallPhase.FAILED -> {
+                    silentInstallInProgress = false
+                    showSilentInstallFailure(
+                        UpdateInstallResult.describe(record.statusCode, record.message) +
+                            "\n更新包仍保存在本机，可点右侧按钮重新尝试；若仍失败会回退到系统安装界面。",
+                    )
+                    return
+                }
+            }
+        }
+        if (SystemClock.elapsedRealtime() - silentInstallStartedAt > SILENT_INSTALL_TIMEOUT_MS) {
+            silentInstallInProgress = false
+            showSilentInstallFailure("后台安装等待超时（90 秒）；更新包仍保存在本机，可点右侧按钮重新尝试。")
+        }
+    }
+
+    private fun showSilentInstallFailure(message: String) {
+        silentInstallInProgress = false
+        updateState = UpdateUiState.READY
+        refreshUpdateInfo("后台安装未完成", message, error = true)
+        setUpdateButton("再次尝试")
     }
 
     private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1048576.0)
