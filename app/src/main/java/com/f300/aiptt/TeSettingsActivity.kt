@@ -907,7 +907,15 @@ class TeSettingsActivity : Activity() {
                 handler.postDelayed(silentInstallPoll, 450)
                 return
             }
-            // Not fatal: fall back to the system installer UI (and its existing guidance) below.
+            // The Device Owner path refused this package before creating a session (for example
+            // a signer mismatch). Retrying the same file cannot succeed, and falling back to the
+            // vendor-gated ACTION_VIEW installer would show a misleading "系统安装未完成 /
+            // 厂商白名单" message. Surface the real reason and require a fresh manifest check.
+            downloadedUpdate = null
+            updateState = UpdateUiState.ERROR_CHECK
+            refreshUpdateInfo(UpdateStartFailure.TITLE, UpdateStartFailure.detail(start.reason), error = true)
+            setUpdateButton(UpdateStartFailure.BUTTON)
+            return
         }
         launchSystemInstaller(file)
     }

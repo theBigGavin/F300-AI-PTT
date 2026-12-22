@@ -16,8 +16,10 @@ internal data class SilentInstallStart(val started: Boolean, val reason: String 
  * Device Owner silent update path: installs a verified update APK through a PackageInstaller
  * session instead of launching the system PackageInstallerActivity. On DOSMONO/HYST firmware the
  * activity is gated by a vendor install whitelist, while the Device Owner session commit is
- * processed directly by the system and bypasses that UI. Non-Device-Owner builds, or any failure
- * to start the session, fall back to the existing ACTION_VIEW installer flow.
+ * processed directly by the system and bypasses that UI. Non-Device-Owner builds fall back to the
+ * existing ACTION_VIEW installer flow. When the Device Owner path refuses a package before a
+ * session exists (e.g. signer mismatch), TeSettingsActivity surfaces the refusal reason instead of
+ * falling back to the vendor-gated system installer.
  */
 internal object DeviceOwnerInstaller {
     private const val TAG = "F300Ota"

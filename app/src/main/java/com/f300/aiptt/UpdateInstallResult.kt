@@ -50,3 +50,19 @@ internal object UpdateInstallResult {
         }
     }
 }
+
+/**
+ * User-facing copy when the Device Owner silent-install path refuses a package before a
+ * PackageInstaller session is even created (for example, a signer mismatch or a missing file).
+ * Kept Android-free so the wording can be unit-tested on the JVM.
+ */
+internal object UpdateStartFailure {
+    const val TITLE = "更新包无法安装"
+    const val BUTTON = "重新检查"
+
+    fun detail(reason: String): String {
+        val safe = reason.replace('\n', ' ').replace('\r', ' ').trim().take(120)
+        val why = safe.ifEmpty { "设备所有者静默安装未能启动" }
+        return "已拒绝安装：$why。\n请从官方更新源重新检查更新，或联系管理员确认更新包签名与来源。"
+    }
+}

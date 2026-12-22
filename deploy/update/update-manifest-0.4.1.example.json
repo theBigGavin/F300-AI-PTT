@@ -2,8 +2,8 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "eb1e203de86f2a312682ca2abd2781b06b8c19ea3ef589c356ac3cb7c8e31fe8",
+  "sha256": "cede6831226eacadec5f85e6cd73bf3860a1f2caf4fb47f62d8bf47fc8072b91",
   "size": 297268231,
-  "notes": "示例更新清单（0.4.1 / 38）：占位主机 updates.example.invalid，仅用于验证发布签名格式，不是可用更新源。",
-  "signature": "SETHvU2Szwpqt6//w1Ifg9EguaTIqowfEtA/pL8amIFrCERLnLvx00TkFKbHGBTnbp703jUoxAfPh3WfH+BfbiU+wgRq7iVFLnz4o7plSLVZnNwDu7yBQHOcEH05VqPSUZL9KVKtO/tiUqvFm40Q6LXeZWyfujYD+eVxw4hDyKWJThnuBs31xjFD4Om0zYs82OeNTFHoB6MVxauPiAlDfQQDZWfQpLTgIDr9DWxLFHlFYJF11yiIC14Bac/p4oEl8IX4gCGXRaacAOfV66hKIkGqmuEud7ZvoaWDtdG5C6MqGlJEL2uTryDeqOmH2oB3RL0qn328aX11Z+RVvIphtg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38，最终构建）：占位主机 updates.example.invalid，仅用于验证发布签名格式，不是可用更新源。",
+  "signature": "g8rGoxrUAxu56CvOHN/cvNCZIkb/upvvuy2kk3OAhc6tYYtGPu3yVyWCfzk8VYiFjse5FNV82SNGY4VxxU9oJN2p8VYQNHis+05yE+5trhZn1h1igAh4PC6FIfODPOKe7D42zhfAH5B4tAfbzIOZ3YyvXDMPWuxdvr6VC/FSSLdpluEuBcFE+mTz8j7gzZ7AElmkwKIGQhgpqWayumWVoR9BMx86l6HchWv6me+VvAx3aWVAIMvlqKU+cQwSxiJ9YcgvQtdg6XDhmn4rRua9Hbzi93WPPJ0kjYmHDYTO5UleFJIfvMrnHAmS1iDNhrApmL7NJ+ZPXeEf/nllI6FpRQ=="
 }

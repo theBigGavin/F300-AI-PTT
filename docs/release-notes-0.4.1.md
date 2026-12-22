@@ -9,6 +9,7 @@
 - **ARMv7 NEON LayerNorm/RMSNorm（R82）**：ORT 1.28.2 源码补丁新增 `onnxruntime/core/mlas/lib/layernorm.cpp` ARMv7 NEON 实现（补丁 11 文件 / 46,792 B）；生产 `libonnxruntime.so` 重建为 `0cc155f9…`；per-op LayerNorm 118.2→61.4 ms/run（−48%），生产 sherpa 受控 A/B 中位 1816.5→1760 ms（约 −3%），识别文本不变。
 - **OTA 健壮性（R73/74/75/78）**：非回环 HTTP 更新地址在联网前给出中文 HTTPS 提示；网络错误中文化（连接拒绝/DNS/超时/TLS/HTTP 非 2xx）；下载失败后主按钮「重新检查」可原地恢复；真实公网 HTTPS 签名清单/下载校验/HTTP 500 已真机验证；明确 Android 7 不信任 Let's Encrypt YE2 链，生产 HTTPS 更新源须使用设备信任的 CA 链（Amazon/DigiCert/SSL.com 等，见 `docs/ota-deployment.md` §8）。
 - **原生调研/工具（R81/R83）**：新增 `tools/native/asr_{fbank_dump,stage_profiler,sherpa_runner}.*`、`tools/native/mlas/{layernorm_bench,qgemm_bench}.cpp` 与真机 per-op 画像；逐元素/Where NEON 快速路径经受控 A/B 证明无收益，已回退（不进入本版本）。
+- **OTA 失败分支修复（R86）**：真机演练发现，Device Owner 静默安装因签名不符拒绝更新包时，旧逻辑回退到系统安装器并显示误导性的「系统安装未完成 / 厂商白名单」；现改为直接提示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致…」并提供「重新检查」，不再回退。新增 `UpdateStartFailureTest` 2 项；49 suites / 220 tests。
 - **文档**：`docs/asr-native-optimization-2026-12-22.md`、`docs/production-readiness-0.4.1.md`、`docs/ota-deployment.md` §8、README 更新。
 
 ## 兼容性与升级
@@ -20,20 +21,20 @@
 
 ## 构建与产物
 
-- 构建：`tools/release/build_release.ps1`（JVM 48 suites/218 tests、bridge 22/22、release gate 43/43、dist 刷新）；首次构建 3m26s（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；干净克隆（HEAD `aafdd6e`，mainDirty=False）**首次即全匹配**：`BUILD SUCCESSFUL in 4m 37s`、`BRIDGE 22/22 passed`、`RELEASE GATE: PASS (43/43)`、`compared=6 mismatches=0 elapsed=306.5s`、exit 0、`CLEAN-CLONE PASS`；六项 APK 逐字节一致；克隆内 JVM 全量通过。
+- 构建（最终重建，含 R86 拒绝提示修复）：`build_release.ps1` 3m12s，JVM 49 suites/220 tests、bridge 22/22、release gate 43/43；强制 `--rerun-tasks` 59s 归一 debug `63cbe6d2…`；随后刷新 3s、gate 43/43。R85 首次发布构建为 3m26s（JVM 48/218）（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；R85 首次发布（旧 38 构建 `eb1e203d…`，HEAD `aafdd6e`）曾通过干净克隆 6/6；R86 修复后最终构建（`cede6831…`）的干净克隆见提交后补记。
 - 产物（`dist/F300-ShengTan-0.4.1/`，SHA-256 以 `SHA256SUMS.txt` 为准）：
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `F300-ShengTan-0.4.1-kiosk.apk` | 283.50 MB（297,268,231 B） | `eb1e203de86f2a312682ca2abd2781b06b8c19ea3ef589c356ac3cb7c8e31fe8` |
-| `F300-ShengTan-0.4.1-standalone.apk` | 283.50 MB（297,268,211 B） | `eb3f10667ee68022c3e23ae9f557f5c90e48800f81d671448e95698a5f8559fc` |
-| `F300-ShengTan-0.4.1-release.apk` | 283.50 MB（297,268,211 B） | `d676b53c3b83bda9e0e5a3780f2635dece934f1e65544b47421076d0e192f7d0` |
-| `F300-ShengTan-0.4.1-debug.apk` | 426.99 MB（447,729,489 B） | `883e0d51f4a6f6fa7d9c3e29137140d47a2936ad258f686ba8e2442bc7dccc57` |
+| `F300-ShengTan-0.4.1-kiosk.apk` | 283.50 MB（297,268,231 B） | `cede6831226eacadec5f85e6cd73bf3860a1f2caf4fb47f62d8bf47fc8072b91` |
+| `F300-ShengTan-0.4.1-standalone.apk` | 283.50 MB（297,268,211 B） | `8713cd5a8f3cc2c6c42b43cb24adebbb3baaeea686b9881e9b0dfa0a3d228708` |
+| `F300-ShengTan-0.4.1-release.apk` | 283.50 MB（297,268,211 B） | `fcda0bb924621150701fb5b5745b66b4ea3449981570c34488b5b5d9fc01eadd` |
+| `F300-ShengTan-0.4.1-debug.apk` | 426.99 MB（447,729,489 B） | `63cbe6d2b94e5f8d702f38eecb2f799c133553e540b53ed2e435bfdf618560f1` |
 | `F300-ShengTan-0.4.1-debug-androidTest.apk` | 0.78 MB（820,243 B） | `756242b00dbd99fe38c4efedf809b4f99ad59c3044f0a33a99b265fcc269001b` |
 | `F300-ShengTan-0.4.1-release-androidTest.apk` | 0.79 MB（826,819 B） | `95a24a988e7344110c64671a2dd744d198b7cedb5e3d227e1ca6530514829c0e` |
 
 ## 验证摘要（详见 `docs/production-readiness-0.4.1.md`）
 
 - JVM 全量测试、bridge 22/22、release gate 43/43、干净克隆 6/6 逐字节一致。
-- 真机：**37→38 OTA 真实成功**（回环 HTTP+adb reverse，清单验签→发现 v0.4.1/38→下载/校验→Device Owner 静默会话 `id=166403558`，`silent session created` 23:36:49 → `committed` 23:37:13 → 系统换包/自动拉起，82s 内 `versionCode=38/0.4.1`，`lastUpdateTime=2026-12-22 23:37:24`，`firstInstallTime` 仍 `2026-12-21 16:46:50` 原位升级；无 `PackageInstallerActivity`/`hyst` 白名单拦截）。升级后自动启动：main 3724+asr 3745+tts 3751+frpc 3809、MainActivity resumed t190、Kiosk LOCKED、Device Owner 保留；会话/草稿/`agents.xml`/`conversation.xml`/审计 43 行 3056B + 189B 链/Keystore 三个密钥全部保留；设置页 `v0.4.1 / BUILD 38` + 审计绿色；visitor `/health` ok/v1.2.0、LED 绿色待机。还原原 config 并重启后：main 4074+asr 4108+tts 4113+frpc 4146、resumed t191、LOCKED、`/health` ok、草稿空、3 轮 A2UI 对话+17:34、boot 221、时钟 23:39:45。
+- 真机：**37→38 OTA 真实成功**（在旧 38 构建 `eb1e203d…` 上验证：回环 HTTP+adb reverse，清单验签→发现 v0.4.1/38→下载/校验→Device Owner 静默会话 `id=166403558`，`silent session created` 23:36:49 → `committed` 23:37:13 → 系统换包/自动拉起，82s 内 `versionCode=38/0.4.1`，`lastUpdateTime=2026-12-22 23:37:24`，`firstInstallTime` 仍 `2026-12-21 16:46:50` 原位升级；无 `PackageInstallerActivity`/`hyst` 白名单拦截）。**最终构建 `cede6831…`** 仅增加 R86 拒绝提示修复与测试，通过 `adb install -r` 覆盖旧 38（`lastUpdateTime=2026-12-23 00:04:58`，数据/审计/Keystore 保留），未再走一遍 37→38 OTA。升级后自动启动：main 3724+asr 3745+tts 3751+frpc 3809、MainActivity resumed t190、Kiosk LOCKED、Device Owner 保留；会话/草稿/`agents.xml`/`conversation.xml`/审计 43 行 3056B + 189B 链/Keystore 三个密钥全部保留；设置页 `v0.4.1 / BUILD 38` + 审计绿色；visitor `/health` ok/v1.2.0、LED 绿色待机。还原原 config 并重启后：main 4074+asr 4108+tts 4113+frpc 4146、resumed t191、LOCKED、`/health` ok、草稿空、3 轮 A2UI 对话+17:34、boot 221、时钟 23:39:45。
 - 已知未关闭项：OTA 失败/PENDING/超时/回滚场景、生产 HTTPS 更新源/密钥轮换、frp 服务器证书校验、审计外部锚定、真人语音 WER/Piper 听感、TalkBack/大字体 PIN、长稳/热测/托管 CI/许可等（P0–P3 见 readiness 文档）。
