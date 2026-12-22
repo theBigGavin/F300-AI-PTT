@@ -7,8 +7,8 @@
 - 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `2fae64a50e0298312327fae6dbde0b45b5bf4efccf3bd5306bd3334795b2cb5d`（297,268,231 B / 283.50 MB）；standalone `ecd2431a…d228708`、release `146e4bc0…1eadd`、debug `f77a71c9…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
 - 设备当前安装：kiosk `2fae64a5…`，`lastUpdateTime=2026-12-23 02:12:55`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
-- 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f` 历史构建均通过干净克隆 6/6；**R89 最终构建（HEAD `297fcf3`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 307.8s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
-- 最近提交：`a32e619`（R89 干净克隆记录）、`297fcf3`（R89 审计链头显示）、`eadd7ac`（R88 干净克隆记录）、`e809a1f`（R88 Range 续传/空间预检）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）。本地 `main` 领先 `origin/main`（`bb49c34`）4 个提交，GitHub HTTPS 恢复后需补推。
+- 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
+- 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
 
 ## 2. 结论（Go / No-Go）
 
