@@ -99,3 +99,12 @@
 - **零文字会话**：`TeWorkspaceActivity.selectSession` 对空 `messages` 显示「该会话暂无可显示的文字记录（可能只有图片、工具调用或尚未产生回复）；当前对话未被替换。」并滚到顶部；错误卡同样滚到顶部；不清空本地对话/session。
 - **真实 E2E**：真实工作区 声谈 `3789441b-…`（13 会话）/F300 `81726ac0-…`（8）/default-workspace `0cc1b76a-…`（1）；真实聊天 `X-F300-Workspace-Id` → `session-01fbbff6-…`（200，1.4 s，VoiceReply「实时续聊验证通过。」）；`X-F300-Session-Id` → 同 id、无 reset、回复「第二轮续聊成功。」（1.1 s）；记录 4 条 UAUA 干净文本；真机载入真实会话 2 条、新会话 4 条历史，最后「新建会话」清空并保留真实工作区 id。证据 `verification/audit-2026-12-21/round64-*`。
 - **仍未做**：真实 PTT 语音轮次（ASR→粘性 session→resume→TTS）复测；真实 DSH 的 UI「新建工作区」；纯图/工具会话的图片/工具输出展示（当前只读文本）；验证会话保留在声谈历史（未删除）；standard 字号/instrumentation 未跑。
+
+## 9. Round 67 进展（历史 `_no-cwd` 测试会话迁入正式声谈目录）
+
+- **背景**：正式声谈工作区 `3789441b-a371-4f84-b382-4557952168c4` 位于 `C:\Users\guowe\Documents\声谈`，原有 13 个会话；`~/.dsh/sessions/_no-cwd/` 还留有 30 个 2026-12-18～12-22 的旧声谈测试会话（无 `cwd`、未归属工作区）。用户要求迁入正式声谈目录。
+- **迁移**（`verification/audit-2026-12-21/round67-migrate-legacy-sessions.cjs`，备份 `.cache/legacy-migration-backup/`）：
+  - 每个 `session.v4.jsonl.zstd` 仅重写第一个 zstd frame（header 加 `"cwd":"C:\\Users\\guowe\\Documents\\声谈"`），后续事件帧逐字节保留；30 个目录从 `_no-cwd/` 移到官方项目目录 `--C-Users-guowe-Documents-~58F0~8C08--/`；projcache `record.identity.cwd` 补官方路径。
+  - live registry：临时维护路由更新内存 header/path 缓存 → `attachSession` + `insertSessionBefore(id, undefined)`；最终 `workspace.json` 为原 13 个 + 迁移 30 个（新→旧）= 43；临时路由已移除、桥接已重载，产品代码无改动。
+- **验证**：43 个日志逐帧解压 1071 事件 0 错误；live `/shengtan/sessions` 43 个、迁移标题真实；`session-18415955-…` 记录读取 2 条；`session-3b24749e-…` 带 `X-F300-Session-Id` 真实续聊成功（同 id、无 reset、记录 2→4 条）；真机 `工作区与会话` 显示「声谈，43 个会话」并可见迁移后的旧标题；当前会话 `session-01fbbff6-…` 未变。
+- **边界/后续**：DSH 桌面 UI 若缓存旧列表需刷新/重开；历史助手正文中旧 desktop 路径文字保持原样；两个原有空会话仍无标题；仅 1 个迁移会话做真实续聊；无 APK 改动，沿用 Round66 产物；备份留在本地 `.cache/legacy-migration-backup/`（未入库）。
