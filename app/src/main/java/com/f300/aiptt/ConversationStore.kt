@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ChatMessage(val role: String, val content: String)
+data class ChatMessage(val role: String, val content: String, val time: Long = 0L)
 
 class ConversationStore(
     context: Context,
@@ -26,7 +26,7 @@ class ConversationStore(
                 val role = item.optString("role")
                 val content = item.optString("content")
                 if ((role == "user" || role == "assistant") && content.isNotBlank()) {
-                    add(ChatMessage(role, content))
+                    add(ChatMessage(role, content, item.optLong("time", 0L)))
                 }
             }
         }
@@ -36,7 +36,7 @@ class ConversationStore(
         val updated = (messages() + message).takeLast(20)
         val array = JSONArray()
         updated.forEach {
-            array.put(JSONObject().put("role", it.role).put("content", it.content))
+            array.put(JSONObject().put("role", it.role).put("content", it.content).put("time", it.time))
         }
         vault.save(array.toString())
     }

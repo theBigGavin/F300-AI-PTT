@@ -25,6 +25,8 @@ internal class TeA2uiRenderer(
     private val palette: TePalette = TePalettes.putty,
     private val onAction: (surfaceId: String, event: A2uiEvent) -> Unit,
     private val onStateChanged: () -> Unit = {},
+    /** Arrival timestamp (epoch ms) for the message that owns a surface; 0 hides the footer. */
+    private val timeForSurface: (surfaceId: String) -> Long = { 0L },
 ) {
     private companion object {
         const val MAX_DEPTH = 12
@@ -207,6 +209,7 @@ internal class TeA2uiRenderer(
             }
             card.addView(row)
         }
+        appendTimeFooter(card, surfaceId, palette.onCardSoft)
         return card
     }
 
@@ -331,7 +334,23 @@ internal class TeA2uiRenderer(
             }
             card.addView(row)
         }
+        appendTimeFooter(card, surfaceId, palette.draftProposalNote)
         return card
+    }
+
+    /** Small arrival time inside the assistant card (bottom-right), hidden for unknown/legacy times. */
+    private fun appendTimeFooter(card: LinearLayout, surfaceId: String, color: Int) {
+        val label = MessageClock.format(timeForSurface(surfaceId))
+        if (label.isEmpty()) return
+        card.addView(TextView(activity).apply {
+            text = label
+            textSize = 9.5f
+            setTextColor(color)
+            gravity = Gravity.END
+            typeface = Typeface.create("monospace", Typeface.NORMAL)
+            setPadding(0, dp(8), 0, 0)
+            contentDescription = "消息时间 $label"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun txt(value: String, sp: Int, color: Int, medium: Boolean = false): TextView = TextView(activity).apply {

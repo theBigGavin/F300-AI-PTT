@@ -52,6 +52,17 @@ internal object A2uiReplyParser {
         return store.applyAll(reply.a2uiMessages)
     }
 
+    /** Surface ids created by this reply (used to attach the arrival timestamp to its cards). */
+    fun createdSurfaceIds(reply: ParsedAgentReply): List<String> {
+        if (!reply.structured) return emptyList()
+        val ids = ArrayList<String>()
+        for (message in reply.a2uiMessages) {
+            val id = message.optJSONObject("createSurface")?.optString("surfaceId").orEmpty()
+            if (id.isNotBlank()) ids.add(id)
+        }
+        return ids
+    }
+
     private fun isSupported(message: JSONObject): Boolean =
         message.has("createSurface") || message.has("updateComponents") ||
             message.has("updateDataModel") || message.has("deleteSurface")

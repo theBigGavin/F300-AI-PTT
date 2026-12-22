@@ -96,7 +96,7 @@ internal class DshWorkspaceClient(
             val item = array.optJSONObject(i) ?: continue
             val role = item.optString("role")
             val text = item.optString("text")
-            if ((role == "user" || role == "assistant") && text.isNotBlank()) messages.add(ChatMessage(role, text))
+            if ((role == "user" || role == "assistant") && text.isNotBlank()) messages.add(ChatMessage(role, text, item.optLong("time", 0L)))
         }
         // The local conversation view is capped at the newest 20 messages.
         return DshTranscript(

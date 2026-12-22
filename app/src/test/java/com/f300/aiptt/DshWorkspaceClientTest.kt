@@ -104,6 +104,8 @@ class DshWorkspaceClientTest {
             assertEquals("第3条", transcript.messages.first().content)
             assertEquals("第22条", transcript.messages.last().content)
             assertEquals("assistant", transcript.messages.first().role)
+            assertEquals(1003L, transcript.messages.first().time)
+            assertEquals(1022L, transcript.messages.last().time)
             assertTrue("client-side truncation must be reported", transcript.truncated)
             val request = server.takeRequest()
             assertEquals("/shengtan/sessions/session-11111111-2222-3333-4444-555555555555/messages", request.path)

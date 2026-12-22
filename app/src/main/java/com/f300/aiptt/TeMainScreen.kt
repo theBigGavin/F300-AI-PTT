@@ -79,10 +79,12 @@ internal class TeMainScreen(
     private lateinit var signalIcon: TePixelIconView
     private lateinit var batteryIcon: TePixelIconView
     private lateinit var clockView: TextView
+    private val surfaceTimes = HashMap<String, Long>()
     private val renderer = TeA2uiRenderer(
         activity, store, palette,
         onAction = { id, event -> listener.onSurfaceAction(id, event) },
         onStateChanged = { renderSurfaces() },
+        timeForSurface = { id -> surfaceTimes[id] ?: 0L },
     )
     private val renderedSurfaces = LinkedHashMap<String, View>()
     private val renderedRevisions = HashMap<String, Long>()
@@ -134,17 +136,35 @@ internal class TeMainScreen(
         voicePlayback = null
         renderedSurfaces.clear()
         renderedRevisions.clear()
+        surfaceTimes.clear()
         thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
-    fun addUserMessage(text: String) {
+    /** Associates A2UI cards created by one assistant message with its arrival time. */
+    fun setSurfaceTimes(surfaceIds: List<String>, timeMs: Long) {
+        if (timeMs <= 0L) return
+        for (id in surfaceIds) if (id.isNotBlank()) surfaceTimes[id] = timeMs
+    }
+
+    fun addUserMessage(text: String, timeMs: Long = 0L) {
         thread.removeView(emptyView)
-        thread.addView(TextView(activity).apply {
-            this.text = text; textSize = 22f; setTextColor(palette.card); setBackgroundColor(palette.onPage)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(15), dp(9), dp(15), dp(10)); setLineSpacing(dp(2).toFloat(), 1f)
+        val timeLabel = MessageClock.format(timeMs)
+        val bubble = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(palette.onPage, TeTokens.R_CARD)
+            setPadding(dp(15), dp(9), dp(15), dp(8))
             tag = "user"
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            addView(TextView(activity).apply {
+                this.text = text; textSize = 22f; setTextColor(palette.card)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setLineSpacing(dp(2).toFloat(), 1f)
+            })
+            if (timeLabel.isNotEmpty()) addView(mono(timeLabel, 9, palette.onDockSoft, true).apply {
+                gravity = Gravity.END; setPadding(0, dp(4), 0, 0)
+                contentDescription = "消息时间 $timeLabel"
+            })
+        }
+        thread.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END; bottomMargin = dp(12); leftMargin = dp(48)
         })
         scrollToLatest()
@@ -188,8 +208,9 @@ internal class TeMainScreen(
     }
 
     /** Plain-text assistant replies (legacy/local models) remain readable without A2UI. */
-    fun addPlainAssistantReply(text: String) {
+    fun addPlainAssistantReply(text: String, timeMs: Long = 0L) {
         thread.removeView(emptyView)
+        val timeLabel = MessageClock.format(timeMs)
         // Plain replies have no VoiceReply play bar, so the card itself is a replay control
         // (tap to speak this reply). VoiceReply cards keep their own inline play/stop bar.
         thread.addView(LinearLayout(activity).apply {
@@ -205,7 +226,14 @@ internal class TeMainScreen(
                 this.text = text; textSize = 20f; setTextColor(palette.onCard)
                 setLineSpacing(dp(3).toFloat(), 1f)
             })
-            addView(mono("▶ 点按重播", 9, palette.tealInk, true).apply { setPadding(0, dp(7), 0, 0) })
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(7), 0, 0)
+                addView(mono("▶ 点按重播", 9, palette.tealInk, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (timeLabel.isNotEmpty()) addView(mono(timeLabel, 9, palette.muted, true).apply {
+                    contentDescription = "消息时间 $timeLabel"
+                })
+            })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
         scrollToLatest()
     }

@@ -719,8 +719,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         // Optimistic confirmation: the user message is accepted and shown in the conversation
         // immediately; only the Agent reply is awaited. The draft is cleared now (not after the
         // reply), so a slow Agent turn never leaves the confirmed message sitting in the composer.
-        store.append(ChatMessage("user", text))
-        screen.addUserMessage(text)
+        val sentAt = System.currentTimeMillis()
+        store.append(ChatMessage("user", text, sentAt))
+        screen.addUserMessage(text, sentAt)
         screen.clearComposer()
         undoStack.clear()
         screen.showPendingReply("已发送，$targetName 正在处理…")
@@ -754,12 +755,18 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     screen.setSending(false)
                     screen.clearPendingReply()
                     if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
-                    store.append(ChatMessage("assistant", reply))
+                    val replyAt = System.currentTimeMillis()
+                    store.append(ChatMessage("assistant", reply, replyAt))
                     val parsed = A2uiReplyParser.parse(reply)
                     if (parsed.structured) {
-                        if (!A2uiReplyParser.apply(a2uiStore, parsed)) screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } })
+                        val surfaceIds = A2uiReplyParser.createdSurfaceIds(parsed)
+                        if (A2uiReplyParser.apply(a2uiStore, parsed)) {
+                            screen.setSurfaceTimes(surfaceIds, replyAt)
+                        } else {
+                            screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } }, replyAt)
+                        }
                     } else {
-                        screen.addPlainAssistantReply(parsed.plainText.ifBlank { reply })
+                        screen.addPlainAssistantReply(parsed.plainText.ifBlank { reply }, replyAt)
                     }
                     setIdleStatus()
                     render()
@@ -880,13 +887,14 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         a2uiStore.removeAll()
         for (message in store.messages()) {
             if (message.role == "user") {
-                screen.addUserMessage(message.content)
+                screen.addUserMessage(message.content, message.time)
             } else {
                 val parsed = A2uiReplyParser.parse(message.content)
                 if (parsed.structured && A2uiReplyParser.apply(a2uiStore, parsed)) {
+                    screen.setSurfaceTimes(A2uiReplyParser.createdSurfaceIds(parsed), message.time)
                     screen.renderSurfaces()
                 } else {
-                    screen.addPlainAssistantReply(parsed.plainText.ifBlank { message.content })
+                    screen.addPlainAssistantReply(parsed.plainText.ifBlank { message.content }, message.time)
                 }
             }
         }
