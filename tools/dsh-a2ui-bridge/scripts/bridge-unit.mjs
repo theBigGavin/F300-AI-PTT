@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apply } from '../index.js';
 
@@ -37,9 +37,12 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' } }) {
+function makeHarness({ createAgent, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null }) {
   const state = { effects: [], logs: [], creations: [], disposedSessions: [], cancelled: [], routes: new Map() };
   const ctx = {
+    get(name) {
+      return name === 'workspaceRegistry' ? workspaceRegistry : undefined;
+    },
     logger: {
       info: (message) => state.logs.push(`info ${message}`),
       warn: (message) => state.logs.push(`warn ${message}`),
@@ -914,6 +917,68 @@ await test('managed frpc writes a generated config from pairing credentials and 
     await rm(dir, { recursive: true, force: true });
   }
   return { configGenerated: true, missingBinarySkipped: true, bridgeHealthy: true };
+});
+
+await test('voice sessions run in the explicit workspace cwd, register/attach there, and expose it in /health', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-workspace-'));
+  const workspaceDir = path.join(dir, '声谈工作区');
+  const created = [];
+  const attached = [];
+  const registry = {
+    async create(workspacePath, title) {
+      created.push({ path: workspacePath, title });
+      return {
+        id: 'ws-unit-1',
+        path: workspaceDir,
+        title,
+        async attachSession(sessionId) { attached.push(sessionId); },
+      };
+    },
+  };
+  const bridge = await startBridge({
+    workspaceRegistry: registry,
+    config: { workspacePath: workspaceDir, workspaceTitle: '声谈测试' },
+    createAgent(options, state) {
+      const idle = deferred();
+      const source = { kind: 'model', provider: options.agentOptions.provider, model: options.agentOptions.model };
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { idle.resolve(); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: {
+            async readEvents() {
+              return [
+                { type: 'turn/start', seq: 1, data: { turn: 1 } },
+                { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', source, content: [{ type: 'text', text: '工作区绑定测试回复' }] }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } },
+                { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+              ];
+            },
+          },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const healthBefore = await (await fetch(`${bridge.url}/health`)).json();
+    assert.deepEqual(healthBefore.workspace, { title: '声谈测试', path: workspaceDir });
+    const response = await postChat(bridge.url, { model: 'dsh-a2ui', messages: [{ role: 'user', content: '测试工作区' }] });
+    assert.equal(response.status, 200, response.text);
+    const sessionId = response.headers.get('x-dsh-session-id');
+    assert.equal(bridge.state.creations.length, 1);
+    assert.equal(bridge.state.creations[0].meta.cwd, workspaceDir, 'session header cwd must be the workspace path, not the profile dir');
+    assert.deepEqual(created, [{ path: workspaceDir, title: '声谈测试' }]);
+    assert.deepEqual(attached, [sessionId], 'created session must be attached to the workspace');
+    assert.ok(existsSync(workspaceDir), 'workspace directory exists');
+    await waitFor(() => bridge.state.disposedSessions.includes(sessionId), 'workspace test handle disposal');
+    assert.ok(bridge.state.logs.every((line) => !line.includes('workspace registration failed')), bridge.state.logs.join('\n'));
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { workspaceCwd: true, attached: true, healthWorkspace: true };
 });
 
 // ---------------------------------------------------------------------------

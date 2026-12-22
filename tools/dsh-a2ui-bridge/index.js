@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import qrcode from './vendor/qrcode.mjs';
 
 const PLUGIN_NAME = 'dsh-shengtan-a2ui-bridge';
@@ -52,6 +52,8 @@ const DEFAULTS = Object.freeze({
   pairingConfigPath: '',
   conversationContext: 'last_user',
   frpcBinaryPath: '',
+  workspacePath: '',
+  workspaceTitle: '声谈',
 });
 
 /** Cordis waits for required services before invoking apply. */
@@ -106,6 +108,20 @@ function shortSessionId(sessionId) {
 // Configuration
 // ---------------------------------------------------------------------------
 
+/** Expands `~`/`~/…` and requires an absolute directory path; empty means "use default". */
+function expandWorkspacePath(raw, label = 'workspacePath') {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (trimmed === '') return '';
+  let expanded = trimmed;
+  if (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    expanded = join(homedir(), trimmed.slice(1).replace(/^[\\/]+/, ''));
+  }
+  if (!isAbsolute(expanded)) {
+    throw new TypeError(`${PLUGIN_NAME}: ${label} must be an absolute path or start with ~/`);
+  }
+  return resolve(expanded);
+}
+
 function normalizeConfig(raw) {
   if (raw === undefined || raw === null) raw = {};
   if (!isRecord(raw)) throw new TypeError(`${PLUGIN_NAME}: config must be an object`);
@@ -123,6 +139,8 @@ function normalizeConfig(raw) {
   const pairingConfigPath = value('pairingConfigPath');
   const conversationContext = value('conversationContext');
   const frpcBinaryPath = value('frpcBinaryPath');
+  const workspacePathRaw = value('workspacePath');
+  const workspaceTitleRaw = value('workspaceTitle');
 
   if (typeof host !== 'string' || host.trim() === '') {
     throw new TypeError(`${PLUGIN_NAME}: config.host must be a non-empty string`);
@@ -186,6 +204,17 @@ function normalizeConfig(raw) {
   if (typeof frpcBinaryPath !== 'string') {
     throw new TypeError(`${PLUGIN_NAME}: config.frpcBinaryPath must be a string`);
   }
+  if (typeof workspacePathRaw !== 'string') {
+    throw new TypeError(`${PLUGIN_NAME}: config.workspacePath must be a string`);
+  }
+  if (typeof workspaceTitleRaw !== 'string') {
+    throw new TypeError(`${PLUGIN_NAME}: config.workspaceTitle must be a string`);
+  }
+  const workspacePath = expandWorkspacePath(workspacePathRaw, 'config.workspacePath');
+  const workspaceTitle = workspaceTitleRaw.trim() === '' ? '声谈' : workspaceTitleRaw.trim();
+  if (workspaceTitle.length > 64) {
+    throw new TypeError(`${PLUGIN_NAME}: config.workspaceTitle must be at most 64 characters`);
+  }
 
   const provider = raw.provider;
   const model = raw.model;
@@ -216,6 +245,8 @@ function normalizeConfig(raw) {
     pairingConfigPath: pairingConfigPath.trim(),
     conversationContext,
     frpcBinaryPath: frpcBinaryPath.trim(),
+    workspacePath,
+    workspaceTitle,
     routeOverride: hasRouteOverride
       ? Object.freeze({
         provider: provider.trim(),
@@ -656,6 +687,72 @@ export async function apply(ctx, rawConfig) {
     return { selection, source: 'agentDefaultModel' };
   }
 
+  // Voice sessions belong in an explicit user-facing workspace, not in the desktop profile
+  // directory. Resolution order: pairing-file workspacePath (editable in the DSH pairing modal),
+  // plugin config.workspacePath, then ~/Documents/声谈. The directory is created on demand and
+  // registered through DSH's workspaceRegistry so the sessions appear under a real workspace in
+  // the DSH GUI; the session header gets meta.cwd and is attached to that workspace after creation.
+  function workspaceRegistryService() {
+    try {
+      const viaGet = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined;
+      if (viaGet) return viaGet;
+    } catch { /* optional service */ }
+    try {
+      return ctx.workspaceRegistry;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function workspaceConfig() {
+    const pairing = readPairingFileObject();
+    const fromPairing = pairing && typeof pairing.workspacePath === 'string' ? pairing.workspacePath.trim() : '';
+    let pathValue = '';
+    if (fromPairing !== '') {
+      try {
+        pathValue = expandWorkspacePath(fromPairing, 'pairing.workspacePath');
+      } catch {
+        pathValue = '';
+      }
+    }
+    if (pathValue === '') {
+      pathValue = config.workspacePath !== '' ? config.workspacePath : join(homedir(), 'Documents', '声谈');
+    }
+    return { path: pathValue, title: config.workspaceTitle };
+  }
+
+  function workspaceHealthInfo() {
+    try {
+      const settings = workspaceConfig();
+      return { title: settings.title, path: settings.path };
+    } catch {
+      return null;
+    }
+  }
+
+  async function prepareWorkspace() {
+    const settings = workspaceConfig();
+    try {
+      mkdirSync(settings.path, { recursive: true });
+    } catch (error) {
+      logWarn(`workspace directory unavailable code=${safeErrorCode(error)}`);
+      throw new BridgeError(503, 'workspace_unavailable', `声谈工作区目录不可用：${settings.path}`, 'server_error');
+    }
+    const registry = workspaceRegistryService();
+    if (registry && typeof registry.create === 'function') {
+      try {
+        const workspace = await registry.create(settings.path, settings.title);
+        if (workspace && typeof workspace.attachSession === 'function') {
+          return { id: workspace.id, path: workspace.path, title: workspace.title, workspace };
+        }
+        logWarn('workspace registry returned an unusable workspace; using explicit cwd only');
+      } catch (error) {
+        logWarn(`workspace registration failed code=${safeErrorCode(error)}; using explicit cwd only`);
+      }
+    }
+    return { id: null, path: resolve(settings.path), title: settings.title, workspace: null };
+  }
+
   function sessionHeaders(sessionId) {
     return {
       'X-DSH-Protocol': PROTOCOL,
@@ -801,6 +898,14 @@ export async function apply(ctx, rawConfig) {
     if (apiToken.length < 24 || apiToken.length > 256) {
       throw pairingError('pairing_config_invalid', '配对配置无效：缺少至少 24 位的 apiToken（或桥接 authToken）。');
     }
+    let workspacePath = '';
+    if (typeof cfg.workspacePath === 'string' && cfg.workspacePath.trim() !== '') {
+      try {
+        workspacePath = expandWorkspacePath(cfg.workspacePath, 'workspacePath');
+      } catch {
+        throw pairingError('pairing_config_invalid', '配对配置无效：workspacePath');
+      }
+    }
     const fields = [
       ['v', '1'],
       ['agentId', agentId],
@@ -819,7 +924,7 @@ export async function apply(ctx, rawConfig) {
     const uri = 'f300://pair?' + fields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
     return {
       agentId, name, serverName, bindPort, apiBasePath,
-      frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds, uri,
+      frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds, uri, workspacePath,
     };
   }
 
@@ -861,6 +966,7 @@ export async function apply(ctx, rawConfig) {
         fingerprint: pairing.fingerprint,
         expiresAt: pairing.expiresAt,
         ttlSeconds: pairing.ttlSeconds,
+        workspacePath: pairing.workspacePath || '',
         uriLength: pairing.uri.length,
         pairingUri: pairing.uri,
         qrDataUrl: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
@@ -899,6 +1005,7 @@ export async function apply(ctx, rawConfig) {
         fingerprint: pairing.fingerprint,
         expiresAt: pairing.expiresAt,
         ttlSeconds: pairing.ttlSeconds,
+        workspacePath: pairing.workspacePath || '',
         uriLength: pairing.uri.length,
         qrDataUrl: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
       });
@@ -1019,6 +1126,19 @@ async function servePairingSetupRoute(req, res) {
     const frpsToken = textField('frpsToken', { min: 8, max: 256 });
     const bindPort = intField('bindPort', 1024, 65535, 18102);
     const ttlSeconds = intField('ttlSeconds', 60, 604800, 604800);
+    let workspacePath = '';
+    if (typeof body.workspacePath === 'string' && body.workspacePath.trim() !== '') {
+      try {
+        workspacePath = expandWorkspacePath(body.workspacePath, 'workspacePath');
+      } catch {
+        throw new BridgeError(400, 'pairing_setup_invalid', '配对设置无效：workspacePath 必须是绝对路径或以 ~/ 开头。', 'invalid_request_error');
+      }
+      try {
+        mkdirSync(workspacePath, { recursive: true });
+      } catch {
+        throw new BridgeError(500, 'workspace_unavailable', '无法创建声谈工作区目录；请检查路径与权限。', 'server_error');
+      }
+    }
 
     let fingerprint;
     if (typeof body.fingerprint === 'string' && body.fingerprint.trim() !== '') {
@@ -1050,6 +1170,7 @@ async function servePairingSetupRoute(req, res) {
       v: 1, agentId, name, serverName,
       secretKey: randomBytes(32).toString('hex'),
       bindPort, frpsAddr, frpsPort, frpsToken, fingerprint, ttlSeconds,
+      ...(workspacePath !== '' ? { workspacePath } : {}),
       apiToken,
     };
     try {
@@ -1065,8 +1186,10 @@ async function servePairingSetupRoute(req, res) {
     const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
     logInfo(`pairing setup saved agent=${agentId} frps=${frpsAddr}:${frpsPort} auth=${config.authToken !== '' && !rotateApiToken ? 'profile' : 'pairing-file'} rotated=${rotateApiToken}`);
     try { syncManagedFrpc(); } catch (error) { logWarn(`managed frpc sync failed code=${safeErrorCode(error)}`); }
+    try { await prepareWorkspace(); } catch (error) { logWarn(`workspace preparation after pairing setup failed code=${safeErrorCode(error)}`); }
     sendJson(res, 200, {
       status: 'ok', agentId, name, serverName, bindPort, frpsAddr, frpsPort, fingerprint, expiresAt, ttlSeconds,
+      workspacePath,
       authMode: config.authToken !== '' && !rotateApiToken ? 'profile' : 'pairing-file',
       tokenRotated: rotateApiToken,
     }, { 'Cache-Control': 'no-store' });
@@ -1084,12 +1207,20 @@ async function runCompletion(prompt, entry, res) {
     const sessionId = `session-${randomUUID()}`;
     const aborter = entry.aborter;
     let timer;
+    let workspace;
 
     try {
+      try {
+        workspace = await prepareWorkspace();
+      } catch (error) {
+        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+        throw error;
+      }
       let handle;
       try {
         const createOptions = {
           sessionId,
+          meta: { cwd: workspace.path },
           agentOptions: { ...selection },
           signal: aborter.signal,
         };
@@ -1110,6 +1241,13 @@ async function runCompletion(prompt, entry, res) {
       entry.handle = handle;
       entry.agent = handle.agent;
       entry.sessionId = handle.agent.id;
+      if (workspace.workspace && typeof workspace.workspace.attachSession === 'function') {
+        try {
+          await workspace.workspace.attachSession(handle.agent.id);
+        } catch (error) {
+          logWarn(`workspace attach failed session=${handle.agent.id} (${safeErrorCode(error)})`);
+        }
+      }
 
       if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
 
@@ -1312,6 +1450,7 @@ async function runCompletion(prompt, entry, res) {
           plugin: PLUGIN_NAME,
           version: PLUGIN_VERSION,
           model,
+          workspace: workspaceHealthInfo(),
         });
         return;
       }

@@ -161,6 +161,7 @@ window.__ModuleLoader__.load({
       const [setup, setSetup] = useState({
         agentId: 'DSH-LOCAL', name: 'DSH 桌面 Agent', serverName: '',
         frpsAddr: '', frpsPort: '7000', frpsToken: '', bindPort: '18102',
+        workspacePath: '',
       });
       const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
       const requestRef = useRef(0);
@@ -226,7 +227,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({
               agentId: setup.agentId.trim(), name: setup.name.trim(), serverName: setup.serverName.trim(),
               frpsAddr: setup.frpsAddr.trim(), frpsPort: Number(setup.frpsPort), frpsToken: setup.frpsToken,
-              bindPort: Number(setup.bindPort), rotateApiToken: rotateToken,
+              bindPort: Number(setup.bindPort), rotateApiToken: rotateToken, workspacePath: setup.workspacePath.trim(),
             }),
           });
           let body = null;
@@ -327,6 +328,7 @@ window.__ModuleLoader__.load({
             agentId: data.agentId || '', name: data.name || '', serverName: data.serverName || '',
             frpsAddr: data.frpsAddr || '', frpsPort: String(data.frpsPort != null ? data.frpsPort : 7000),
             frpsToken: '', bindPort: String(data.bindPort != null ? data.bindPort : 18102),
+            workspacePath: data.workspacePath || '',
           });
         }
         setRotateToken(false);
@@ -391,6 +393,7 @@ window.__ModuleLoader__.load({
           h('span', { style: styles.fieldHint }, '仅保存在本机配对文件（0600）；默认隐藏输入内容。'),
         ),
         field('bind-port', '本机回连端口 *', 'bindPort', { required: true, inputMode: 'numeric', placeholder: '18102', hint: '声谈经隧道回连本机的端口，默认 18102。' }),
+        field('workspace-path', '声谈工作区目录（可选）', 'workspacePath', { placeholder: '留空 = ~/Documents/声谈', hint: '声谈的 DSH 会话在此目录创建并归入同名工作区；支持绝对路径或 ~/ 开头，留空使用默认 ~/Documents/声谈。' }),
         h('label', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '12px', lineHeight: 1.5, cursor: 'pointer' }, htmlFor: 'shengtan-setup-rotate' },
           h('input', {
             id: 'shengtan-setup-rotate', type: 'checkbox', checked: rotateToken,
