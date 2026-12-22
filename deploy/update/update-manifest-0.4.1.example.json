@@ -5,8 +5,8 @@
   "mirrors": [
     "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
   ],
-  "sha256": "0d94630be11064c4e643e0be17175511bfb7d13e679d260decd10a8ab0aa8207",
+  "sha256": "ad1fdf1dc7a22b70014918c8a13722e65416851810970fed77399dc116fd48e0",
   "size": 297268231,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "jF5nKm7YgAZzwTowWauvY4+2kzBEa2izLf8o4dLNZhVcGugQjUGqoX2SX1Mt1UZoxBScZFTuQrwQjVA7yuhdI2ml1oKrI+Q/6/BRhgCrDKXuV5IQkPyi0ce8wZepdJb0bsFmPrDurRJ6zWi00K6vGbO1JnUlAx6QI4KvIw08MB0xgkMFxafOZGsZ1kWDTVkL2LawkjI4TMzbTIrGTFsH1NcOKiUq+YJU2zlszg2+MiEO2OWRILjt6fwa4XgI576bD5K2Qz00IV83BCr7JeuM0kLLfyTfua2C2tJrKO/2tOOet0jz8XuKj/jiLnZ9lPTyxIMbE4jGOgXqdUDWUwfO3Q=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含 Range 续传/空间预检/mirrors）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "IdhebHRBpqOL7VlP6yWLVN0zz0GL6Vjnpl8A4/RDGx1LbLJlAZsDGvnf9u75o40ktJo8aHbhJlfKc8Zw2+zwqwv9wBVL6Vp/x8yGTaFMr5/dzT/uP1N5JGlmAKsgAbkSmK5/aYQDU8meSDguBAzZ1ngfkScvDqCCJkJBSrXpFrejobXZuS+S5QzWbWrRaCSOzITj+TRy8zEvrITS31iZO5x5Kl+/gd3jnodh1zMFkAMeFuXN/xmivw7g4pRrOYi+YjLGiyuADd2Yl+WU3Kh9YKBnhHiWrveCsPx1U+/TURomUlnEr1wBpmOw154PyUMk73H1rOm5z9nNR9B8D1xPNQ=="
 }
