@@ -507,6 +507,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 94 验证（GitHub Release 直连真机尝试；阴性，纯验证，无产品改动，2026-12-23 02:50–03:10）
+
+- 主机：公开 `cli/cli` v2.62.0 release asset `gh_2.62.0_checksums.txt`（1856 B，sha `89dc6f52…`）curl HTTP 200 获取成功；`gh_2.62.0_windows_amd64.zip` HEAD 显示 302→release-assets、200、Content-Length 13,139,194、Accept-Ranges: bytes，但主机下载在 1,077,504 B 中断（missing close_notify）。
+- 清单：临时签名 v39 `0.4.2-github-transport`，`apkUrl` 直指 GitHub checksums.txt URL，sha256/size 为该 1856 B 资产；canonical `3d2c0468…`；本地 18080 提供清单 + adb reverse 18080。设备发现「v0.4.2-github-transport / 39」。
+- 设备：两次点「下载并安装」→「正在下载 v0.4.2-github-transport… / 取消下载」→ 约 30s（首次）/23s（重试）后 UI「更新下载未完成 / 网络超时，请检查 WiFi 后重试」；updates 目录为空；设备保持 38/0.4.1；未进入 SHA/归档校验。本机清单服务两次 GET 200。结论：当前设备 Wi-Fi 直连 GitHub 连 1.8 KB 都超时，不宜作直连/唯一更新源；GitHub 仅可考虑作经稳定代理/网络的备用镜像。
+- 清理/最终态：还原 config 47B、清 updates 缓存 0、停清单服务器 pid 24704、移除 reverse、删临时密钥/文件；kill 旧进程后单实例 main 15600+asr 15619+tts 15631+frpc 15663、resumed t221、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样、审计 3056B+189B 链未动、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:50:25；kiosk SHA-256 `2fae64a5…` 与 dist 一致。无产品改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round94-*`。
+
 ### Round 93 验证（取消 + 强停 + 重启后 Range 续传；纯验证，无产品改动，2026-12-23 02:40–03:10）
 
 - 限速服务器 `slow_range_server.py`（18080）：无 Range 200 慢流（64KiB/20ms）；Range 请求 206 快速剩余。清单 v39 `0.4.2-ota-fail`（单源，临时 minSdk 29 目标 300,102,651 B，sha `f874ddec…`；发布密钥签名 canonical `82a881ee…`）。
