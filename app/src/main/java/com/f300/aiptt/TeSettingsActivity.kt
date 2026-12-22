@@ -49,6 +49,7 @@ class TeSettingsActivity : Activity() {
     private lateinit var networkSub: TextView
     private lateinit var kioskSub: TextView
     private lateinit var kioskButton: TextView
+    private lateinit var auditSub: TextView
     private lateinit var updateSub: TextView
     private lateinit var updateButton: TextView
     private lateinit var updateDetail: TextView
@@ -377,6 +378,11 @@ class TeSettingsActivity : Activity() {
         updateSub = update.second; updateButton = update.third
         rows.addView(update.first)
         addView(rows)
+        auditSub = ui.txt("审计完整性：检查中…", 11f, palette.muted).apply {
+            setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(3)); maxLines = 3
+            contentDescription = "Kiosk 审计完整性状态"
+        }
+        addView(auditSub)
         updateDetail = ui.txt("", 11.5f, palette.onPageSoft).apply {
             setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(7), ui.dp(4), ui.dp(3)); visibility = View.GONE
         }
@@ -524,7 +530,9 @@ class TeSettingsActivity : Activity() {
             bootCount = currentBootCount(),
             elapsedMs = SystemClock.elapsedRealtime(),
             chainFile = File(filesDir, KioskAuditLog.CHAIN_FILE),
+            signer = AndroidKeyStoreAuditSigner,
         )
+        if (::auditSub.isInitialized) renderAuditIntegrity()
     }
 
     private fun savePinGuard() {
@@ -675,6 +683,29 @@ class TeSettingsActivity : Activity() {
         kioskSub.setTextColor(if (enabled) positiveTeal else palette.muted)
         kioskButton.text = if (enabled) "退出 Kiosk" else "开启 Kiosk"
         kioskButton.setTextColor(if (enabled) palette.danger else palette.onCard)
+        renderAuditIntegrity()
+    }
+
+    /**
+     * In-app integrity check: unkeyed hash chain plus (once the Keystore HMAC key exists) every
+     * device MAC, verified in constant time. A root attacker who recomputes the SHA-256 chain/head
+     * without the non-exportable Keystore key fails here; stripping the MAC metadata is rejected by
+     * requireMac once the key exists.
+     */
+    private fun renderAuditIntegrity() {
+        if (!::auditSub.isInitialized) return
+        val result = KioskAuditLog.verify(
+            File(filesDir, KioskAuditLog.FILE_NAME),
+            File(filesDir, KioskAuditLog.CHAIN_FILE),
+            signer = AndroidKeyStoreAuditSigner,
+            requireMac = AndroidKeyStoreAuditSigner.hasKey(),
+        )
+        auditSub.text = when {
+            !result.ok -> "审计完整性：异常 · ${result.reason}"
+            result.macVerified -> "审计完整性：正常 · ${result.chainedLines} 条链式记录，${result.macProtectedLines} 条设备 MAC 校验通过"
+            else -> "审计完整性：正常（仅哈希链）· ${result.chainedLines} 条链式记录；设备 MAC 尚未启用"
+        }
+        auditSub.setTextColor(if (result.ok) positiveTeal else palette.danger)
     }
 
     private fun updateNetworkStatus() {

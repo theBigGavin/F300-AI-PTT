@@ -78,6 +78,7 @@ data class AppConfig(
                             "pin_migrated",
                             "replaced_existing_hash=$hadExistingHash",
                             chainFile = File(privateFile.parentFile, KioskAuditLog.CHAIN_FILE),
+                            signer = AndroidKeyStoreAuditSigner,
                         )
                     }
                 }

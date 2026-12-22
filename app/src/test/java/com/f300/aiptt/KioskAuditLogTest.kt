@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class KioskAuditLogTest {
     private lateinit var dir: File
@@ -218,5 +220,191 @@ class KioskAuditLogTest {
         val lastHash = lines.last().substringAfterLast("chain=")
         assertEquals(lastHash, result.head)
         assertTrue(chainText.contains("seq=300\n"))
+    }
+
+    // ---------- Round 80: device-bound HMAC over the hash chain (fake signer in JVM tests) ----------
+
+    private val testKey = "unit-test-audit-hmac-key-256-bit".toByteArray(Charsets.UTF_8)
+
+    private fun hmacHex(key: ByteArray, message: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun signer(key: ByteArray = testKey) = AuditMacSigner { message -> hmacHex(key, message) }
+
+    private fun sha256(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun copyCase(name: String, lines: List<String>, chainText: String): Pair<File, File> {
+        val caseDir = File(dir, name).apply { mkdirs() }
+        val caseLog = File(caseDir, KioskAuditLog.FILE_NAME).apply { writeText(lines.joinToString("\n") + "\n", Charsets.UTF_8) }
+        val caseChain = File(caseDir, KioskAuditLog.CHAIN_FILE).apply { writeText(chainText, Charsets.UTF_8) }
+        return caseLog to caseChain
+    }
+
+    @Test
+    fun deviceMacIsWrittenAndVerifiedWithTheMatchingSignerOnly() {
+        val log = File(dir, KioskAuditLog.FILE_NAME)
+        val chain = File(dir, KioskAuditLog.CHAIN_FILE)
+        val signer = signer()
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 1_000L, bootCount = 221, elapsedMs = 1_000L, chainFile = chain, signer = signer)
+        KioskAuditLog.record(log, "exit_granted", "pin=matched", nowMs = 2_000L, bootCount = 221, elapsedMs = 2_000L, chainFile = chain, signer = signer)
+        val lines = log.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }
+        assertEquals(2, lines.size)
+        val fields = lines.map { it.split("|") }
+        assertTrue(lines.toString(), fields.all { it.size == 7 && Regex("chain=[0-9a-f]{64}").matches(it[5]) && Regex("mac=[0-9a-f]{64}").matches(it[6]) })
+        val head = chain.readText(Charsets.UTF_8)
+        assertTrue(head.contains("macFromSeq=1\n"))
+        assertTrue(head.contains("mac=${lines.last().substringAfterLast("|mac=")}\n"))
+        val verified = KioskAuditLog.verify(log, chain, signer = signer, requireMac = true)
+        assertTrue(verified.reason, verified.ok)
+        assertTrue(verified.macVerified)
+        assertEquals(2, verified.macProtectedLines)
+        assertEquals(1L, verified.macFromSeq)
+        assertTrue(verified.reason.contains("设备 MAC 校验通过（2 条）"))
+        // Structural-only check (e.g. offline tool without the device key) still verifies the chain.
+        val structural = KioskAuditLog.verify(log, chain)
+        assertTrue(structural.reason, structural.ok)
+        assertFalse(structural.macVerified)
+        assertEquals(2, structural.macProtectedLines)
+        // A different key must not verify.
+        val wrong = KioskAuditLog.verify(log, chain, signer = signer("another-key".toByteArray()), requireMac = true)
+        assertFalse(wrong.ok)
+        assertTrue(wrong.reason, wrong.reason.contains("设备 MAC 校验失败"))
+        // Flipping one MAC hex digit must fail.
+        val flippedMac = lines[1].dropLast(1) + (if (lines[1].endsWith("0")) "1" else "0")
+        val (badLog, badChain) = copyCase("badmac", listOf(lines[0], flippedMac), head)
+        val bad = KioskAuditLog.verify(badLog, badChain, signer = signer, requireMac = true)
+        assertFalse(bad.ok)
+        assertTrue(bad.reason, bad.reason.contains("MAC 校验失败") || bad.reason.contains("MAC 与链头不一致"))
+    }
+
+    @Test
+    fun rootRecomputedChainWithoutKeystoreKeyFailsMacVerification() {
+        val log = File(dir, KioskAuditLog.FILE_NAME)
+        val chain = File(dir, KioskAuditLog.CHAIN_FILE)
+        val signer = signer()
+        for (i in 1..3) {
+            KioskAuditLog.record(log, "exit_denied", "reason=no_pin attempt=$i", nowMs = i * 1_000L, bootCount = 221, elapsedMs = i * 1_000L, chainFile = chain, signer = signer)
+        }
+        val original = log.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }
+        val oldMacs = original.map { it.substringAfterLast("|mac=") }
+        // Attacker edits the middle record and recomputes the entire unkeyed SHA-256 chain and head,
+        // keeping the old MAC hex values (the Keystore key is non-exportable, so they cannot forge them).
+        val editedPayloads = original.mapIndexed { index, line ->
+            val base = line.substringBefore("|chain=")
+            if (index == 1) base.replace("attempt=2", "attempt=9") else base
+        }
+        val rebuilt = ArrayList<String>()
+        var previous = KioskAuditLog.CHAIN_GENESIS
+        for ((index, base) in editedPayloads.withIndex()) {
+            val seq = index + 1L
+            // `base` is the payload plus `|seq=<n>`; chain = sha256(prev + "|" + base).
+            val digest = sha256("$previous|$base")
+            rebuilt.add("$base|chain=$digest|mac=${oldMacs[index]}")
+            previous = digest
+        }
+        val forgedHead = "seq=3\noldestSeq=1\noldestPrev=GENESIS\nhead=$previous\nmac=${oldMacs.last()}\nmacFromSeq=1\n"
+        val (forgedLog, forgedChain) = copyCase("forged", rebuilt, forgedHead)
+        // Unkeyed chain is internally consistent...
+        val offline = KioskAuditLog.verify(forgedLog, forgedChain)
+        assertTrue("recomputed unkeyed chain looks structurally valid: ${offline.reason}", offline.ok)
+        assertFalse(offline.macVerified)
+        // ...but the app with the device signer detects the recomputation.
+        val app = KioskAuditLog.verify(forgedLog, forgedChain, signer = signer, requireMac = true)
+        assertFalse(app.ok)
+        assertTrue(app.reason, app.reason.contains("设备 MAC 校验失败"))
+        assertEquals(3, app.macProtectedLines)
+        // A forged head that drops MAC metadata is rejected when the Keystore key exists.
+        val legacyHead = "seq=3\noldestSeq=1\noldestPrev=GENESIS\nhead=$previous\n"
+        val (strippedLog, strippedChain) = copyCase("stripped-head", rebuilt.map { it.substringBefore("|mac=") }, legacyHead)
+        val downgraded = KioskAuditLog.verify(strippedLog, strippedChain, signer = signer, requireMac = true)
+        assertFalse(downgraded.ok)
+        assertTrue(downgraded.reason, downgraded.reason.contains("缺少设备 MAC"))
+        // Keeping the MAC fields in the head but stripping one line MAC is also rejected.
+        val (strippedLine, keptHeadChain) = copyCase("stripped-line", listOf(rebuilt[0].substringBefore("|mac="), rebuilt[1].substringBefore("|mac="), rebuilt[2]), forgedHead)
+        val missing = KioskAuditLog.verify(strippedLine, keptHeadChain, signer = signer, requireMac = true)
+        assertFalse(missing.ok)
+        assertTrue(missing.reason, missing.reason.contains("缺少设备 MAC"))
+    }
+
+    @Test
+    fun upgradedDeviceKeepsLegacyChainPrefixAndStartsMacAtFirstKeyedRecord() {
+        val log = File(dir, KioskAuditLog.FILE_NAME)
+        val chain = File(dir, KioskAuditLog.CHAIN_FILE)
+        val signer = signer()
+        // Round 77 lines already on the device: hash chain only, no MAC.
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 1_000L, bootCount = 221, elapsedMs = 1_000L, chainFile = chain)
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 2_000L, bootCount = 221, elapsedMs = 2_000L, chainFile = chain)
+        // New build with Keystore signer appends seq 3/4.
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 3_000L, bootCount = 221, elapsedMs = 3_000L, chainFile = chain, signer = signer)
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 4_000L, bootCount = 221, elapsedMs = 4_000L, chainFile = chain, signer = signer)
+        val lines = log.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }
+        assertFalse("seq=1 legacy line has no MAC", lines[0].contains("|mac="))
+        assertFalse("seq=2 legacy line has no MAC", lines[1].contains("|mac="))
+        assertTrue(lines[2].contains("|seq=3|chain=") && lines[2].contains("|mac="))
+        assertTrue(lines[3].contains("|seq=4|chain=") && lines[3].contains("|mac="))
+        val head = chain.readText(Charsets.UTF_8)
+        assertTrue(head.contains("macFromSeq=3\n"))
+        val verified = KioskAuditLog.verify(log, chain, signer = signer, requireMac = true)
+        assertTrue(verified.reason, verified.ok)
+        assertTrue(verified.macVerified)
+        assertEquals(2, verified.macProtectedLines)
+        assertEquals(3L, verified.macFromSeq)
+        assertEquals(4, verified.chainedLines)
+        // Removing the MAC metadata (head and/or lines) to downgrade back to legacy is rejected
+        // while the Keystore key exists.
+        val legacyHead = head.lines().filterNot { it.startsWith("mac=") || it.startsWith("macFromSeq=") }.joinToString("\n") + "\n"
+        val strippedLines = lines.map { it.substringBefore("|mac=") }
+        val (downLog, downChain) = copyCase("downgrade", strippedLines, legacyHead)
+        val down = KioskAuditLog.verify(downLog, downChain, signer = signer, requireMac = true)
+        assertFalse(down.ok)
+        assertTrue(down.reason, down.reason.contains("缺少设备 MAC"))
+        // Old lines without MAC remain valid as history when the MAC-bearing records are intact.
+        val noRequire = KioskAuditLog.verify(log, chain, signer = signer, requireMac = false)
+        assertTrue(noRequire.ok && noRequire.macVerified)
+    }
+
+    @Test
+    fun rotationWithDeviceMacsStaysVerifiableAndTamperEvident() {
+        val log = File(dir, KioskAuditLog.FILE_NAME)
+        val chain = File(dir, KioskAuditLog.CHAIN_FILE)
+        val signer = signer()
+        val detail = "pad=" + "y".repeat(230)
+        for (i in 1..300) {
+            KioskAuditLog.record(log, "pin_wrong", detail, nowMs = i * 1_000L, bootCount = 221, elapsedMs = i.toLong(), chainFile = chain, signer = signer)
+        }
+        assertTrue("audit log must stay bounded: ${log.length()}", log.length() <= KioskAuditLog.MAX_BYTES)
+        val lines = log.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }
+        assertTrue("expected rotation to drop oldest chained lines, got ${lines.size}", lines.size in 100..299)
+        assertTrue(lines.all { Regex("\\|mac=[0-9a-f]{64}$").containsMatchIn(it) })
+        val verified = KioskAuditLog.verify(log, chain, signer = signer, requireMac = true)
+        assertTrue(verified.reason, verified.ok)
+        assertTrue(verified.macVerified)
+        assertTrue(verified.reason.contains("已轮转"))
+        assertEquals(300L, verified.seq)
+        assertEquals(lines.size, verified.macProtectedLines)
+        assertEquals(1L, verified.macFromSeq)
+        val chainText = chain.readText(Charsets.UTF_8)
+        assertTrue(chainText.contains("oldestPrev=") && !chainText.contains("oldestPrev=GENESIS\n"))
+        val tamperedFirst = (lines[0].replace("|pad=", "|pad=TAMPERED")) + "\n" + lines.drop(1).joinToString("\n") + "\n"
+        val (badLog, badChain) = copyCase("rotated-mac-tampered", tamperedFirst.split("\n").filter { it.isNotEmpty() }, chainText)
+        assertFalse(KioskAuditLog.verify(badLog, badChain, signer = signer, requireMac = true).ok)
+    }
+
+    @Test
+    fun legacyChainWithoutMacIsRejectedOnceDeviceKeyIsRequired() {
+        val log = File(dir, KioskAuditLog.FILE_NAME)
+        val chain = File(dir, KioskAuditLog.CHAIN_FILE)
+        KioskAuditLog.record(log, "exit_denied", "reason=no_pin", nowMs = 1_000L, bootCount = 221, elapsedMs = 1_000L, chainFile = chain)
+        val legacy = KioskAuditLog.verify(log, chain)
+        assertTrue(legacy.reason, legacy.ok)
+        assertFalse(legacy.macVerified)
+        assertTrue(legacy.reason.contains("设备 MAC 尚未启用"))
+        val required = KioskAuditLog.verify(log, chain, signer = signer(), requireMac = true)
+        assertFalse(required.ok)
+        assertTrue(required.reason, required.reason.contains("缺少设备 MAC"))
     }
 }
