@@ -22,7 +22,7 @@
 
 ## 构建与产物
 
-- 构建（R87 最终重建，含 R86 拒绝提示修复 + R87 mirrors 回退）：`build_release.ps1` 2m8s，JVM 49 suites/222 tests、bridge 22/22、release gate 43/43；强制 `--rerun-tasks` 1m2s 归一 debug `f958bddc…`（447,729,489 B）；随后刷新 3s、gate 43/43。历史：R86 构建 3m12s（49/220），R85 首次发布 3m26s（48/218）（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；R85 首次发布（旧 38 构建 `eb1e203d…`，HEAD `aafdd6e`）曾通过干净克隆 6/6；**R86 修复后最终构建（HEAD `a110736`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m42s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.1s、exit 0；六项最终 APK 逐字节一致（kiosk `0d94630b…`、standalone `c99ab68a…`、release `26327ca2…`、debug `f958bddc…`、debugTest `756242b0…`、releaseTest `95a24a98…`）；克隆内 JVM 49 suites/222 tests 通过。
+- 构建（R87 最终重建，含 R86 拒绝提示修复 + R87 mirrors 回退）：`build_release.ps1` 2m8s，JVM 49 suites/222 tests、bridge 22/22、release gate 43/43；强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks` 1m2s 归一 debug `f958bddc…`（447,729,489 B）、debugTest `756242b0…`；刷新 3s、gate 43/43。历史：R86 构建 3m12s（49/220），R85 首次发布 3m26s（48/218）。干净克隆：R85（`aafdd6e`，旧 38 构建 `eb1e203d…`）6/6 PASS；R86（`a110736`，旧 38 构建 `cede6831…`）6/6 PASS（4m42s、elapsed 312.1s）；**R87 最终构建（HEAD `9fffd6f`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 307.3s、exit 0；六项最终 APK 逐字节一致（kiosk `0d94630b…`、standalone `c99ab68a…`、release `26327ca2…`、debug `f958bddc…`、debugTest `756242b0…`、releaseTest `95a24a98…`）；克隆内 JVM 49 suites/222 tests 通过。
 - 产物（`dist/F300-ShengTan-0.4.1/`，SHA-256 以 `SHA256SUMS.txt` 为准）：
 
 | 文件 | 大小 | SHA-256 |
