@@ -374,3 +374,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 设备最终：main 21143 + asr 21162 + tts 21169 + frpc 21209；resumed t131、Kiosk LOCKED、visitor /health ok/v1.2.0；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 18:58:06；审计末行仍 Round71 锚点行；DSH 声谈 44 会话未变。
 - 干净克隆（HEAD `f18ee39`，mainDirty=False）**首次即全匹配**：`BUILD SUCCESSFUL in 3m 57s`、`BRIDGE 22/22 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=266.6s`、exit 0**、`CLEAN-CLONE PASS`；六项哈希与本地构建完全一致（证明构建后仅注释修改不影响字节码）；克隆内全量 JVM 单测通过。证据：`round74-clean-clone-pass.log`、`round74-clean-clone-build.log`、`round74-clean-clone-gate.json`。
 - 边界：DNS/超时/TLS 映射仅 JVM 单测（未真机搭自签 HTTPS/公网 HTTPS 更新源）；映射后 UI 不显示原始技术细节；下载失败后主按钮为重新检查（瞬时网络失败需再点下载）；`PENDING_USER_ACTION`/静默安装失败/90s 超时/回滚仍未真机演练；无 instrumentation。
+
+### Round 75 记录（纯验证：OTA 网络异常中文提示真机补验，2026-12-22 19:05–19:20；无代码/APK 改动）
+
+- 基线：HEAD `3e1555f`；kiosk `9ca0983c…`（Round74，18:55:40 安装，拉回 SHA-256 与 dist 一致）。原 config（`{"testMode":true,"fillerEnabled":true}`，47B/0600）备份并测后恢复；临时加 `updateUrl` 逐项测试。
+- ① TLS/自签证书：openssl 自签（CN=127.0.0.1、SAN IP:127.0.0.1）+ Python HTTPS 127.0.0.1:18443 + `adb reverse tcp:18443`；`https://127.0.0.1:18443/update-manifest.json` →「暂时无法检查更新 / 与更新服务器的安全连接失败（TLS/证书校验未通过）/ 重新检查」。测试私钥测后删除（`.cache/r75-tls` 仅公钥证书/脚本）。
+- ② DNS：`https://nonexistent.invalid/update-manifest.json` →「无法解析更新服务器地址，请检查网络或更新地址」。
+- ③ 超时：`https://192.0.2.1:18443/update-manifest.json`，等待 12s（connectTimeout 8s）→「网络超时，请检查 WiFi 后重试」。
+- ④ 公网 HTTPS：`https://example.com/update-manifest.json`（主机 curl 同路径 404；根路径 200/577B）→ 设备经系统 CA 完成握手/HTTP，显示「读取更新清单失败：HTTP 404」；证明公网 TLS/HTTP 路径可用且状态码提示正常（非签名清单源，仅可达性/错误映射验证）。
+- 清理/恢复：自签 HTTPS 服务停止（curl exit 7 connection refused、进程消失）；`adb reverse` 移除；updates 缓存空；原 config 恢复（0600，无 updateUrl）；强停重启后主界面恢复 3 轮 A2UI 对话（最新中文回复卡片、REPLAY、时间脚注 17:34）、空草稿 [31,716][449,779]；`agent_session.xml` 不变；`kiosk_audit.log` 末行仍 Round71 锚点行；设备仍 versionCode 37 / lastUpdateTime 18:55:40；未使用发布签名密钥。
+- 最终设备：main 21721 + asr 21741 + tts 21746 + frpc 21786；resumed t132、Kiosk LOCKED、visitor /health ok/v1.2.0；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 19:09:31；DSH 声谈 44 会话未变。
+- 边界：纯验证轮，无产品代码/dist 改动，故未重新构建或重跑干净克隆（Round74 HEAD `f18ee39` 的 CLEAN-CLONE PASS 仍适用于代码/APK）；真机演练均在 `check()` 阶段，下载阶段网络异常共用同一 `readableUpdateError` 但未单独真机制造；自签服务只用于触发证书失败，未做本地 CA 信任成功下载或真实签名 HTTPS 清单下载；公网 HTTPS 仅 example.com 返回 404。证据 `verification/audit-2026-12-21/round75-*`。
