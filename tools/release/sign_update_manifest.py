@@ -9,6 +9,11 @@ Canonical payload (UTF-8, fields separated by LF, no trailing newline):
   <sha256.strip().lower()>
   <size>
   <notes.strip()[:300]>
+  [optional, only when mirrors is a non-empty array:]
+  mirrors
+  <mirror[0].strip()>
+  ...
+  <mirror[n].strip()>
 
 This matches UpdateSigning.canonicalPayload in the Android app. The resulting manifest carries
 `signature` = base64(RSA PKCS#1 v1.5 SHA-256 of the canonical payload). Keep the private key
@@ -38,6 +43,10 @@ def canonical_payload(fields: dict) -> bytes:
         str(int(fields["size"])),
         notes,
     ]
+    mirrors = fields.get("mirrors") or []
+    if mirrors:
+        lines.append("mirrors")
+        lines.extend(str(mirror).strip() for mirror in mirrors)
     return "\n".join(lines).encode("utf-8")
 
 
@@ -57,6 +66,21 @@ def main() -> int:
     for key in ("versionCode", "versionName", "apkUrl", "sha256", "size"):
         if key not in source:
             raise SystemExit(f"missing manifest field: {key}")
+    mirrors = source.get("mirrors")
+    if mirrors is not None:
+        if not isinstance(mirrors, list):
+            raise SystemExit("mirrors must be a JSON array of URLs")
+        if len(mirrors) > 8:
+            raise SystemExit("mirrors may contain at most 8 URLs")
+        cleaned = []
+        for mirror in mirrors:
+            if not isinstance(mirror, str) or not mirror.strip():
+                raise SystemExit("mirrors entries must be non-empty strings")
+            cleaned.append(mirror.strip())
+        if cleaned:
+            source["mirrors"] = cleaned
+        else:
+            source.pop("mirrors", None)
     payload = canonical_payload(source)
     with tempfile.TemporaryDirectory(prefix="f300-sign-") as tmp:
         tmpdir = pathlib.Path(tmp)

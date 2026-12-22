@@ -71,10 +71,11 @@ class StatusAndUpdateTest {
         sha256: String,
         size: Long,
         notes: String,
+        mirrors: List<String> = emptyList(),
     ): String {
         val signer = Signature.getInstance("SHA256withRSA")
         signer.initSign(testKeys.private)
-        signer.update(UpdateSigning.canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes))
+        signer.update(UpdateSigning.canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes, mirrors))
         return Base64.getEncoder().encodeToString(signer.sign())
     }
 
@@ -85,9 +86,11 @@ class StatusAndUpdateTest {
         sha256: String = "AB".repeat(32),
         size: Long = 123456,
         notes: String = "修复界面问题",
-        signature: String? = sign(versionCode, versionName, apkUrl, sha256, size, notes),
+        mirrors: List<String> = emptyList(),
+        signature: String? = sign(versionCode, versionName, apkUrl, sha256, size, notes, mirrors),
     ): String = buildString {
         append("{\"versionCode\":$versionCode,\"versionName\":\"$versionName\",\"apkUrl\":\"$apkUrl\",\"sha256\":\"$sha256\",\"size\":$size,\"notes\":\"$notes\"")
+        if (mirrors.isNotEmpty()) append(",\"mirrors\":[" + mirrors.joinToString(",") { "\"$it\"" } + "]")
         if (signature != null) append(",\"signature\":\"$signature\"")
         append("}")
     }
@@ -155,6 +158,58 @@ class StatusAndUpdateTest {
         assertThrows(IOException::class.java) { parse(manifestJson(versionCode = 0)) }
         assertThrows(IOException::class.java) { parse(manifestJson(size = 0, notes = "")) }
         assertThrows(IOException::class.java) { parse(manifestJson(sha256 = "abc", notes = "")) }
+    }
+
+    @Test
+    fun updateManifestAcceptsSignedMirrorsAndResolvesFallbackOrder() {
+        val manifest = parse(
+            manifestJson(
+                mirrors = listOf("mirrors/app.apk", "downloads/app.apk", "https://backup.example.test/app.apk"),
+            ),
+        )
+        assertEquals("https://updates.example.test/shengtan/downloads/app.apk", manifest.apkUrl)
+        // Mirrors are resolved relative to the manifest URL; the primary and duplicates are removed.
+        assertEquals(
+            listOf(
+                "https://updates.example.test/shengtan/downloads/app.apk",
+                "https://updates.example.test/shengtan/mirrors/app.apk",
+                "https://backup.example.test/app.apk",
+            ),
+            manifest.apkUrls,
+        )
+        assertEquals(listOf("https://updates.example.test/shengtan/mirrors/app.apk", "https://backup.example.test/app.apk"), manifest.mirrors)
+
+        // Empty mirrors array is equivalent to no mirrors and keeps the old v1 canonical payload.
+        val legacy = manifestJson()
+        val withEmpty = legacy.replace(",\"signature\"", ",\"mirrors\":[],\"signature\"")
+        assertEquals(emptyList<String>(), parse(withEmpty).mirrors)
+        // Loopback mirrors are allowed for local failover drills.
+        val loopback = parse(
+            manifestJson(mirrors = listOf("http://127.0.0.1:18080/app.apk")),
+            "http://127.0.0.1:18080/update.json",
+        )
+        assertEquals(listOf("http://127.0.0.1:18080/app.apk"), loopback.mirrors)
+    }
+
+    @Test
+    fun updateManifestBindsMirrorsToSignatureAndRejectsInvalidMirrors() {
+        val valid = manifestJson(mirrors = listOf("mirrors/app.apk", "https://backup.example.test/app.apk"))
+        assertEquals(2, parse(valid).mirrors.size)
+        // Swapping, adding or removing a mirror must invalidate the release signature.
+        for (tampered in listOf(
+            valid.replace("backup.example.test", "evil.example.test"),
+            valid.replace("mirrors/app.apk", "mirrors/other.apk"),
+            valid.replace(",\"mirrors\":[\"mirrors/app.apk\",\"https://backup.example.test/app.apk\"]", ""),
+            valid.replace("\"mirrors\":[", "\"mirrors\":[\"https://evil.example.test/app.apk\","),
+        )) {
+            val error = assertThrows(IOException::class.java) { parse(tampered) }
+            org.junit.Assert.assertTrue("expected signature failure, got: ${error.message}", error.message.orEmpty().contains("签名"))
+        }
+        val insecure = manifestJson(mirrors = listOf("http://192.168.1.2/app.apk"))
+        assertThrows(IOException::class.java) { parse(insecure) }
+        val tooMany = manifestJson(mirrors = (1..9).map { "https://mirror$it.example.test/app.apk" })
+        val manyError = assertThrows(IOException::class.java) { parse(tooMany) }
+        org.junit.Assert.assertTrue(manyError.message.orEmpty().contains("过多"))
     }
 
     @Test

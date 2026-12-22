@@ -10,8 +10,8 @@ import java.security.spec.X509EncodedKeySpec
 /**
  * Verifies update manifests with the RSA-2048 release key. The manifest is untrusted input:
  * HTTPS protects transport, the signature binds versionCode/versionName/apkUrl/sha256/size/notes
- * to the maintainer's release key, and the downloaded APK is then checked against the signed
- * sha256+size+versionCode before install.
+ * (and optional mirror URLs) to the maintainer's release key, and the downloaded APK is then
+ * checked against the signed sha256+size+versionCode before install.
  */
 @OptIn(ExperimentalEncodingApi::class)
 internal object UpdateSigning {
@@ -35,15 +35,26 @@ iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
         sha256: String,
         size: Long,
         notes: String,
-    ): ByteArray = listOf(
-        CANONICAL_PREFIX,
-        versionCode.toString(),
-        versionName.trim(),
-        apkUrl.trim(),
-        sha256.trim().lowercase(),
-        size.toString(),
-        notes.trim(),
-    ).joinToString("\n").toByteArray(Charsets.UTF_8)
+        mirrors: List<String> = emptyList(),
+    ): ByteArray {
+        val lines = mutableListOf(
+            CANONICAL_PREFIX,
+            versionCode.toString(),
+            versionName.trim(),
+            apkUrl.trim(),
+            sha256.trim().lowercase(),
+            size.toString(),
+            notes.trim(),
+        )
+        // Backwards compatible: manifests without mirrors keep the exact v1 payload. When mirrors
+        // are present they are appended after a "mirrors" marker so every fallback URL is bound by
+        // the release signature and cannot be swapped for an attacker-controlled host.
+        if (mirrors.isNotEmpty()) {
+            lines += "mirrors"
+            mirrors.forEach { lines += it.trim() }
+        }
+        return lines.joinToString("\n").toByteArray(Charsets.UTF_8)
+    }
 
     fun verify(
         versionCode: Int,
@@ -54,6 +65,7 @@ iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
         notes: String,
         signatureBase64: String,
         publicKeyPem: String = RELEASE_PUBLIC_KEY_PEM,
+        mirrors: List<String> = emptyList(),
     ): Boolean {
         return try {
             val signatureBytes = Base64.decode(signatureBase64.trim())
@@ -61,7 +73,7 @@ iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
             val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
             Signature.getInstance("SHA256withRSA").run {
                 initVerify(publicKey)
-                update(canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes))
+                update(canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes, mirrors))
                 verify(signatureBytes)
             }
         } catch (_: Throwable) {

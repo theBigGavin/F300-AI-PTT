@@ -92,9 +92,10 @@ Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。
 
 ## 生产就绪度评估
 
-当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `cede6831…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
+当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `0d94630b…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
 
-- **OTA 失败分支修复（R86）**：真机演练发现 Device Owner 静默安装因签名不符拒绝更新包时，旧逻辑误回退系统安装器并显示误导性的「系统安装未完成 / 厂商白名单」；现直接提示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致…」并提供「重新检查」，不再回退；新增 `UpdateStartFailureTest` 2 项（JVM **49 suites / 220 tests**）。另演练 minSdk 29 不兼容包在安装前被校验拒绝（「更新包不是声谈安装包」）；真实 PackageInstaller commit 失败/PENDING/超时/回滚仍待演练。最终 0.4.1/38 构建：kiosk `cede6831…`、standalone `8713cd5a…`、release `fcda0bb9…`、debug `63cbe6d2…`（测试 APK 未变）。
+- **签名备用更新源（R87）**：清单可选 `mirrors`（≤8 个 HTTPS/回环 URL，纳入离线签名 canonical payload；旧清单兼容）；`AppUpdater` 主源失败自动回退备用源，全部失败提示已尝试源数；`sign_update_manifest.py`/示例清单已支持；JVM **49 suites / 222 tests**。本机回环演练主源 18081 关闭→备用源 18080 下载 300 MB 包成功（随后被安装前校验拒绝）。真实 GitHub/HTTPS 镜像尚未实测（本轮 GitHub 不可达）。
+- **OTA 失败分支修复（R86）**：真机演练发现 Device Owner 静默安装因签名不符拒绝更新包时，旧逻辑误回退系统安装器并显示误导性的「系统安装未完成 / 厂商白名单」；现直接提示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致…」并提供「重新检查」，不再回退；新增 `UpdateStartFailureTest` 2 项（JVM **49 suites / 222 tests**）。另演练 minSdk 29 不兼容包在安装前被校验拒绝（「更新包不是声谈安装包」）；真实 PackageInstaller commit 失败/PENDING/超时/回滚仍待演练。最终 0.4.1/38 构建：kiosk `0d94630b…`、standalone `c99ab68a…`、release `26327ca2…`、debug `f958bddc…`（测试 APK 未变）。
 
 ## 构建
 

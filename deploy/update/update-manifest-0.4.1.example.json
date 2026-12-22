@@ -2,8 +2,11 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "cede6831226eacadec5f85e6cd73bf3860a1f2caf4fb47f62d8bf47fc8072b91",
+  "mirrors": [
+    "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
+  ],
+  "sha256": "0d94630be11064c4e643e0be17175511bfb7d13e679d260decd10a8ab0aa8207",
   "size": 297268231,
-  "notes": "示例更新清单（0.4.1 / BUILD 38，最终构建）：占位主机 updates.example.invalid，仅用于验证发布签名格式，不是可用更新源。",
-  "signature": "g8rGoxrUAxu56CvOHN/cvNCZIkb/upvvuy2kk3OAhc6tYYtGPu3yVyWCfzk8VYiFjse5FNV82SNGY4VxxU9oJN2p8VYQNHis+05yE+5trhZn1h1igAh4PC6FIfODPOKe7D42zhfAH5B4tAfbzIOZ3YyvXDMPWuxdvr6VC/FSSLdpluEuBcFE+mTz8j7gzZ7AElmkwKIGQhgpqWayumWVoR9BMx86l6HchWv6me+VvAx3aWVAIMvlqKU+cQwSxiJ9YcgvQtdg6XDhmn4rRua9Hbzi93WPPJ0kjYmHDYTO5UleFJIfvMrnHAmS1iDNhrApmL7NJ+ZPXeEf/nllI6FpRQ=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "jF5nKm7YgAZzwTowWauvY4+2kzBEa2izLf8o4dLNZhVcGugQjUGqoX2SX1Mt1UZoxBScZFTuQrwQjVA7yuhdI2ml1oKrI+Q/6/BRhgCrDKXuV5IQkPyi0ce8wZepdJb0bsFmPrDurRJ6zWi00K6vGbO1JnUlAx6QI4KvIw08MB0xgkMFxafOZGsZ1kWDTVkL2LawkjI4TMzbTIrGTFsH1NcOKiUq+YJU2zlszg2+MiEO2OWRILjt6fwa4XgI576bD5K2Qz00IV83BCr7JeuM0kLLfyTfua2C2tJrKO/2tOOet0jz8XuKj/jiLnZ9lPTyxIMbE4jGOgXqdUDWUwfO3Q=="
 }

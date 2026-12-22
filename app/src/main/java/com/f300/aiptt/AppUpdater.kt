@@ -67,7 +67,12 @@ internal data class UpdateManifest(
     val sha256: String,
     val size: Long,
     val notes: String,
-)
+    /** Signed optional fallback URLs, already resolved to absolute URLs. */
+    val mirrors: List<String> = emptyList(),
+) {
+    /** Download order: primary first, then mirrors in manifest order. */
+    val apkUrls: List<String> get() = listOf(apkUrl) + mirrors
+}
 
 internal object UpdateManifestParser {
     fun parse(
@@ -89,6 +94,16 @@ internal object UpdateManifestParser {
         val sha256 = root.optString("sha256").trim().lowercase()
         val size = root.optLong("size", -1L)
         val notes = root.optString("notes").trim().take(300)
+        val mirrorsRaw = mutableListOf<String>()
+        val mirrorsJson = root.optJSONArray("mirrors")
+        if (mirrorsJson != null) {
+            if (mirrorsJson.length() > MAX_MIRRORS) throw IOException("更新清单中的备用更新地址过多（最多 $MAX_MIRRORS 个）")
+            for (index in 0 until mirrorsJson.length()) {
+                val value = mirrorsJson.optString(index, "").trim()
+                if (value.isEmpty()) throw IOException("更新清单中的备用更新地址无效")
+                mirrorsRaw += value
+            }
+        }
         if (versionCode <= 0) throw IOException("更新清单缺少有效的 versionCode")
         if (versionName.isBlank()) throw IOException("更新清单缺少 versionName")
         if (apk.isBlank()) throw IOException("更新清单缺少 apkUrl")
@@ -96,7 +111,7 @@ internal object UpdateManifestParser {
         if (size <= 0L) throw IOException("更新清单缺少有效的安装包大小")
         val signature = root.optString("signature").trim()
         if (signature.isEmpty()) throw IOException("更新清单缺少维护者签名")
-        if (!UpdateSigning.verify(versionCode, versionName, apk, sha256, size, notes, signature, publicKeyPem)) {
+        if (!UpdateSigning.verify(versionCode, versionName, apk, sha256, size, notes, signature, publicKeyPem, mirrorsRaw)) {
             throw IOException("更新清单签名验证失败：内容可能被篡改或不是声谈官方发布")
         }
         val resolved = try {
@@ -107,8 +122,22 @@ internal object UpdateManifestParser {
         if (!UpdateSigning.isSecureHttpUrl(resolved)) {
             throw IOException("更新包地址必须使用 HTTPS（仅本机回环测试允许 HTTP）")
         }
-        return UpdateManifest(versionCode, versionName, resolved, sha256, size, notes)
+        val resolvedMirrors = mutableListOf<String>()
+        for (mirror in mirrorsRaw) {
+            val mirrorResolved = try {
+                URI(manifestUrl).resolve(mirror).toString()
+            } catch (error: Exception) {
+                throw IOException("更新清单中的备用更新地址无效")
+            }
+            if (!UpdateSigning.isSecureHttpUrl(mirrorResolved)) {
+                throw IOException("备用更新包地址必须使用 HTTPS（仅本机回环测试允许 HTTP）")
+            }
+            if (mirrorResolved != resolved && mirrorResolved !in resolvedMirrors) resolvedMirrors += mirrorResolved
+        }
+        return UpdateManifest(versionCode, versionName, resolved, sha256, size, notes, resolvedMirrors)
     }
+
+    const val MAX_MIRRORS = 8
 }
 
 /** Bounded, checksum-verified APK downloader. All callbacks are delivered on the main thread. */
@@ -171,68 +200,84 @@ internal class AppUpdater(private val context: Context, private val listener: Li
         val ticket = ++generation
         listener.onUpdateProgress(0, 0L, manifest.size)
         executor.execute {
-            var connection: HttpURLConnection? = null
-            try {
-                connection = URL(manifest.apkUrl).openConnection() as HttpURLConnection
-                active = connection
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "ShengTan/${BuildConfig.VERSION_NAME}")
-                val code = connection.responseCode
-                if (code !in 200..299) throw IOException("下载失败：HTTP $code")
-                val digest = MessageDigest.getInstance("SHA-256")
-                var downloaded = 0L
-                var lastReport = 0L
-                connection.inputStream.use { input ->
-                    FileOutputStream(temporary).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            if (ticket != generation || released) throw IOException("更新已取消")
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            digest.update(buffer, 0, count)
-                            downloaded += count
-                            if (downloaded > manifest.size) throw IOException("更新包大小超出清单声明")
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastReport >= 180L) {
-                                lastReport = now
-                                val percent = ((downloaded * 100L) / manifest.size).toInt().coerceIn(0, 100)
-                                post(ticket) { listener.onUpdateProgress(percent, downloaded, manifest.size) }
+            val urls = manifest.apkUrls
+            var lastError: Throwable? = null
+            for ((index, url) in urls.withIndex()) {
+                var connection: HttpURLConnection? = null
+                try {
+                    if (ticket != generation || released) return@execute
+                    connection = URL(url).openConnection() as HttpURLConnection
+                    active = connection
+                    connection.requestMethod = "GET"
+                    connection.connectTimeout = 15_000
+                    connection.readTimeout = 30_000
+                    connection.instanceFollowRedirects = true
+                    connection.setRequestProperty("User-Agent", "ShengTan/${BuildConfig.VERSION_NAME}")
+                    val code = connection.responseCode
+                    if (code !in 200..299) throw IOException("下载失败：HTTP $code")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var downloaded = 0L
+                    var lastReport = 0L
+                    connection.inputStream.use { input ->
+                        FileOutputStream(temporary).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                if (ticket != generation || released) throw IOException("更新已取消")
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                digest.update(buffer, 0, count)
+                                downloaded += count
+                                if (downloaded > manifest.size) throw IOException("更新包大小超出清单声明")
+                                val now = SystemClock.elapsedRealtime()
+                                if (now - lastReport >= 180L) {
+                                    lastReport = now
+                                    val percent = ((downloaded * 100L) / manifest.size).toInt().coerceIn(0, 100)
+                                    post(ticket) { listener.onUpdateProgress(percent, downloaded, manifest.size) }
+                                }
                             }
                         }
                     }
+                    if (downloaded != manifest.size) {
+                        throw IOException("更新包大小不一致：收到 $downloaded 字节，清单声明 ${manifest.size} 字节")
+                    }
+                    val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    if (actual != manifest.sha256) throw IOException("更新包 SHA-256 校验失败，已丢弃下载文件")
+                    if (target.exists() && !target.delete()) throw IOException("无法替换旧的更新缓存")
+                    if (!temporary.renameTo(target)) throw IOException("无法保存更新包")
+                    @Suppress("DEPRECATION")
+                    val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+                    if (archive == null || archive.packageName != context.packageName) {
+                        target.delete()
+                        throw IOException("更新包不是声谈安装包")
+                    }
+                    @Suppress("DEPRECATION")
+                    val archiveCode = archive.versionCode
+                    if (archiveCode != manifest.versionCode) {
+                        target.delete()
+                        throw IOException("更新包版本不一致：清单 ${manifest.versionCode}，安装包 $archiveCode")
+                    }
+                    post(ticket) { listener.onUpdateDownloaded(target) }
+                    return@execute
+                } catch (error: Throwable) {
+                    // A failed primary/mirror attempt must not leave a partial .part file behind;
+                    // the next signed URL (if any) starts a fresh download. Corrupt or incomplete
+                    // mirror content (size/SHA/version mismatch) also falls through to the next URL.
+                    temporary.delete()
+                    lastError = error
+                    if (ticket != generation || released) return@execute
+                    if (index < urls.lastIndex) {
+                        post(ticket) { listener.onUpdateProgress(0, 0L, manifest.size) }
+                    }
+                } finally {
+                    if (active === connection) active = null
+                    connection?.disconnect()
                 }
-                if (downloaded != manifest.size) {
-                    throw IOException("更新包大小不一致：收到 $downloaded 字节，清单声明 ${manifest.size} 字节")
-                }
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                if (actual != manifest.sha256) throw IOException("更新包 SHA-256 校验失败，已丢弃下载文件")
-                if (target.exists() && !target.delete()) throw IOException("无法替换旧的更新缓存")
-                if (!temporary.renameTo(target)) throw IOException("无法保存更新包")
-                @Suppress("DEPRECATION")
-                val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
-                if (archive == null || archive.packageName != context.packageName) {
-                    target.delete()
-                    throw IOException("更新包不是声谈安装包")
-                }
-                @Suppress("DEPRECATION")
-                val archiveCode = archive.versionCode
-                if (archiveCode != manifest.versionCode) {
-                    target.delete()
-                    throw IOException("更新包版本不一致：清单 ${manifest.versionCode}，安装包 $archiveCode")
-                }
-                post(ticket) { listener.onUpdateDownloaded(target) }
-            } catch (error: Throwable) {
-                temporary.delete()
-                if (ticket == generation && !released) {
-                    post(ticket) { listener.onUpdateDownloadFailed(readableUpdateError(error)) }
-                }
-            } finally {
-                if (active === connection) active = null
-                connection?.disconnect()
+            }
+            if (ticket == generation && !released) {
+                val base = readableUpdateError(lastError ?: IOException("没有可用的更新源"))
+                val message = if (urls.size > 1) "$base（已尝试 ${urls.size} 个更新源）" else base
+                post(ticket) { listener.onUpdateDownloadFailed(message) }
             }
         }
     }
