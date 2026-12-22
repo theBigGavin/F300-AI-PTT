@@ -950,6 +950,68 @@ export async function apply(ctx, rawConfig) {
     }, { 'Cache-Control': 'no-store' });
   }
 
+  /**
+   * GET /shengtan/sessions/{id}/messages — read-only transcript for an attached session (last 40
+   * user/assistant text messages, each bounded). Raw DSH tool/system/reasoning content and
+   * superseded attempts are never returned. Requires the per-device Bearer credential.
+   */
+  async function handleSessionMessagesRequest(req, res, sessionId) {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions/{id}/messages.', 'invalid_request_error')), { Allow: 'GET' });
+      return;
+    }
+    const registry = workspaceRegistryService();
+    if (!registry || typeof registry.list !== 'function') {
+      throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用。', 'server_error');
+    }
+    const attached = registry.list().some((workspace) => Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId));
+    if (!attached) throw new BridgeError(404, 'session_not_found', '会话不存在或不属于任何 DSH 工作区。', 'not_found_error');
+    const query = sessionQueryService();
+    if (!query || typeof query.readSession !== 'function') {
+      throw new BridgeError(503, 'session_unavailable', 'DSH 会话读取服务不可用。', 'server_error');
+    }
+    let snapshot;
+    try {
+      snapshot = await query.readSession(sessionId);
+    } catch (error) {
+      logWarn(`session transcript read failed session=${sessionId} (${safeErrorCode(error)})`);
+      throw new BridgeError(404, 'session_not_found', '会话记录不存在或无法读取。', 'not_found_error');
+    }
+    let title = '';
+    try {
+      const titleSnapshot = typeof query.readTitle === 'function' ? await query.readTitle(sessionId) : undefined;
+      if (isRecord(titleSnapshot) && typeof titleSnapshot.title === 'string') title = titleSnapshot.title;
+    } catch { /* title is best-effort */ }
+    const rawEvents = Array.isArray(snapshot?.events) ? snapshot.events : [];
+    const all = [];
+    for (const event of rawEvents) {
+      if (!isRecord(event) || !isRecord(event.data)) continue;
+      let role = '';
+      let text = '';
+      if (event.type === 'user/message') {
+        role = 'user';
+        text = historyMessageText(event.data);
+      } else if (event.type === 'assistant/message') {
+        role = 'assistant';
+        text = historyMessageText(event.data.message);
+      } else {
+        continue;
+      }
+      if (text === '') continue;
+      all.push({ role, text: text.slice(0, 4000), time: Number.isFinite(Number(event.time)) ? Number(event.time) : 0 });
+    }
+    const MAX_MESSAGES = 40;
+    const truncated = all.length > MAX_MESSAGES;
+    const messages = truncated ? all.slice(-MAX_MESSAGES) : all;
+    sendJson(res, 200, {
+      status: 'ok',
+      sessionId,
+      title: title || `会话 ${shortSessionId(sessionId)}`,
+      messages,
+      truncated,
+    }, { 'Cache-Control': 'no-store' });
+  }
+
   function sessionHeaders(sessionId) {
     return {
       'X-DSH-Protocol': PROTOCOL,
@@ -1727,6 +1789,12 @@ async function runCompletion(prompt, entry, res, options = {}) {
       if (pathname === '/shengtan/workspaces') {
         requireBearer(req);
         await handleWorkspacesRequest(req, res);
+        return;
+      }
+      const sessionMessagesMatch = /^\/shengtan\/sessions\/(session-[0-9a-fA-F-]{8,80})\/messages$/.exec(pathname);
+      if (sessionMessagesMatch !== null) {
+        requireBearer(req);
+        await handleSessionMessagesRequest(req, res, sessionMessagesMatch[1]);
         return;
       }
       if (pathname === '/shengtan/sessions') {

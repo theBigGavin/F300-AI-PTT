@@ -158,6 +158,11 @@ class TeAgentsActivity : Activity() {
         content.addView(bindButton(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(50)).apply {
             topMargin = ui.dp(12)
         })
+        if (current != null) {
+            content.addView(workspaceButton(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(50)).apply {
+                topMargin = ui.dp(9)
+            })
+        }
         content.addView(ui.txt("点按卡片切换当前 Agent · 下一条回复由新 Agent 生成 · 长按解绑/重命名", 11.5f, palette.muted).apply {
             gravity = Gravity.CENTER; setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(8))
         })
@@ -214,6 +219,15 @@ class TeAgentsActivity : Activity() {
         addView(ui.icon("link", 18, palette.inkOnSignal))
         addView(ui.txt("绑定新 Agent", 16, palette.inkOnSignal, true).apply { setPadding(ui.dp(8), 0, 0, 0) })
         setOnClickListener { openScanner() }
+    }
+
+    private fun workspaceButton(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = ui.pressed(palette.tealHi, palette.teal, TeTokens.R_CARD, palette.insetStroke)
+        isClickable = true; isFocusable = true; minimumHeight = ui.dp(48); contentDescription = "工作区与会话"
+        addView(ui.icon("agent", 18, palette.inkOnSignal))
+        addView(ui.txt("工作区与会话", 16, palette.inkOnSignal, true).apply { setPadding(ui.dp(8), 0, 0, 0) })
+        setOnClickListener { startActivity(Intent(this@TeAgentsActivity, TeWorkspaceActivity::class.java)) }
     }
 
     private fun showAgentMenu(agent: AgentRecord) {

@@ -82,3 +82,11 @@
 - **F300 App（已实现，JVM 41 suites / 176 tests）**：`OpenAiClient.chatWithSession` 发送 `X-F300-Session-Id`/`X-F300-Workspace-Id`、读取 `X-DSH-Session-Id`/`X-F300-Session-Reset`；`AgentSessionStore` 按 Agent 保存 session/workspace id；`MainActivity` 发送时带已存 session id、成功后保存返回 id、“新建对话”只清当前 Agent 的 session（保留工作区）。**效果**：同一 F300 对话的后续语音轮次会恢复同一个 DSH 会话（不再每轮新建），在 DSH 工作区里表现为一条连续会话；新建对话产生新 DSH 会话。
 - **尚未实现（下一轮重点 Phase C）**：F300 原生「工作区与会话」页面（工作区列表/切换/新建；会话列表/选择/新建/恢复；只读历史回放——需新增会话消息 API）；主界面显示当前工作区/会话。桥接与 App 的自动续聊路径需在 DSH 重载插件后做真实语音 E2E。
 - **兼容**：未重载的旧桥忽略新请求头，App 仍能工作（每轮新建并覆盖 id）；新 API 在旧进程返回 404。
+
+## 7. Round 63 进展（Phase C 已完成：原生工作区/会话 UI + 只读记录 API + 历史载入）
+
+- **桥接**：新增 `GET /shengtan/sessions/{id}/messages`（Bearer）：会话必须已归属某工作区；`sessionQuery.readSession(id)` 读取 `events`，只返回 `user/message` 与 `assistant/message` 的文本（忽略 system/tool/assistant-attempt），单条 ≤4,000 字符、最新 40 条、`truncated` 标志；标题 `readTitle` 回退 `会话 <shortId>`；未知/未归属 404 `session_not_found`。bridge-unit 22/22。
+- **App**：`DshWorkspaceClient`（OkHttp，绑定 Agent 的本地 visitor 源 + Bearer；工作区/会话/记录/创建工作区；MockWebServer 3 项）；`TeWorkspaceActivity`（工作区列表/当前/默认/切换、新建工作区对话框预填名称与 `~/Documents/声谈-MMdd-HHmm`、会话列表/当前标记、点选会话确认→拉取记录→替换本地 `ConversationStore` 最新 20 条→保存 session/workspace→请求主界面重载、新建会话清 session+本地对话保留工作区、旧桥 404 错误卡+重试）；`TeAgentsActivity` 当前 Agent 下新增「工作区与会话」48dp 入口；`MainActivity.onResume` 消费 `AgentSessionStore` 重载标志，清草稿/撤销栈并 `restoreConversation()`，提示已切换/已新建。
+- **语义**：选择会话 = 只读载入其历史到本地对话并设为当前 DSH 会话（下一条语音 `X-F300-Session-Id` 恢复该会话，仅发新用户文本）；不修改/删除 DSH 会话；切换工作区会清除当前 session（下一条语音以 `X-F300-Workspace-Id` 在该工作区新建）；新建会话清除当前 session 与本地对话但保留工作区。仅显示已归属工作区的会话，旧 `_no-cwd` 不列出。
+- **验证**：JVM 43 suites / 182 tests、bridge 22/22、gate 43/43；真机 xlarge 通过临时 mock 桥（同合同，`adb reverse tcp:18102 tcp:18081`）验证：入口→列表→选会话确认→4 条历史回主界面→新建工作区（预填默认值一键创建）→新建会话清空；旧桥 404 时显示旧版错误卡。证据 `verification/audit-2026-12-21/round63-*`。
+- **仍未做/下一轮**：真实 DSH Desktop 仍是旧桥进程（`/shengtan/workspaces` 404、`timeoutMs=120000`），需重载插件或重启 Desktop 后做真实工作区/会话/记录/续聊 E2E；自定义工作区名/路径需硬件输入（无语音填表）；会话记录无工具/系统/推理内容，不提供搜索/分页/删除；F300 主界面未显示当前工作区/会话名（仅状态提示/列表「当前」）；Phase D（如多端同步/更多管理）未开始。

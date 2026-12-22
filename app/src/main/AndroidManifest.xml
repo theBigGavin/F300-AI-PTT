@@ -52,6 +52,12 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
         <activity
+            android:name=".TeWorkspaceActivity"
+            android:exported="false"
+            android:label="工作区与会话"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
+        <activity
             android:name=".TeScanActivity"
             android:exported="false"
             android:label="绑定 Agent"

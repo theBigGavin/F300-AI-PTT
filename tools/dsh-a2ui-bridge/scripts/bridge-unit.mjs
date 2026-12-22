@@ -1251,6 +1251,89 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
   return { slowTurnCompleted: true, noForcedCancel: true };
 });
 
+await test('session transcript API returns attached user/assistant text with auth, truncation and unknown-session handling', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-transcript-'));
+  const token = 't'.repeat(32);
+  const firstId = 'session-11111111-2222-3333-4444-555555555555';
+  const secondId = 'session-22222222-2222-3333-4444-555555555555';
+  const unknownId = 'session-99999999-2222-3333-4444-555555555555';
+  const workspace = {
+    id: 'ws-1', title: '声谈', path: path.join(dir, 'ws'), sessionIds: [firstId, secondId],
+    getSessionHeaders: () => [{ id: firstId, createdAt: 1, cwd: path.join(dir, 'ws') }, { id: secondId, createdAt: 2, cwd: path.join(dir, 'ws') }],
+    attachSession: async () => {},
+  };
+  const registry = { list: () => [workspace], get: () => workspace, create: async () => workspace };
+  const manyEvents = [];
+  for (let i = 0; i < 45; i++) {
+    manyEvents.push({ type: 'user/message', seq: i + 1, time: 1000 + i, data: { role: 'user', content: [{ type: 'text', text: `消息${i}` }] } });
+  }
+  const sessionQuery = {
+    async readTitle(id) { return id === firstId ? { title: '旧会话标题', updatedAt: 5000 } : undefined; },
+    async readSession(id) {
+      if (id === firstId) {
+        return {
+          session: { id },
+          events: [
+            { type: 'system/message', seq: 1, time: 1, data: { message: { role: 'system', content: [{ type: 'text', text: 'SYSTEM_PROMPT_DO_NOT_RETURN' }] } } },
+            { type: 'user/message', seq: 2, time: 10, data: { role: 'user', content: [{ type: 'text', text: '旧问题' }] } },
+            { type: 'assistant/attempt', seq: 3, time: 11, data: { message: { role: 'assistant', content: [{ type: 'text', text: 'TRANSIENT_ATTEMPT' }] } } },
+            { type: 'assistant/message', seq: 4, time: 12, data: { message: { role: 'assistant', content: [{ type: 'text', text: '旧回答' }] } } },
+            { type: 'tool/call', seq: 5, time: 13, data: { name: 'bash', arguments: '{"secret":"TOOL_ARGS"}' } },
+            { type: 'tool/result', seq: 6, time: 14, data: { message: { role: 'tool', content: [{ type: 'text', text: 'TOOL_RESULT_DO_NOT_RETURN' }] } } },
+            { type: 'user/message', seq: 7, time: 15, data: { role: 'user', content: [{ type: 'text', text: '第二问' }] } },
+            { type: 'assistant/message', seq: 8, time: 16, data: { message: { role: 'assistant', content: [{ type: 'text', text: '第二答' }] } } },
+          ],
+        };
+      }
+      if (id === secondId) return { session: { id }, events: manyEvents };
+      throw new Error('session not found');
+    },
+  };
+  const bridge = await startBridge({
+    workspaceRegistry: registry,
+    sessionQuery,
+    config: { authToken: token, pairingConfigPath: path.join(dir, 'none.json') },
+    createAgent() { throw new Error('transcript API must not create agents'); },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const unauth = await fetch(`${bridge.url}/shengtan/sessions/${firstId}/messages`);
+    assert.equal(unauth.status, 401);
+    const firstResponse = await fetch(`${bridge.url}/shengtan/sessions/${firstId}/messages`, { headers: auth });
+    const first = await firstResponse.json();
+    assert.equal(firstResponse.status, 200, JSON.stringify(first));
+    assert.equal(first.sessionId, firstId);
+    assert.equal(first.title, '旧会话标题');
+    assert.equal(first.truncated, false);
+    assert.deepEqual(first.messages, [
+      { role: 'user', text: '旧问题', time: 10 },
+      { role: 'assistant', text: '旧回答', time: 12 },
+      { role: 'user', text: '第二问', time: 15 },
+      { role: 'assistant', text: '第二答', time: 16 },
+    ]);
+    const serialized = JSON.stringify(first);
+    assert.ok(!serialized.includes('SYSTEM_PROMPT_DO_NOT_RETURN'));
+    assert.ok(!serialized.includes('TRANSIENT_ATTEMPT'));
+    assert.ok(!serialized.includes('TOOL_ARGS'));
+    assert.ok(!serialized.includes('TOOL_RESULT_DO_NOT_RETURN'));
+
+    const second = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages`, { headers: auth })).json();
+    assert.equal(second.truncated, true);
+    assert.equal(second.messages.length, 40);
+    assert.equal(second.messages[0].text, '消息5');
+    assert.equal(second.messages[39].text, '消息44');
+    assert.equal(second.title, `会话 ${secondId.slice(8, 16)}`);
+
+    const unknown = await fetch(`${bridge.url}/shengtan/sessions/${unknownId}/messages`, { headers: auth });
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json()).error.code, 'session_not_found');
+  } finally {
+    await bridge.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { transcriptTextOnly: true, auth: true, truncated40: true, unknown404: true };
+});
+
 // ---------------------------------------------------------------------------
 const passed = results.filter((result) => result.ok).length;
 const report = { schema: 'dsh-shengtan-a2ui-bridge/unit-evidence/1', testedAt: new Date().toISOString(), runtime: process.version, kind: 'in-process mock DSH services (no model calls)', total: results.length, passed, failed: results.length - passed, results };

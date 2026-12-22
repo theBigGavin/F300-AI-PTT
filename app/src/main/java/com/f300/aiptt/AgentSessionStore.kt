@@ -42,4 +42,20 @@ class AgentSessionStore(
         if (agentId.isBlank()) return
         prefs.edit().remove("session:$agentId").remove("workspace:$agentId").apply()
     }
+
+    /** Marks that the Workspace/Session screen replaced or cleared the local conversation. */
+    fun requestConversationReload() {
+        prefs.edit().putBoolean(KEY_RELOAD, true).apply()
+    }
+
+    /** Consumed by MainActivity.onResume to refresh the thread from the updated store. */
+    fun consumeConversationReload(): Boolean {
+        if (!prefs.getBoolean(KEY_RELOAD, false)) return false
+        prefs.edit().putBoolean(KEY_RELOAD, false).apply()
+        return true
+    }
+
+    private companion object {
+        const val KEY_RELOAD = "reload_conversation"
+    }
 }

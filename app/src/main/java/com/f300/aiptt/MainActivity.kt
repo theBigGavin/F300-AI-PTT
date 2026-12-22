@@ -188,7 +188,17 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             updateAgentLabel()
             screen.refreshSystemStatus()
             screen.startClock()
-            if (engineReady && !recording && !recognizing && !sending && !speaking) {
+            if (sessionStore.consumeConversationReload() && !sending) {
+                // Workspace/Session screen loaded a DSH transcript or started a fresh session.
+                if (speaking) stopSpeaking()
+                screen.setSending(false)
+                screen.clearComposer()
+                undoStack.clear()
+                restoreConversation()
+                notice = if (store.messages().isEmpty()) "已新建会话。" else "已切换会话，已载入 ${store.messages().size} 条历史记录。"
+                setIdleStatus()
+                render()
+            } else if (engineReady && !recording && !recognizing && !sending && !speaking) {
                 setIdleStatus()
                 render()
             }
