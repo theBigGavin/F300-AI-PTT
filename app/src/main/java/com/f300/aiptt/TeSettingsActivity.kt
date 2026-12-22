@@ -700,11 +700,14 @@ class TeSettingsActivity : Activity() {
             signer = AndroidKeyStoreAuditSigner,
             requireMac = AndroidKeyStoreAuditSigner.hasKey(),
         )
-        auditSub.text = when {
-            !result.ok -> "审计完整性：异常 · ${result.reason}"
-            result.macVerified -> "审计完整性：正常 · ${result.chainedLines} 条链式记录，${result.macProtectedLines} 条设备 MAC 校验通过"
-            else -> "审计完整性：正常（仅哈希链）· ${result.chainedLines} 条链式记录；设备 MAC 尚未启用"
-        }
+        auditSub.text = KioskAuditAnchor.statusLine(
+            result.ok, result.reason, result.chainedLines, result.macProtectedLines, result.macVerified, result.head,
+        )
+        // The short fingerprint on screen is for out-of-band recording; the full head + MAC start
+        // sequence stay available to accessibility/exact comparison without exposing secrets.
+        auditSub.contentDescription = KioskAuditAnchor.contentDescription(
+            result.ok, result.reason, result.head, result.macFromSeq, result.chainedLines, result.macProtectedLines,
+        )
         auditSub.setTextColor(if (result.ok) positiveTeal else palette.danger)
     }
 
