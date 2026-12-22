@@ -72,4 +72,51 @@ class KioskAuditLogTest {
         assertTrue(asDirectory.isDirectory)
         KioskAuditLog.record(File(""), "pin_wrong", "empty-path")
     }
+
+    @Test
+    fun bootClockAnchorIsAppendedAsFourthFieldAndOrdersAcrossWallClockRollback() {
+        val file = File(dir, KioskAuditLog.FILE_NAME)
+        KioskAuditLog.record(
+            file,
+            "exit_granted",
+            "pin=matched",
+            nowMs = 1_700_000_000_000L,
+            bootCount = 221,
+            elapsedMs = 123_456L,
+        )
+        // Wall clock is moved backwards; monotonic uptime/boot still orders the newer event after.
+        KioskAuditLog.record(
+            file,
+            "exit_denied",
+            "reason=no_pin",
+            nowMs = 1_699_999_000_000L,
+            bootCount = 221,
+            elapsedMs = 133_456L,
+        )
+        val lines = file.readLines(Charsets.UTF_8)
+        assertEquals(2, lines.size)
+        assertEquals("2023-11-14T22:13:20.000Z|exit_granted|pin=matched|boot=221;up=123456ms", lines[0])
+        assertEquals("2023-11-14T21:56:40.000Z|exit_denied|reason=no_pin|boot=221;up=133456ms", lines[1])
+        fun uptime(line: String): Long = Regex(";up=(\\d+)ms$").find(line)!!.groupValues[1].toLong()
+        assertTrue(uptime(lines[1]) > uptime(lines[0]))
+        assertTrue("every anchored line keeps 4 fields", lines.all { it.split("|").size == 4 })
+    }
+
+    @Test
+    fun invalidOrMissingBootContextIsOmittedForBackwardCompatibility() {
+        val file = File(dir, KioskAuditLog.FILE_NAME)
+        KioskAuditLog.record(file, "a", "d", 0L, bootCount = -1, elapsedMs = 10L)
+        KioskAuditLog.record(file, "b", "d", 0L, bootCount = 221, elapsedMs = -1L)
+        KioskAuditLog.record(file, "c", "d", 0L, bootCount = 221, elapsedMs = null)
+        KioskAuditLog.record(file, "d", "d", 0L, bootCount = null, elapsedMs = 10L)
+        val lines = file.readLines(Charsets.UTF_8)
+        assertEquals(4, lines.size)
+        for (line in lines) {
+            assertEquals("invalid context must keep the legacy three fields: $line", 3, line.split("|").size)
+        }
+        assertEquals("1970-01-01T00:00:00.000Z|d|d", lines[3])
+        assertEquals(null, KioskAuditLog.bootClockTag(-1, 10L))
+        assertEquals(null, KioskAuditLog.bootClockTag(221, -1L))
+        assertEquals("boot=0;up=0ms", KioskAuditLog.bootClockTag(0, 0L))
+    }
 }

@@ -514,7 +514,13 @@ class TeSettingsActivity : Activity() {
 
     /** Append a non-sensitive Kiosk event to files/kiosk_audit.log (never includes a PIN). */
     private fun audit(event: String, detail: String = "") {
-        KioskAuditLog.record(File(filesDir, KioskAuditLog.FILE_NAME), event, detail)
+        KioskAuditLog.record(
+            File(filesDir, KioskAuditLog.FILE_NAME),
+            event,
+            detail,
+            bootCount = currentBootCount(),
+            elapsedMs = SystemClock.elapsedRealtime(),
+        )
     }
 
     private fun savePinGuard() {

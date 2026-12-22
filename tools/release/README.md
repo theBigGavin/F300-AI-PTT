@@ -330,3 +330,12 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - `agent_session.xml` 仍同一 `session-28730c36-2f94-434a-a8f0-8e870de46459`；桥记录 6 条 UAUA UA：PTT 用户轮 1797932070492（17:34:30.492）、助手 1797932072872（17:34:32.872）；标题不变；声谈仍 44 个会话（追加到既有会话，现 3 轮/6 条）。
 - 最终重装 dist Round68 kiosk `f6db20ec…` 于 17:36:47，拉回 SHA-256 与 dist 一致；main 11869 + asr 11888 + tts 11894 + frpc 11934；resumed t108、Kiosk LOCKED、visitor /health ok/v1.2.0；恢复 3 轮对话（最新 A2UI 中文回复卡片+时间脚注 17:34）、空草稿 [31,716][449,779]；`ptt_debug.pcm` 已删除；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 17:37:40。
 - 无产品代码改动，未重新构建/干净克隆（沿用 Round68 产物与 clean-clone PASS）。证据 `verification/audit-2026-12-21/round70-*`。
+
+### Round 71 验证（官方 build 37，Kiosk 审计单调时间锚点，2026-12-22 17:40–18:10）
+
+- 代码：`KioskAuditLog.record` 可选 `bootCount`/`elapsedMs` → 追加 `|boot=<BOOT_COUNT>;up=<elapsedRealtime>ms`；无效/缺失保持旧 3 字段；`bootClockTag` 校验；`TeSettingsActivity.audit()` 传 `currentBootCount()` + `SystemClock.elapsedRealtime()`。轮转/上限/清洗/0600/静默不变。
+- 单测：`KioskAuditLogTest` 6/6；JVM 45 suites / 194 tests / 0 failures（+2）；bridge 22/22；gate 43/43。
+- 构建：`build_release` 首次 2m05s，bridge 22/22、gate 43/43；debug 旧增量 `d489f76b…`（448,095,478 B），debugTest `c7eef951…` 未变；强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，51s）→ debug `6398608a…`（447,713,105 B / 426.97 MB）；刷新 2s、gate 43/43；releaseTest `daf1d246…` 未变。
+- 最终：kiosk `87013d9c2410d6183f74fa310783bb6d9079a1bc06766dee12aeef289c720620`（297,251,847 B / 283.48 MB）、standalone `fc586e1292d2072785be69633aa3338813b46717e61664a3bd8a4e143d1cce4e`（283.48 MB）、release `c874266678ff78eca2562da525a3a290ea5b434baa305e219d7f35b6e17d342e`（283.48 MB）、debug `6398608a41f9e2d1f93f936c4f29b2a80b6cb5e3384375673c461575346ceb68`（426.97 MB）、debugTest `c7eef951…3218d0`（0.78 MB）、releaseTest `daf1d246…4ff9fd`（0.79 MB）。
+- 真机：kiosk 安装 17:48:32，拉回 SHA-256 `87013d9c…` 与 dist 一致；主界面恢复 3 轮 A2UI 对话（最新中文回复卡片+17:34 时间脚注）、空草稿；设置→退出 Kiosk（无 PIN）→默认拒绝对话框→知道了；`kiosk_audit.log` 2241→2314 B、0600、旧 38 行保留，新行 `2026-12-22T09:49:29.368Z|exit_denied|reason=no_pin|boot=221;up=6471842ms`（boot=221 与系统一致，uptime 6471.8 s ≈1h47m52s）；main 12506 + asr 12525 + tts 12537 + frpc 12572；resumed t112、Kiosk LOCKED、visitor /health ok/v1.2.0；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 17:50:24；DSH 声谈 44 会话未变。
+- 边界：单调锚点/取证排序，不是防篡改哈希链/HMAC；墙钟仍不具外部可信认证；仅设置页 audit 事件带锚点（AppConfig pin_migrated 旧 3 字段）；真机实际产生 1 条锚点事件；回拨排序由 JVM 单测验证，未改真机时钟/未重启；无 instrumentation。干净克隆结果待提交后补记。
