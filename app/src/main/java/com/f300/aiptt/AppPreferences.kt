@@ -9,6 +9,7 @@ internal object AppPreferences {
     private const val THEME = "theme"
     private const val KIOSK = "kiosk_enabled"
     private const val KIOSK_PROVISIONED = "kiosk_provisioned"
+    private const val TTS_LED = "tts_led_reactive"
 
     /** Enable the dedicated build once, including when upgrading from the development build. */
     fun provisionDedicatedKiosk(context: Context) {
@@ -44,6 +45,14 @@ internal object AppPreferences {
     fun setFont(context: Context, option: FontScaleOption) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(FONT_SCALE, SettingsOptions.font(option.id).id).apply()
+    }
+
+    /** TTS-reactive full-colour RGB LED (default on; requires the F300 kiosk LED helper daemon). */
+    fun ttsLedReactive(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(TTS_LED, true)
+
+    fun setTtsLedReactive(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(TTS_LED, enabled).apply()
     }
 
 }

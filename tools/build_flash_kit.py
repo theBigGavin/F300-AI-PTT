@@ -170,6 +170,7 @@ def main() -> None:
     if arguments.kiosk:
         copy(TEMPLATE / "provision-device-owner.sh", "config/provision-device-owner.sh")
         copy(TEMPLATE / "kiosk-service.sh", "config/kiosk-service.sh")
+        copy(TEMPLATE / "led-service.sh", "config/led-service.sh")
 
     copy(RESEARCH / "05-f300-backups/current-20261216/boot.img", "images/boot.img")
     copy(RESEARCH / "04-t2-reference-only/t2-images/img/system_clean.img", "images/system.img")

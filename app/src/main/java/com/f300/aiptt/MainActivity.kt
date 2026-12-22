@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -79,6 +80,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var lastPlaybackPlayedMs = 0L
     private var lastPlaybackTotalMs = 0L
     private var lastPlaybackLogSecond = -1L
+    private lateinit var ttsLed: TtsLedController
     private var newChatConfirming = false
     private var confirmDialog: AlertDialog? = null
     private var recordingStartedAt = 0L
@@ -134,7 +136,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         currentTheme = AppPreferences.theme(this)
         val palette = TePalettes.of(this)
         screen = TeMainScreen(this, this, a2uiStore, palette)
+        ttsLed = TtsLedController(File(filesDir, TtsLedController.STATE_FILE), { AppPreferences.ttsLedReactive(this) })
+        ttsLed.idle()
         player.onPlaybackProgress = { playedMs, totalMs, rms ->
+            ttsLed.onProgress(rms)
             handler.post {
                 if (!isDestroyed && speaking) {
                     lastPlaybackPlayedMs = playedMs
@@ -188,6 +193,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             updateAgentLabel()
             screen.refreshSystemStatus()
             screen.startClock()
+            if (!speaking) ttsLed.idle()
             if (sessionStore.consumeConversationReload() && !sending) {
                 // Workspace/Session screen loaded a DSH transcript or started a fresh session.
                 if (speaking) stopSpeaking()
@@ -794,6 +800,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         lastPlaybackPlayedMs = 0L
         lastPlaybackTotalMs = 0L
         lastPlaybackLogSecond = -1L
+        ttsLed.start()
         screen.setSpeaking(true)
         screen.setPlayback(true, 0L, 0L, 0f)
         val ticket = ++speechTicket
@@ -807,6 +814,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.post speechDone@{
                         if (isDestroyed || ticket != speechTicket) return@speechDone
                         speaking = false
+                        ttsLed.idle()
                         val total = lastPlaybackTotalMs
                         screen.setSpeaking(false)
                         screen.setPlayback(false, total, total, 0f)
@@ -818,6 +826,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.post speechError@{
                         if (isDestroyed || ticket != speechTicket) return@speechError
                         speaking = false
+                        ttsLed.idle()
                         screen.setSpeaking(false)
                         screen.setPlayback(false, lastPlaybackPlayedMs, lastPlaybackTotalMs, 0f)
                         showError("离线播报失败：$message")
@@ -831,6 +840,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         speechTicket++
         player.stop()
         speaking = false
+        if (::ttsLed.isInitialized) ttsLed.idle()
         if (::screen.isInitialized) {
             screen.setSpeaking(false)
             screen.setPlayback(false, lastPlaybackPlayedMs, lastPlaybackTotalMs, 0f)
@@ -952,6 +962,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         unlockReceiver?.let { unregisterReceiver(it) }
         unlockReceiver = null
         if (waitingForUserUnlock) {
+            if (::ttsLed.isInitialized) ttsLed.release()
             player.release()
             handler.removeCallbacksAndMessages(null)
             ttsExecutor.shutdownNow()
@@ -967,6 +978,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         recognitionTicket++
         speechTicket++
         aiClient.cancel()
+        if (::ttsLed.isInitialized) ttsLed.release()
         player.release()
         handler.removeCallbacksAndMessages(null)
         ttsExecutor.shutdownNow()

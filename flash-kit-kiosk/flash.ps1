@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$CheckOnly
 )
 
@@ -132,8 +132,9 @@ try {
     Invoke-Checked $Adb @("-s", $serial, "push", (Join-Path $Root "config\build.prop"), "/data/local/tmp/shengtan-build.prop") "推送通知栏配置"
     Invoke-Checked $Adb @("-s", $serial, "push", (Join-Path $Root "config\configure-device.sh"), "/data/local/tmp/shengtan-configure.sh") "推送设备修复脚本"
     Invoke-Checked $Adb @("-s", $serial, "push", (Join-Path $Root "config\kiosk-service.sh"), "/data/local/tmp/shengtan-kiosk-service.sh") "推送可恢复的系统栏启动配置"
+    Invoke-Checked $Adb @("-s", $serial, "push", (Join-Path $Root "config\led-service.sh"), "/data/local/tmp/shengtan-led-service.sh") "推送 TTS 彩灯律动守护脚本"
     Invoke-Checked $Adb @("-s", $serial, "shell", "su", "-c", "sh /data/local/tmp/shengtan-configure.sh") "恢复通知栏、系统栏边界和 Magisk 兼容配置"
-    & $Adb -s $serial shell rm -f /data/local/tmp/shengtan-build.prop /data/local/tmp/shengtan-configure.sh /data/local/tmp/shengtan-kiosk-service.sh | Out-Null
+    & $Adb -s $serial shell rm -f /data/local/tmp/shengtan-build.prop /data/local/tmp/shengtan-configure.sh /data/local/tmp/shengtan-kiosk-service.sh /data/local/tmp/shengtan-led-service.sh | Out-Null
     Invoke-Checked $Adb @("-s", $serial, "reboot") "重启以应用通知栏配置"
     Wait-Device $serial
     Wait-BootCompleted $serial

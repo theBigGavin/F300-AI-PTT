@@ -44,6 +44,8 @@ class TeSettingsActivity : Activity() {
     private lateinit var previewStatus: TextView
     private lateinit var fillerSub: TextView
     private lateinit var fillerButton: TextView
+    private lateinit var ledSub: TextView
+    private lateinit var ledButton: TextView
     private lateinit var networkSub: TextView
     private lateinit var kioskSub: TextView
     private lateinit var kioskButton: TextView
@@ -54,6 +56,7 @@ class TeSettingsActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val previewPlayer = SpeechPlayer()
     private lateinit var previewTtsClient: TtsClient
+    private lateinit var ttsLed: TtsLedController
     private var previewBusy = false
     private var wrongPinAttempts = 0
     private var pinLockoutUntil = 0L
@@ -100,6 +103,8 @@ class TeSettingsActivity : Activity() {
         ui = TeUiKit(this, palette)
         runtime = TeAgentRuntime.shared(applicationContext)
         previewTtsClient = TtsClient(applicationContext)
+        ttsLed = TtsLedController(File(filesDir, TtsLedController.STATE_FILE), { AppPreferences.ttsLedReactive(this) })
+        ttsLed.idle()
         appUpdater = AppUpdater(applicationContext, updateListener)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = ui.pageBackground(); tag = "te-settings"
@@ -296,6 +301,38 @@ class TeSettingsActivity : Activity() {
         fillerButton = filler.third
         addView(filler.first, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         renderFillerState()
+        val led = deviceRow(
+            "chip",
+            "TTS 彩灯律动",
+            "播报时全彩 RGB 指示灯随语音能量与节拍切换色彩（需 Kiosk 刷机包的 LED 守护进程）",
+            "已开启",
+        ) { toggleLed() }
+        ledSub = led.second
+        ledButton = led.third
+        addView(led.first, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        renderLedState()
+    }
+
+    private fun renderLedState() {
+        if (!::ledButton.isInitialized) return
+        val enabled = AppPreferences.ttsLedReactive(this)
+        ledButton.text = if (enabled) "已开启" else "已关闭"
+        ledButton.setTextColor(if (enabled) positiveTeal else palette.onCard)
+        ledSub.setTextColor(palette.muted)
+    }
+
+    private fun toggleLed() {
+        val next = !AppPreferences.ttsLedReactive(this)
+        AppPreferences.setTtsLedReactive(this, next)
+        ledButton.text = if (next) "已开启" else "已关闭"
+        ledButton.setTextColor(if (next) positiveTeal else palette.onCard)
+        ledSub.text = if (next) {
+            "已开启：TTS 播报时彩灯随语音能量与节拍切换全彩；下一次播报生效。"
+        } else {
+            "已关闭：播报时保持原绿色指示灯，不影响语音与字幕；下一次播报生效。"
+        }
+        ledSub.setTextColor(palette.muted)
+        if (::ttsLed.isInitialized) ttsLed.idle()
     }
 
     private fun renderFillerState() {
@@ -908,6 +945,7 @@ class TeSettingsActivity : Activity() {
 
     override fun onDestroy() {
         previewGeneration++
+        if (::ttsLed.isInitialized) ttsLed.release()
         appUpdater.release()
         previewPlayer.release()
         previewTtsClient.close()
