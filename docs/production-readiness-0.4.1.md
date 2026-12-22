@@ -7,8 +7,8 @@
 - 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `eb1e203de86f2a312682ca2abd2781b06b8c19ea3ef589c356ac3cb7c8e31fe8`（297,268,231 B / 283.50 MB）；standalone `eb3f1066…f8559fc`、release `d676b53c…192f7d0`、debug `883e0d51…c7dccc57`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
 - 设备当前安装：kiosk `eb1e203d…`，`lastUpdateTime=2026-12-22 23:37:24`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
-- 可复现性：0.4.1/38 的构建与干净克隆记录见本轮提交后补验（R82 的 `55db76f` clean-clone PASS 仍为历史证据）；JVM 48 suites / 218 tests、bridge 22/22、gate 43/43 已通过。
-- 最近提交：`77e79e0`（0.4.0 readiness 汇总）、本轮 0.4.1/38 发布与 37→38 OTA（提交见文末）。
+- 可复现性：**干净克隆 HEAD `aafdd6e`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m37s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 306.5s、exit 0；克隆内 JVM 48 suites / 218 tests 通过；六项 0.4.1 APK 逐字节一致（R82 的 `55db76f` clean-clone PASS 为历史证据）。
+- 最近提交：`aafdd6e`（0.4.1/38 发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
 
 ## 2. 结论（Go / No-Go）
 

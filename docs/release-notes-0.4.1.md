@@ -20,7 +20,7 @@
 
 ## 构建与产物
 
-- 构建：`tools/release/build_release.ps1`（JVM 48 suites/218 tests、bridge 22/22、release gate 43/43、dist 刷新）；首次构建 3m26s（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；干净克隆验证见提交后记录。
+- 构建：`tools/release/build_release.ps1`（JVM 48 suites/218 tests、bridge 22/22、release gate 43/43、dist 刷新）；首次构建 3m26s（仅因 release-notes 路径单引号插值 bug 在复制阶段失败，修复后 3s 刷新），强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m）归一 debug；干净克隆（HEAD `aafdd6e`，mainDirty=False）**首次即全匹配**：`BUILD SUCCESSFUL in 4m 37s`、`BRIDGE 22/22 passed`、`RELEASE GATE: PASS (43/43)`、`compared=6 mismatches=0 elapsed=306.5s`、exit 0、`CLEAN-CLONE PASS`；六项 APK 逐字节一致；克隆内 JVM 全量通过。
 - 产物（`dist/F300-ShengTan-0.4.1/`，SHA-256 以 `SHA256SUMS.txt` 为准）：
 
 | 文件 | 大小 | SHA-256 |
