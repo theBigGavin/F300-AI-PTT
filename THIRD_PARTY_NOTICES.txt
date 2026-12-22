@@ -1,45 +1,88 @@
-F300 AI PTT third-party provenance
-==================================
+F300 AI PTT third-party provenance (updated 2026-12-23 for 0.4.1 / BUILD 38)
+============================================================================
 
 sherpa-onnx 2.0.4
-- Official project: https://github.com/k2-fsa/sherpa-onnx
-- Kotlin bindings: tag v2.0.4, sherpa-onnx/kotlin-api
-- ARMv7 native libraries: official sherpa-onnx-v2.0.4-android.tar.bz2 release
-- The upstream Apache License 2.0 is included as THIRD_PARTY_SHERPA_ONNX_LICENSE.txt.
+- Official project: https://github.com/k2-fsa/sherpa-onnx (Apache License 2.0;
+  upstream text in THIRD_PARTY_SHERPA_ONNX_LICENSE.txt).
+- Kotlin bindings: tag v2.0.4, sherpa-onnx/kotlin-api.
+- ARMv7 native libraries (libsherpa-onnx-jni.so / libsherpa-onnx-c-api.so /
+  libsherpa-onnx-cxx-api.so) are built locally from the v2.0.4 source with the
+  F300 ARMv7 build scripts in tools/native; kaldi-native-fbank's RFFT is patched
+  to create its plan once at initialization (tools/native/patches/
+  kaldi-native-fbank-rfft-plan.patch). No Android/Pico TTS engine is used.
 
-Offline ASR model
-- Distributed archive: sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2
+ONNX Runtime 1.28.2
+- Official project: https://github.com/microsoft/onnxruntime (MIT License;
+  upstream text in THIRD_PARTY_ONNXRUNTIME_LICENSE.txt).
+- libonnxruntime.so is built locally from the 1.28.2 source for armeabi-v7a
+  (API 24, CPU execution provider only) with the F300 ARMv7 NEON patch set
+  (tools/native/patches/onnxruntime-1.28.2-armv7-neon.patch; 11 files):
+  MLAS sgemm_3x16 / qladd / qlmul / quantize / layernorm, activation kernels
+  (Softplus NEON; Tanh/LeakyRelu threading), element-wise Sin/Cos threading,
+  and ConvTranspose1D NEON. Build scripts and source pins are under
+  tools/native/ and docs/asr-native-optimization-2026-12-22.md. The modified
+  library remains under the upstream MIT license.
+
+kaldi-native-fbank (as bundled by sherpa-onnx v2.0.4)
+- Official project: https://github.com/csukuangfj/kaldi-native-fbank
+  (Apache License 2.0; upstream text in
+  THIRD_PARTY_KALDI_NATIVE_FBANK_LICENSE.txt).
+- Built locally for ARMv7 with the RFFT-plan patch noted above.
+
+Offline ASR model (Paraformer)
+- Distributed archive: sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2.
 - Documentation: https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html
 - Upstream model: https://www.modelscope.cn/models/crazyant/speech_paraformer_asr_nat-zh-cn-16k-common-vocab8358-onnx/summary
-- Files used: model.int8.onnx, tokens.txt, README.md.
-
-Offline TTS models: Matcha acoustic model and Vocos vocoder
-- Acoustic model archive: matcha-icefall-zh-en.tar.bz2.
-- Upstream model: https://www.modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010
-- Files used: model-steps-3.onnx, lexicon.txt, lexicon-en-us.txt, tokens.txt,
-  phone-zh.fst, date-zh.fst and number-zh.fst.
-- Chinese, English and mixed-language speech all use this single acoustic model.
-- Vocoder: vocos-16khz-univ.onnx from the sherpa-onnx vocoder model releases.
-- Documentation: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html
-- The full-precision acoustic model and vocoder are bundled; experimental INT8 models are not.
-- No Android/Pico TTS engine is used by the production playback path.
-
-Dedicated English TTS voice (Piper)
-- Model: vits-piper-en_US-lessac-low (en_US-lessac-low.onnx, tokens.txt, MODEL_CARD).
-- Upstream: https://github.com/rhasspy/piper and sherpa-onnx VITS/Piper model releases.
-- Used only for English segments; Chinese remains on Matcha. English phonemes are
-  produced offline from the bundled English lexicon and mapped to Piper's token table.
+- Bundled production files:
+  - assets/models/asr/model.int8.onnx — 81,828,675 bytes,
+    SHA-256 3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec
+  - assets/models/asr/tokens.txt (and upstream README.md)
+- Model/dataset redistribution terms were not independently established by this
+  notice; review upstream terms before public or commercial redistribution.
 
 Offline punctuation model
 - Distributed with the sherpa-onnx Paraformer small model archive.
 - Upstream model: https://www.modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/summary
-- Files used: model.int8.onnx and its upstream README.md.
+- Bundled production file:
+  - assets/models/punctuation/model.int8.onnx — 75,519,198 bytes,
+    SHA-256 65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1
+- Model redistribution terms not independently established.
+
+Offline TTS models: Matcha acoustic model + Vocos vocoder
+- Acoustic model archive: matcha-icefall-zh-en.tar.bz2.
+- Upstream model: https://www.modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010
+- Documentation: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html
+- Bundled production files (INT8 quantized variants actually shipped in 0.4.1;
+  the full-precision acoustic/vocoder files are NOT bundled in the production
+  variants):
+  - assets/models/tts-matcha/model-steps-2-int8.onnx — 71,522,143 bytes,
+    SHA-256 40f5cfb6737b0ee67c1590f3764d0d8c6294693612a76d84cd020543f7b20f19
+  - assets/models/tts-matcha/vocos-16khz-univ-int8.onnx — 14,684,437 bytes,
+    SHA-256 230f1ba6e8990af5129e11a6ae393fff3c14f99cc427b42f79e1b67924370dbf
+  - assets/models/tts-matcha/lexicon.txt, lexicon-en-us.txt, tokens.txt and the
+    upstream phone/date/number FSTs.
+- Chinese, English and mixed-language speech use this acoustic model; the English
+  phonemes come from the bundled lexicon and the production voice routing below.
+- Model redistribution terms not independently established.
+
+Dedicated English TTS voice (Piper)
+- Model: vits-piper-en_US-lessac-low (en_US-lessac-low.onnx, tokens.txt, MODEL_CARD).
+- Upstream: https://github.com/rhasspy/piper and sherpa-onnx VITS/Piper model releases.
+- Used for English segments in production; Chinese remains on Matcha. English
+  phonemes are produced offline from the bundled English lexicon and mapped to
+  Piper's token table.
+- Bundled production file:
+  - assets/models/tts-piper-en/en_US-lessac-low.onnx — 17,454,133 bytes,
+    SHA-256 4606896756d4a0ec83db246811bf0f59fb66ed32f8fc76837f5f98b04919465d
+- Model redistribution terms not independently established.
 
 UI icon font
 - Material Icons Round, from https://github.com/google/material-design-icons
-- Bundled as app_icons.otf and used for every UI icon (back, microphone, status indicators).
-- Licensed under Apache License 2.0; the upstream license is included as
-  THIRD_PARTY_MATERIAL_ICONS_LICENSE.txt.
+  (Apache License 2.0; upstream text in THIRD_PARTY_MATERIAL_ICONS_LICENSE.txt).
+- Bundled as app_icons.otf and used for every UI icon (back, microphone, status
+  indicators).
 
-Test-only dependencies and the official ASR test WAV are not included in the application APK.
-Model redistribution permissions were not independently established by this notice. Review the upstream model and dataset terms before public or commercial redistribution.
+Test-only dependencies and the official ASR test WAV are not included in the
+application APK. Model redistribution permissions were not independently
+established by this notice. Review the upstream model and dataset terms before
+public or commercial redistribution.

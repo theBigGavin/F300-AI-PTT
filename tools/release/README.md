@@ -507,6 +507,15 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 97 验证（第三轮声学压力采样 30 轮 + 许可清单更新；纯验证/文档，无产品代码改动，2026-12-23 03:28–03:48）
+
+- 方法同 R96，30 轮每轮约 23–28s；每 5 轮采 PSS/堆/温度/电量/PID；本轮跳过逐轮撤销，草稿累积后统一清理。
+- 采样：PSS 45,700（start）→51,012→51,235→51,959→**52,357（after20 峰值）**→51,922→**49,911 KB（after30）**；Native 15,299→16,545（峰值 17,657）、Dalvik 6,515→9,111（峰值 12,311）、Java 7,368→9,964（峰值 13,164）；zone0 30,760→36,255 m°C（+5.50°C）、zone1 31,760→37,388 m°C（+5.63°C）；电池 100%/20.0°C；PID 15600,15619,15631,15663 稳定。首 5 轮 +5.3 MB 后进入 51–52.4 MB 平台期，末次回落至 49.9 MB，非单调增长。
+- 日志：`F300AsrPerf` 169 行（final=true 5、预览 final=false 54、partialUi 36→实际 40），FATAL 0、E AndroidRuntime 0、ANR 0、F300Ota 0。
+- 草稿：跳过撤销后累积 85 字（多为「没的。嗯。嗯。没的o的。…」短/填充词）；结束后 27 次撤销（84→…→0）清空；最终主界面回复卡+REPLAY+空草稿+「已撤销上一步，草稿仍未发送。」；审计 3056B+189B 链 mtime 21:20 未变、config 原样、`/health` ok/v1.2.0、Kiosk LOCKED、LED pid357 绿色待机、boot 221、auto_time=1、时钟 03:43:23。
+- 许可清单：`THIRD_PARTY_NOTICES.txt` 刷新为 0.4.1/38 实际资产（INT8 声学/Vocos；Piper FP32；ASR/标点模型 SHA-256/大小；本地修改的 ORT 1.28.2 MIT、kaldi-native-fbank Apache-2.0 说明）；新增 `THIRD_PARTY_ONNXRUNTIME_LICENSE.txt`（1,073 B）与 `THIRD_PARTY_KALDI_NATIVE_FBANK_LICENSE.txt`（11,358 B）；模型再分发条款仍未独立确认。
+- 边界：累计 60 轮约 26.5 分钟跨三轮（R97 单独 30 轮约 11.5 分钟），仍非单次连续 30–60 分钟长稳；未含 OTA/审计事件风暴/重启/弱网；草稿非准确率测试；许可更新为来源说明/文本补齐，非法律放行。无产品代码/APK 改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round97-*`。
+
 ### Round 96 验证（扩展声学压力采样：20 轮约 9.5 分钟；纯验证，无产品改动，2026-12-23 03:06–03:22）
 
 - 方法同 R95；20 轮每轮 28s；每 2 轮采 PSS/堆/温度/电量/PID（`round96-soak20-samples.txt`）。
