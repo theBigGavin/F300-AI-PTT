@@ -385,3 +385,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/恢复：自签 HTTPS 服务停止（curl exit 7 connection refused、进程消失）；`adb reverse` 移除；updates 缓存空；原 config 恢复（0600，无 updateUrl）；强停重启后主界面恢复 3 轮 A2UI 对话（最新中文回复卡片、REPLAY、时间脚注 17:34）、空草稿 [31,716][449,779]；`agent_session.xml` 不变；`kiosk_audit.log` 末行仍 Round71 锚点行；设备仍 versionCode 37 / lastUpdateTime 18:55:40；未使用发布签名密钥。
 - 最终设备：main 21721 + asr 21741 + tts 21746 + frpc 21786；resumed t132、Kiosk LOCKED、visitor /health ok/v1.2.0；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 19:09:31；DSH 声谈 44 会话未变。
 - 边界：纯验证轮，无产品代码/dist 改动，故未重新构建或重跑干净克隆（Round74 HEAD `f18ee39` 的 CLEAN-CLONE PASS 仍适用于代码/APK）；真机演练均在 `check()` 阶段，下载阶段网络异常共用同一 `readableUpdateError` 但未单独真机制造；自签服务只用于触发证书失败，未做本地 CA 信任成功下载或真实签名 HTTPS 清单下载；公网 HTTPS 仅 example.com 返回 404。证据 `verification/audit-2026-12-21/round75-*`。
+
+### Round 76 记录（纯验证：真实麦克风声学 PTT→离线 ASR→草稿，2026-12-22 19:10–19:30；无代码/APK 改动）
+
+- 基线：HEAD `770cbe8`；kiosk `9ca0983c…`（Round74，18:55:40 安装，拉回一致）；config/设备版本未改。
+- 长按注入：`adb input keyevent --longpress F9` 仅 106ms（正确触发「录音太短」）；直接 `sendevent /dev/input/event0` 无效；改用临时 root `app_process` helper（`round76-KeyHold.java`，反射 `InputManager.injectInputEvent` 发 F9 DOWN/保持/UP；删草稿用 F10）。`F300Keys` 日志确认真实按键与时长；helper 非产品代码，验证后 jar/脚本已从 `/data/local/tmp` 删除，源码仅存本地证据。
+- 声源：设置页「试听中英混读」TTS（独立 `previewPlayer`）外放；`am start` 切回主界面后 `led_state` 仍活跃约 8.7s（主界面 `onPttDown` 只停自己的播放器）。真实麦克风 `AudioRecord(VOICE_RECOGNITION)` 采集。
+- 第 1 次按住 6.013s（19:17:54.493→19:18:00.506）→ 真实离线 ASR 输出「对对对。嗯嗯。」插入草稿（提示「已插入光标位置；核对后按 B 发送。」，未自动发送；`round76-acoustic-attempt1-draft.xml/png`）。
+- 第 2 次（撤销后草稿「对对对。」）按住 2.820s（19:19:26.450→19:19:29.270）→ 输出「o个。」追加为「对对对。o个。」（`round76-acoustic-attempt2-draft.xml/png`）。
+- 结论：真实声学输入经真实麦克风、真实 PTT、真实离线 ASR 进入草稿；但外放→麦克风回环识别准确率差，输出为无意义片段，不能等同于真人近距离语音识别效果；对比 Round70 文件源清晰讲座音频可准确识别。
+- 清理/最终：12 次真实 F10 删除键清空草稿 → 空草稿 [31,716][449,779]（撤销胶囊历史保留）；helper/脚本删除；试听结束、`led_state=idle`、LED pid 357 绿色待机；主界面恢复 3 轮 A2UI 对话（最新中文回复卡片+17:34 时间脚注）；main 21721+asr 21741+tts 21746+frpc 21786；Kiosk LOCKED、/health ok/v1.2.0；boot 221、auto_time=1、时钟 19:20:32；设备仍 versionCode 37 / lastUpdateTime 18:55:40；config 原样；审计末行仍 Round71 锚点行；DSH 声谈 44 会话未变。
+- 边界：非人声近距离测试、识别不准确、未调媒体音量/未做额外声学调优；纯验证轮无产品代码/dist 改动，未重建/未重跑干净克隆（Round74 HEAD `f18ee39` 的 clean-clone PASS 仍适用）；无 instrumentation。证据 `verification/audit-2026-12-21/round76-*`。
