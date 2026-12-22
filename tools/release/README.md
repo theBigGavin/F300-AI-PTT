@@ -1,5 +1,8 @@
 # 发布更新清单签名工具
 
+> **⚠️ 设备操作警告（2026-12-23）**：**禁止在该 DOSMONO T2 设备上运行 app instrumentation（androidTest APK / `am instrument`）**。Round 100 运行已有 TTS 测试后触发 ROM InstrumentationWatcher/system_server 崩溃，设备从 ADB/USB 失联且未自动恢复；恢复后运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验。详见 `docs/incident-2026-12-23-instrumentation-crash.md`。
+
+
 `sign_update_manifest.py` 用离线发布私钥为声谈更新清单生成 `signature`；App 用内置的 **CN=F300 ShengTan Release** RSA-2048 公钥（`UpdateSigning.RELEASE_PUBLIC_KEY_PEM`，证书 SHA-256 `238906f6…c252ed`）验证。公钥不是秘密；**私钥必须离线保管，禁止提交、发聊天或上传构建机**。
 
 ## 清单字段与签名范围
@@ -585,3 +588,9 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 真机验证修复：安装新 kiosk（`lastUpdateTime=2026-12-23 02:12:55`、`firstInstallTime` 不变）；打开设置页（persisted prefs 仍为 status=7 记录）→ UI 显示「后台安装未完成」/「更新包与当前系统不兼容：INSTALL_FAILED_MISSING_SHARED_LIBRARY: Package couldn't be installed in /data/app/com.f300.aiptt-1: Package com.f300.aiptt requires unavailable shared library com.f300.ota.missingl」+「更新包仍保存在本机；可点「重新检查」重新获取更新后重试，或联系管理员。」/「重新检查」；审计行仍「… · 链头 f28c1d7d…3b35ba」；随后 `update_install_result.xml` = `<map />`（已消费不重复）。
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
+
+### Round 101（设备 instrumentation 事故恢复工具与事件记录；纯文档/工具，2026-12-23 04:50–05:20）
+
+- 新增 `docs/incident-2026-12-23-instrumentation-crash.md`：完整时间线、根因（DOSMONO Android 7 ROM 的 InstrumentationWatcher NPE/system_server 崩溃；Round 58 已有记录但本轮低估风险）、影响（设备 ADB/USB 失联 >12 分钟、最终状态未核验；测试包 `com.f300.aiptt.test` 与 WAV 残留）、恢复步骤与预防措施（禁止在该设备跑 instrumentation）。
+- 新增 `tools/release/recover_after_instrumentation.ps1`：设备可见后 `-Apply` 卸载测试包、删除 `tts-probes/benchmark/benchmark-models`、核对 0.4.1/38 与 kiosk SHA-256 `2fae64a5…`、检查 Kiosk/Activity/进程、审计 3056B+189B 链、config、boot/时钟、visitor `/health`。当前无设备时 dry-run 返回 `DEVICE_NOT_CONNECTED`（exit 2），已验证。
+- 无产品代码/APK 改动；R91 干净克隆 PASS（`542b1f1`）仍适用；设备恢复后优先执行清理脚本并回填状态。

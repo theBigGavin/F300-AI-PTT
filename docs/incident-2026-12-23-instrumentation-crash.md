@@ -1,0 +1,60 @@
+# 事件记录：DOSMONO T2 上 app instrumentation 触发 system_server 崩溃并导致设备失联（2026-12-23，Round 100）
+
+## 摘要
+
+- **时间**：2026-12-23 04:30–04:36（第二次 instrumentation 于 04:36:27 结束）；设备随后从 ADB/USB 消失，至 04:48 及之后多次检查仍未恢复。
+- **触发动作**：在 DOSMONO T2（Android 7.1 / API 24，Kiosk/Device Owner，0.4.1/38 kiosk `2fae64a5…`）上安装 release 测试 APK `com.f300.aiptt.test`，运行现有 instrumentation：
+  1. `com.f300.aiptt.PronunciationProbeInstrumentedTest`：`OK (1 test)`，73.6s；结束后设备正常（`boot_count=221`，应用自动重启 main 28678 / asr 28696 / tts 28701 / frpc 28738，MainActivity t224，Kiosk LOCKED）。
+  2. `com.f300.aiptt.TtsQualityInstrumentedTest`：`OK (1 test)`，56.3s；结束后约 04:36:27 设备失联。
+- **现象**：`adb devices` 为空；`adb kill-server/start-server` 无效；Windows PnP 无 DOSMONO USB 设备（仅主机蓝牙/HID）；`fastboot devices` 为空；`pnputil /scan-devices` 被拒绝；轮询 >12 分钟无恢复。
+- **影响**：设备当前不可达；**最终 app/审计/配置/健康状态未核验**。测试包 `com.f300.aiptt.test` 与测试 WAV/报告目录仍在设备上。无产品代码/APK 改动；git/干净克隆不受影响。
+- **恢复条件**：需要**物理操作**（长按电源/断电重启，或重新插拔 USB/供电）；ADB/网络侧无法恢复。
+
+## 时间线（2026-12-23）
+
+| 时间 | 事件 |
+|---|---|
+| 03:56:44–04:25:23 | Round 99 单次连续 75 轮声学长稳完成；之后清理草稿，设备正常（main 15600/asr 15619/tts 15631/frpc 15663，boot 221，审计/配置正常）。 |
+| 04:30–04:32 | 安装 `dist/F300-ShengTan-0.4.1/F300-ShengTan-0.4.1-release-androidTest.apk`（`com.f300.aiptt.test`）。运行 `PronunciationProbeInstrumentedTest`，OK（73.6s）；生成 `tts-probes/*.wav` 13 个；设备仍正常，boot 221，应用重启（main 28678…，t224）。 |
+| 04:33 | 拉回 `tts-probes/*.wav` 到 `.cache/r100-tts-wavs/`。 |
+| 04:33–04:36 | 运行 `TtsQualityInstrumentedTest`，OK（56.3s）；生成 `benchmark/quality-*.wav` 4 个 + `tts-quality.json`；拉回。 |
+| 04:36:27 | 测试结束；随后 `adb shell` 报 `no devices/emulators found`；`settings` 命令报 `IActivityManager null`（system_server 正在崩溃/重启）。 |
+| 04:36–04:48+ | `adb devices` 持续为空；重启 adb server、USB PnP 检查、fastboot、pnputil 扫描均无设备；设备未自动恢复。 |
+| 04:48–05:10 | 主机侧整理 TTS 证据、写本事件记录与恢复脚本；设备仍不可达。 |
+
+## 根因
+
+- 与 **Round 58** 已记录的现象一致：该 DOSMONO Android 7 ROM 上运行 app instrumentation 结束时会触发 `InstrumentationWatcher` 空指针（`InstrumentationInfo.targetPackage on a null object reference`），导致 `system_server` 软重启/崩溃。Round 58 当时两次探针均出现 dropbox `system_server_crash`（boot_count 216→218），但设备随后自动恢复。
+- 本轮第二次 instrumentation 后崩溃更严重：设备没有自动恢复，USB 也不再枚举，可能已断电/卡死，只能物理恢复。
+- 流程问题：虽然 REMEDIATION 的 Round 58 记录里写了「后续避免在该设备上运行 instrumentation」，但该警告未出现在 `tools/release/README.md`/README 的显著位置；本轮为获得客观 TTS WAV 重新运行了已有 androidTest，低估了 ROM 崩溃风险。
+
+## 已保留的 TTS 证据（失联前拉回）
+
+- `verification/audit-2026-12-21/round100-tts-whisper-quality.json`、`round100-whisper-probe-results.json`、`round100-whisper-production-en-quality.json`、`round100-tts-quality.json`、`round100-pronunciation-instrument.log`、`round100-ttsquality-instrument.log`、`round100-tts-wavs/`（17 WAV）。
+- 结论摘要：生产路由中文 TTS→生产 ASR 3/3 准确；生产英文句 `offline` 被 Whisper base.en/tiny 误听为 Flying/AirFline（需人工/更大模型确认）；原始 Matcha 英文 OOV 探针转写差（非生产 Piper 路由）。详见 `docs/release-notes-0.4.1.md` R100 条与 `round100-tts-whisper-quality.json`。
+
+## 恢复步骤（设备重新可见后）
+
+1. 物理断电重启/重新插拔 USB；等待启动完成与 Kiosk 自动拉起（ASR/TTS 预热约 40s）。
+2. 运行清理与核验脚本：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\recover_after_instrumentation.ps1 -Apply
+   ```
+   （不带 `-Apply` 仅检查设备是否可见/列出计划；当前无设备时返回 `DEVICE_NOT_CONNECTED` 退出码 2。）
+3. 脚本会：卸载 `com.f300.aiptt.test`；删除 `/sdcard/Android/data/com.f300.aiptt/files/{tts-probes,benchmark,benchmark-models}`；核对生产包 `versionCode=38/0.4.1` 与安装 APK SHA-256 是否等于 dist kiosk `2fae64a5…`；检查 Kiosk/Activity/进程、审计文件与 config、boot/时钟、visitor `/health`。
+4. 手工核验（若脚本部分失败）：
+   - `adb shell dumpsys package com.f300.aiptt | grep -E 'versionCode|versionName|lastUpdateTime'`
+   - `adb shell 'dumpsys activity activities | grep -E "mResumedActivity|mLockTaskModeState"'`
+   - `adb shell "su -c 'ls -l /data/data/com.f300.aiptt/files/kiosk_audit.log /data/data/com.f300.aiptt/files/kiosk_audit.chain; cat /data/data/com.f300.aiptt/files/config.json'"`
+   - `adb forward tcp:19102 tcp:18102` + `http://127.0.0.1:19102/health` → ok/v1.2.0；`sh /data/local/tmp/ledbootverify.sh` → 绿色 idle。
+5. 预期最终态：0.4.1/38 kiosk `2fae64a5…`、Kiosk LOCKED、审计 43 行/3056B + 189B 链（head `f28c1d7d…`）、config 47B、`/health` ok、LED 绿色待机；测试包与测试 WAV 已清除。若审计/配置被系统重启影响，按备份/证据核对并记录。
+
+## 预防措施
+
+- **禁止在该 DOSMONO T2 设备上运行 app instrumentation**（包括 `am instrument`、androidTest APK），除非接受设备失联并具备物理恢复条件；后续如需 TTS 音频，改用：人工听测、外部设备采集、或仅在可恢复的备用设备/模拟器上运行合成测试。
+- 已在 `tools/release/README.md` 与 `README.md` 加入显著警告；`recover_after_instrumentation.ps1` 作为恢复/清理入口。
+- 将「instrumentation 后设备失联」纳入设备运维风险；恢复后补做断电/重启恢复演练。
+
+## 当前状态
+
+- **OPEN**：设备不可达；待物理恢复后运行清理脚本并回填最终状态到本文件/REMEDIATION。

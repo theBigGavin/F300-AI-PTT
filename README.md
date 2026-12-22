@@ -90,6 +90,8 @@ Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。
 - 边界：LayerNorm 仅占 ~4.9%，端到端收益小；两遍均值/方差数值差 ≤2.4e-6；仅验证 test_zh.wav + 一次声学 PTT；仅 ARMv7 路径；最大热点仍是 DynamicQuantizeMatMul/ARMv7 QGEMM（42.9%），下一步继续；详见 `docs/asr-native-optimization-2026-12-22.md` §6 与 `verification/audit-2026-12-21/round82-*`。
 
 
+> **⚠️ 设备操作警告（2026-12-23 事故）**：**不要在该 DOSMONO T2 设备上运行 app instrumentation（androidTest APK / `am instrument`）**。Round 100 运行已有 TTS 测试后触发 ROM `InstrumentationWatcher`/system_server 崩溃，设备从 ADB/USB 失联、无法自动恢复，需要物理断电/重新插拔；测试包与 WAV 仍在设备上。恢复后运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理并核验；详见 [docs/incident-2026-12-23-instrumentation-crash.md](docs/incident-2026-12-23-instrumentation-crash.md)。
+
 ## 生产就绪度评估
 
 当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `2fae64a5…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
