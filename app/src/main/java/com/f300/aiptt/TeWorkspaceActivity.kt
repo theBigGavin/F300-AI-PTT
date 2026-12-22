@@ -35,6 +35,7 @@ class TeWorkspaceActivity : Activity() {
     private lateinit var palette: TePalette
     private lateinit var rootView: LinearLayout
     private lateinit var content: LinearLayout
+    private lateinit var scrollView: ScrollView
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val client = DshWorkspaceClient()
@@ -63,13 +64,13 @@ class TeWorkspaceActivity : Activity() {
         rootView.addView(ui.txt("为声谈选择 DSH 工作区，或载入已有会话继续对话。", 12.5f, palette.onPageSoft, true).apply {
             setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(8))
         })
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        scrollView = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(18))
         }
-        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        rootView.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        scrollView.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        rootView.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(rootView)
         FontScale.apply(rootView, AppPreferences.font(this).scale)
     }
@@ -208,6 +209,18 @@ class TeWorkspaceActivity : Activity() {
         executor.execute {
             try {
                 val transcript = client.fetchTranscript(current, session.id)
+                if (transcript.messages.isEmpty()) {
+                    // Image/tool-only or unfinished sessions have no user/assistant text to show;
+                    // do not wipe the current local conversation for an empty screen.
+                    handler.post {
+                        if (isDestroyed) return@post
+                        busy = false
+                        errorText = "该会话暂无可显示的文字记录（可能只有图片、工具调用或尚未产生回复）；当前对话未被替换。"
+                        render()
+                        scrollView.post { scrollView.fullScroll(View.FOCUS_UP) }
+                    }
+                    return@execute
+                }
                 val store = ConversationStore(applicationContext)
                 store.clear()
                 for (message in transcript.messages) store.append(message)
@@ -226,6 +239,7 @@ class TeWorkspaceActivity : Activity() {
                     busy = false
                     errorText = "载入会话失败：${readable(error)}"
                     render()
+                    scrollView.post { scrollView.fullScroll(View.FOCUS_UP) }
                 }
             }
         }

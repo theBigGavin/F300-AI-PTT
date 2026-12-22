@@ -90,3 +90,12 @@
 - **语义**：选择会话 = 只读载入其历史到本地对话并设为当前 DSH 会话（下一条语音 `X-F300-Session-Id` 恢复该会话，仅发新用户文本）；不修改/删除 DSH 会话；切换工作区会清除当前 session（下一条语音以 `X-F300-Workspace-Id` 在该工作区新建）；新建会话清除当前 session 与本地对话但保留工作区。仅显示已归属工作区的会话，旧 `_no-cwd` 不列出。
 - **验证**：JVM 43 suites / 182 tests、bridge 22/22、gate 43/43；真机 xlarge 通过临时 mock 桥（同合同，`adb reverse tcp:18102 tcp:18081`）验证：入口→列表→选会话确认→4 条历史回主界面→新建工作区（预填默认值一键创建）→新建会话清空；旧桥 404 时显示旧版错误卡。证据 `verification/audit-2026-12-21/round63-*`。
 - **仍未做/下一轮**：真实 DSH Desktop 仍是旧桥进程（`/shengtan/workspaces` 404、`timeoutMs=120000`），需重载插件或重启 Desktop 后做真实工作区/会话/记录/续聊 E2E；自定义工作区名/路径需硬件输入（无语音填表）；会话记录无工具/系统/推理内容，不提供搜索/分页/删除；F300 主界面未显示当前工作区/会话名（仅状态提示/列表「当前」）；Phase D（如多端同步/更多管理）未开始。
+
+## 8. Round 64 进展（真实 DSH 激活 + live E2E + 真实记录修复）
+
+- **live 激活**：`plugin_manager set_plugin` 对 `include:shengtan-a2ui-bridge` 先 disabled 再 enabled（`application=applied`），未重启 DSH Desktop；`/shengtan/workspaces` 无认证由 404→401，`/health` ok/v1.2.0；live 桥现运行当前代码（22/22）。
+- **真实记录清洗**：原始 DSH `user/message` 含桥接 bounded-context 前缀与独立 `<system-reminder>` 注入；`sanitizeTranscriptUserText` 在 4,000 字符截断前剥离尾部 reminder、取最后一个 `\n\n用户：` 后的实际话语、跳过纯 reminder；`assistant/message` 仅取 `text` 块，纯 reasoning/tool-call 跳过。真实验证 `ac7417ad`/`460384b2`/`3c9f7cd7` 均只返回实际话语与助手文本；bridge 记录测试改为真实形态 → 22/22。
+- **frp 隧道 EOF 修复**：`DshWorkspaceClient` 复用 keep-alive + 禁用重试导致经 STCP visitor 载入记录 `unexpected end of stream`；改为移除禁用重试并对 UI API 请求 `Connection: close`；真机载入真实会话成功。MockWebServer 3/3。
+- **零文字会话**：`TeWorkspaceActivity.selectSession` 对空 `messages` 显示「该会话暂无可显示的文字记录（可能只有图片、工具调用或尚未产生回复）；当前对话未被替换。」并滚到顶部；错误卡同样滚到顶部；不清空本地对话/session。
+- **真实 E2E**：真实工作区 声谈 `3789441b-…`（13 会话）/F300 `81726ac0-…`（8）/default-workspace `0cc1b76a-…`（1）；真实聊天 `X-F300-Workspace-Id` → `session-01fbbff6-…`（200，1.4 s，VoiceReply「实时续聊验证通过。」）；`X-F300-Session-Id` → 同 id、无 reset、回复「第二轮续聊成功。」（1.1 s）；记录 4 条 UAUA 干净文本；真机载入真实会话 2 条、新会话 4 条历史，最后「新建会话」清空并保留真实工作区 id。证据 `verification/audit-2026-12-21/round64-*`。
+- **仍未做**：真实 PTT 语音轮次（ASR→粘性 session→resume→TTS）复测；真实 DSH 的 UI「新建工作区」；纯图/工具会话的图片/工具输出展示（当前只读文本）；验证会话保留在声谈历史（未删除）；standard 字号/instrumentation 未跑。

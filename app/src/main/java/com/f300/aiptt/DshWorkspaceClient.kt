@@ -26,7 +26,6 @@ internal class DshWorkspaceClient(
         .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
         .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
         .build()
 
     fun listWorkspaces(agent: AgentRecord): DshWorkspaceList {
@@ -122,6 +121,10 @@ internal class DshWorkspaceClient(
         val authorized = request.newBuilder()
             .header("Authorization", "Bearer ${agent.apiToken}")
             .header("Accept", "application/json")
+            // The local frp visitor tunnel may drop pooled keep-alive connections between requests;
+            // one fresh connection per UI API call avoids stale-socket EOF ("unexpected end of
+            // stream") while listing workspaces/sessions and then loading a transcript.
+            .header("Connection", "close")
             .build()
         client.newCall(authorized).execute().use { response ->
             val text = response.body?.string().orEmpty()
