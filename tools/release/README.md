@@ -321,3 +321,12 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
   - `force-stop` 后正常启动：从加密记录恢复 A2UI 卡片（`REPLAY` 条）与 17:25 时间脚注、用户气泡 17:25。
 - 最终重装 dist Round68 kiosk `f6db20ec…` 于 17:27:45，拉回 SHA-256 与 dist 一致；main 10881 + asr 10899 + tts 10911 + frpc 10946；resumed t100、Kiosk LOCKED、visitor /health ok/v1.2.0；恢复 A2UI 卡片+空草稿；`agent_session.xml` = 真实 workspace + `session-28730c36-…`；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 17:28:23；DSH 声谈 44 个会话。
 - 无产品代码改动，未重新构建/干净克隆（沿用 Round68 产物与 clean-clone PASS）。证据 `verification/audit-2026-12-21/round69-*`。
+
+### Round 70 记录（纯验证：真实 PTT→离线 ASR→草稿→F11 发送→DSH→A2UI→TTS，2026-12-22 17:30–17:50；无产品代码/APK 改动）
+
+- 测试音频：`app/src/androidTest/assets/test_zh.wav`（16 kHz 单声道 PCM16，89,784 帧 / 5.61 s，179,568 字节）→ App 私有 `ptt_debug.pcm`；临时 `PttRecorder` 文件 PCM 源（经 onChunk 喂入真实 RMS 电平）+ 临时 `f300_debug_ptt` hook（等 `asrReady` 后调真实 `onPttDown()`、1800 ms 后 `onPttUp()`）。验证后全部移除，git 干净、产品代码零改动，调试文件已删除。
+- 冷启动：ASR ready 20233 ms、TTS ready 38105 ms。真实离线 ASR 识别「对我做了介绍啊，那么我想说的是呢，大家如果对我的研究感兴趣呢嗯。」插入草稿（提示「已插入光标位置；核对后按 B 发送。」；未自动发送；草稿 [31,640][449,779] 多行）。
+- `input keyevent KEYCODE_F11`（key=141）发送：草稿清空、真实发送；DSH 回复「你这段听起来像是语音转写的口语片段，我不太确定你希望我怎么处理。你是想让我把它整理成通顺的介绍语、翻译成英文，还是继续记录后面的内容？」；A2UI VoiceReply 卡片（`声谈 · DSH`、meta、`REPLAY` 0:11、时间脚注 17:34 [39,620][441,649]）；自动中文 TTS（`english=false ms=9119`，播放 11.567s，RMS 0.013–0.274，chunks=12）。
+- `agent_session.xml` 仍同一 `session-28730c36-2f94-434a-a8f0-8e870de46459`；桥记录 6 条 UAUA UA：PTT 用户轮 1797932070492（17:34:30.492）、助手 1797932072872（17:34:32.872）；标题不变；声谈仍 44 个会话（追加到既有会话，现 3 轮/6 条）。
+- 最终重装 dist Round68 kiosk `f6db20ec…` 于 17:36:47，拉回 SHA-256 与 dist 一致；main 11869 + asr 11888 + tts 11894 + frpc 11934；resumed t108、Kiosk LOCKED、visitor /health ok/v1.2.0；恢复 3 轮对话（最新 A2UI 中文回复卡片+时间脚注 17:34）、空草稿 [31,716][449,779]；`ptt_debug.pcm` 已删除；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 17:37:40。
+- 无产品代码改动，未重新构建/干净克隆（沿用 Round68 产物与 clean-clone PASS）。证据 `verification/audit-2026-12-21/round70-*`。
