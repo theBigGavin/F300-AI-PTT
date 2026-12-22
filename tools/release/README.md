@@ -409,3 +409,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 用法：`python tools/release/verify_kiosk_audit.py --log <拉取的 kiosk_audit.log> --chain <拉取的 kiosk_audit.chain>`（支持 `--json`；Windows PowerShell 建议 `python -X utf8` 以正确显示中文）。
 - 干净克隆（HEAD `34cf9a4`，mainDirty=False）**首次即全匹配**：`BUILD SUCCESSFUL in 4m 24s`、`BRIDGE 22/22 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=293.3s`、exit 0**、`CLEAN-CLONE PASS`；克隆内全量 JVM 单测（47 suites / 206 tests，含 `KioskAuditLogTest` 10/10）通过。证据：`round77-clean-clone-pass.log`、`round77-clean-clone-build.log`、`round77-clean-clone-gate.json`。
 - 边界：未加密哈希链（非 HMAC/签名），root/应用私有写权限者可重算整链与链头；无硬件密钥/远程锚定；39 行 legacy 前缀不在链保护内；链式记录与链头同时被删则退化为旧日志外观；链头与日志同目录，需成对采集；设备仅产生 2 条链式事件、未触发真机轮转（单测覆盖 300 条轮转）；Kotlin verify 由单测覆盖、真机用 Python 镜像；无 instrumentation。
+
+### Round 78 记录（纯验证：真实公网 HTTPS OTA 交付 + Android 7 CA 信任发现，2026-12-22 20:00–20:20；无代码/APK 改动）
+
+- 基线：HEAD `5f003ef`；代码/设备 kiosk `0dbd7a0f…`（Round77，19:45:36 安装，拉回一致）；clean-clone PASS 仍对应代码 commit `34cf9a4`。原 config `{"testMode":true,"fillerEnabled":true}`（47B）已恢复；临时 `/data/local/tmp/r78-*` 已删。
+- **CA 信任发现**：Android 7.1 设备不信任 Let's Encrypt YE2 链：`https://httpbingo.org/base64/…` 上的同一已签名清单 → 设备「与更新服务器的安全连接失败（TLS/证书校验未通过）」（主机可访问；`httpbin.org`、`postman-echo.com`、`httpbun.com` 同为 YE2）。`httpbin.io`（Amazon RSA 2048 S23 → Amazon Trust Services）与 `example.com`（Cloudflare/SSL.com）可在设备完成 TLS。→ 生产 HTTPS 更新源须使用 Android 7 信任的 CA 链并在旧设备实测；已记入 `docs/ota-deployment.md` 第 8 节。
+- **真实公网 HTTPS 交付**（`httpbin.io/base64/<urlencoded-base64>`；临时发布密钥签名 v38 清单 `0.4.2-ota-https-dummy`、`apkUrl` 为 61B dummy 的 HTTPS URL；签名后私钥立即删除，0 残留；清单仅本地证据）：
+  - 检查更新：真实 TLS 拉取 + 验签成功 →「发现新版本 v0.4.2-ota-https-dummy / 版本代码 38 · 安装包 0.0 MB / 下载并安装」（`round78-case1-https-signed-manifest-available.xml/png`）。
+  - 下载并安装：公网 HTTPS 取回 61B dummy（大小/SHA-256 与签名清单一致）→ 归档检查拒绝「更新下载未完成 / 更新包不是声谈安装包 / 重新检查」；updates 缓存为空；设备仍 `versionCode=37 / lastUpdateTime=19:45:36`（`round78-case2-https-download-not-apk.xml/png`）。
+  - `https://httpbin.io/status/500` →「暂时无法检查更新 / 读取更新清单失败：HTTP 500 / 重新检查」（`round78-case3-https-http500.xml/png`）。
+- 清理/最终：原 config 恢复（0600，无 updateUrl）；临时配置删除；私钥 0 残留；updates 空；强停重启后主界面恢复 3 轮 A2UI 对话（最新中文回复卡片、REPLAY、时间脚注 17:34）、空草稿；审计链未动（41 行 2616B + 107B，0600，seq=2 head=1357b7a4…）；设备 kiosk `0dbd7a0f…` 未变；main 25058 + asr 25077 + tts 25088 + frpc 25113；resumed t140、Kiosk LOCKED、visitor /health ok/v1.2.0；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 20:07:07；DSH 声谈 44 会话未变。
+- 边界：纯验证轮，无产品代码/dist 改动，未重建/未重跑干净克隆（Round77 HEAD `34cf9a4` 的 clean-clone PASS 仍适用于当前代码/APK），本轮仅文档/证据提交；`httpbin.io` 为第三方公网 echo，仅交付测试清单/dummy，不是生产更新源；HTTPS dummy 仅走到归档校验失败（非 APK），安装阶段 PENDING/静默安装失败/超时/回滚仍未演练；Let's Encrypt YE2 失败是托管要求发现而非应用代码修复；无 instrumentation。证据 `verification/audit-2026-12-21/round78-*`。

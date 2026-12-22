@@ -86,3 +86,9 @@
 - 非 Device Owner 设备的在线升级仍受 DOSMONO/HYST 白名单阻塞（OEM 侧动作）。
 - `PENDING_USER_ACTION`、失败、超时分支的真机端到端演练；成功结果广播竞态下不会写入 prefs（不影响安装成功/自动重启，但“安装成功”瞬态提示在进程被杀时不可见）。
 - 其它 Android 版本/OEM 上的静默 session 行为；升级中断电/重启恢复；正式发布的 HTTPS 更新源运维。
+
+## 8. 真实公网 HTTPS 交付验证与设备 CA 信任要求（Round 78）
+
+- 2026-12-22 在 DOSMONO T2（Android 7.1 / API 24）上，用公网 HTTPS echo（`https://httpbin.io/base64/<base64>`）作为更新源验证了真实公网交付：临时发布密钥签名的 v38 验证清单（`0.4.2-ota-https-dummy`）→ 设备真实 TLS 拉取并验签成功，显示「发现新版本…下载并安装」；其 `apkUrl` 指向公网 HTTPS 上的 61 字节非 APK dummy（清单中的 sha256/size 与 dummy 一致）→ 下载后长度/SHA-256 通过，归档检查拒绝「更新包不是声谈安装包」，updates 缓存为空，设备仍为 37 未安装；`https://httpbin.io/status/500` →「读取更新清单失败：HTTP 500」。该测试的签名私钥仅临时导出并在签名后立即删除，清单仅留本地证据、不交付、不入库。
+- **重要部署要求：Android 7 设备的根证书库较旧。** 本次设备**不信任 Let's Encrypt 当前 YE2 链**：同一已签名清单放在 `https://httpbingo.org/base64/…` 时设备报「与更新服务器的安全连接失败（TLS/证书校验未通过）」；`httpbin.org`、`postman-echo.com`、`httpbun.com` 同样使用 YE2。相对地，`https://httpbin.io`（Amazon RSA 2048 S23 → Amazon Trust Services）与 `https://example.com`（Cloudflare/SSL.com）可在设备上完成 TLS。**生产 HTTPS 更新源必须选用 Android 7 设备信任的 CA 链（如 Amazon Trust Services、DigiCert、SSL.com 等），并在最旧支持设备上实测**；不要直接把 Let's Encrypt YE2 链的域名作为更新源（应用侧无法更新设备旧根证书库，只会显示 TLS/证书校验失败）。
+- 仍未覆盖：生产 HTTPS 更新源的可用性/CDN/灰度发布；可安装的更高版本包所对应的 PENDING_USER_ACTION、静默安装 commit 失败、90s 超时、回滚/断电恢复；签名密钥轮换。`httpbin.io` 为第三方公网 echo，仅用于测试交付，不是生产更新源。
