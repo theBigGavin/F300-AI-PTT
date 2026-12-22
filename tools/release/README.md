@@ -312,3 +312,12 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终六项：kiosk `f6db20eccb2fd8f438bf125822ac98dd03dee657d462cb775f2cf2f2e2a5ee47`（297,251,847 B / 283.48 MB）、standalone `e574be317a320e928769a1bfbae344f1cc72ce58cd62b68cd2d7af5829fd5353`（297,251,827 B / 283.48 MB）、release `4177f129caabab89d39f9b3c47396da33c50760c01399581536cece422a27d06`（297,251,827 B / 283.48 MB）、debug `50e61c872cdaad2a4f37f8e7e2c7c1c4ce4ca8fb2ab7b6a25347ccb969ea4212`（447,713,105 B / 426.97 MB）、debugTest `c7eef951bdfbb5d94538287cfb594c3227a2305c3760cc5e868cf530b73218d0`（820,247 B / 0.78 MB）、releaseTest `daf1d24614480b535f7ced9d0f22d144786cd98e250b12c64e060eda944ff9fd`（826,819 B / 0.79 MB）。
 - 设备最终：kiosk 安装 17:12:33，拉回 SHA-256 `f6db20ec…` 与 dist 一致；main 7583 + asr 7602 + tts 7613 + frpc 7650；MainActivity resumed t91、Kiosk LOCKED、visitor /health ok/v1.2.0；空草稿 63px、无滚动条；4 条历史时间戳保留；boot_count 221、auto_time=1、时钟 17:13:12；DSH 声谈 43 个会话未变。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 3m 28s`、**218 actionable tasks: 218 executed**、`BRIDGE 22/22 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=234.1s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round68-clean-clone-pass.log`、`round68-clean-clone-build.log`、`round68-clean-clone-gate.json`。
+
+### Round 69 记录（纯验证：App 发起真实 E2E，2026-12-22 17:20–17:40；无产品代码/APK 改动）
+
+- 临时 `f300_debug_send` intent hook（真实 `acceptRecognizedText`+`onSend`；验证后移除，git 干净）由 F300 App 发送两轮真实消息经 live 桥到真实 DSH：
+  - 第一轮提示要求原样回复「ShengTan app end-to-end check passed.」→ 模型拒绝声称已跑验证并给出真实回复；F300 渲染 A2UI VoiceReply 卡片（`声谈 · DSH`、meta、`SPEAKING` 内联播放条、**时间脚注 17:24** [39,620][441,649]）与用户气泡 17:23；自动 TTS english=true 10530ms，期间 LED 采样 132 活动样本/100 色后回绿；新会话 `session-28730c36-2f94-434a-a8f0-8e870de46459` + 真实 workspace 写入 `agent_session.xml`；桥会话 43→44。
+  - 第二轮「The quick brown fox jumps over the lazy dog.」→ 原样回复；A2UI 卡片 `REPLAY` 0:02 + 时间脚注 17:25、用户气泡 17:25；LED 75 活动/72 色；`agent_session.xml` 仍同一 session id；桥记录 4 条 UAUA，事件时间与 UI 一致。
+  - `force-stop` 后正常启动：从加密记录恢复 A2UI 卡片（`REPLAY` 条）与 17:25 时间脚注、用户气泡 17:25。
+- 最终重装 dist Round68 kiosk `f6db20ec…` 于 17:27:45，拉回 SHA-256 与 dist 一致；main 10881 + asr 10899 + tts 10911 + frpc 10946；resumed t100、Kiosk LOCKED、visitor /health ok/v1.2.0；恢复 A2UI 卡片+空草稿；`agent_session.xml` = 真实 workspace + `session-28730c36-…`；LED 守护 pid 357 绿色待机；boot 221、auto_time=1、时钟 17:28:23；DSH 声谈 44 个会话。
+- 无产品代码改动，未重新构建/干净克隆（沿用 Round68 产物与 clean-clone PASS）。证据 `verification/audit-2026-12-21/round69-*`。
