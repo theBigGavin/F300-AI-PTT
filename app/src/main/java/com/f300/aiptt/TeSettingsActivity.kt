@@ -72,6 +72,7 @@ class TeSettingsActivity : Activity() {
     private var awaitingInstallerReturn = false
     private var updateError = false
     private var silentInstallInProgress = false
+    private var persistedInstallNoticeShown = false
     private var silentInstallStartedAt = 0L
     private var silentInstallManifest: UpdateManifest? = null
     private val positiveTeal: Int
@@ -168,6 +169,22 @@ class TeSettingsActivity : Activity() {
                 handler.postDelayed(silentInstallPoll, 200)
             }
         }
+        showPersistedInstallNoticeIfAny()
+    }
+
+    /**
+     * A Device Owner install failure kills/restarts the app HOME before the in-activity poll can
+     * read the receiver's result. Surface that persisted result once when Settings is opened again,
+     * then consume it so it is not shown repeatedly.
+     */
+    private fun showPersistedInstallNoticeIfAny() {
+        if (persistedInstallNoticeShown || silentInstallInProgress || awaitingInstallerReturn) return
+        val notice = UpdateInstallNotice.forPersisted(UpdateInstallResultStore.read(this)) ?: return
+        persistedInstallNoticeShown = true
+        UpdateInstallResultStore.clear(this)
+        updateState = UpdateUiState.ERROR_CHECK
+        refreshUpdateInfo(notice.title, notice.detail, error = true)
+        setUpdateButton(notice.button)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -946,6 +963,9 @@ class TeSettingsActivity : Activity() {
         if (!silentInstallInProgress || isDestroyed) return
         val record = UpdateInstallResultStore.read(this)
         if (record != null) {
+            // The in-activity poll has consumed this result; clear it so reopening Settings does
+            // not replay the same notice via showPersistedInstallNoticeIfAny().
+            UpdateInstallResultStore.clear(this)
             when (UpdateInstallResult.phaseFor(record.statusCode)) {
                 UpdateInstallPhase.SUCCEEDED -> {
                     silentInstallInProgress = false

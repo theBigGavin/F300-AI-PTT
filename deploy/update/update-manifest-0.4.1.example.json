@@ -5,8 +5,8 @@
   "mirrors": [
     "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
   ],
-  "sha256": "686b2feeba1863668bb0aaf66647a6162344fa0653f80b8673e766ecc3a4dae9",
+  "sha256": "2fae64a50e0298312327fae6dbde0b45b5bf4efccf3bd5306bd3334795b2cb5d",
   "size": 297268231,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含 Range 续传/空间预检/mirrors/审计链头显示）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "soDNcTr39rcoSmtsutkl7SfU14GHjcUj0yAPAdjI1MCwUkgrSDYJaOSBAGMckPUMSZVrqKePQSwHlPY3QZ73srTc70tGHHOTwmajhHtxSpaz7d0i61kW7A1finr8zO8ZcNUskepuiEfB/zBL3ub4lTdwbd2akoqeG/Jv5hmkp6Tpqf4Z9AR+8xZF2sZkSz2VN3pdoxbIEHEscK/ZkHjJnIdXp6e+CEyqcvDChPrmKz8MNSxZaqm4XYryJS/CL1DlN+/cps3FgRhpGujbSRs2+13+jLr1tJFYSTpoilt5oKMMBcXjWqqddad6PGRibEt/84IVE/J3RpscYbme75ca7w=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含 Range 续传/空间预检/mirrors/审计链头显示/持久安装失败提示）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "K6PInN1pOaQs0L1hJppw25oZZSdG1mfwk7/fydNXh5GzuLOhjzsZANgKmLY6Hhec0Vly57Tuc9rxDV2h32rAr8rPHPtIzpQWfTAx1q/01QvHVUOBlYCke9e3so5PXk3sm1LQSB7EMtFOq+GLosnLcUbDMoUBvYws9N7soxak9m0ceonlWJ/MjMkzJaTlnmNoNAq/YqK0malAy08RTqc5+Ypf46UBlS6CrtXe7zLe2DVqLvOR914lNzmMEg2vZhPvPTRe6blhFzhBcSTPRwQntQSWSN5ODsg0kEEcKXUVKwwXBWinBk9Dle80ZKiAj0lrdtM91TPX+OXlMfytarr5HQ=="
 }

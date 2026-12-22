@@ -92,13 +92,14 @@ Matcha 真机分项与播放报告保存在 `verification/device-candidates/`。
 
 ## 生产就绪度评估
 
-当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `686b2fee…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
+当前发布状态、已验证能力、未关闭风险（P0–P3）与后续发布门槛见 [docs/production-readiness-0.4.1.md](docs/production-readiness-0.4.1.md)。当前正式版本 **0.4.1 / BUILD 38**（kiosk `2fae64a5…`，真实 37→38 Device Owner 静默 OTA 已通过）；结论：**受控试点/内部试用可继续；无人值守生产发布暂缓**，仍需关闭 OTA 失败/PENDING/超时/回滚与生产 HTTPS 源/密钥轮换（P0）、frp 证书校验/审计外部锚定/真人语音与听感/TalkBack/长稳与 CI（P1）。
 
-- **审计链头外部锚定显示（R89）**：设置页正常审计行追加短链头指纹（`链头 f28c1d7d…3b35ba`）供操作员外部记录；contentDescription 暴露完整 64-hex 链头与 MAC 起始序号；异常不显示链头；新增 `KioskAuditAnchorTest` 3 项（JVM **51 suites / 229 tests**）。真机设置页与审计链 head/macFromSeq 一致，审计文件未改动。自动上报/对账仍待后续。
+- **审计链头外部锚定显示（R89）**：设置页正常审计行追加短链头指纹（`链头 f28c1d7d…3b35ba`）供操作员外部记录；contentDescription 暴露完整 64-hex 链头与 MAC 起始序号；异常不显示链头；新增 `KioskAuditAnchorTest` 3 项（JVM **52 suites / 233 tests**）。真机设置页与审计链 head/macFromSeq 一致，审计文件未改动。自动上报/对账仍待后续。
+- **真实 PackageInstaller 失败 + 持久失败提示（R91）**：临时 release 签名 v39（缺失必需 `uses-library`）触发真实 `INSTALL_FAILED_MISSING_SHARED_LIBRARY`（status 7）；系统重启 HOME 导致原设置页轮询丢失，已修复为重开设置页一次性显示「后台安装未完成 / 更新包与当前系统不兼容… / 重新检查」，显示后清空 prefs；`UpdateInstallNoticeTest` 4 项（JVM **52 suites / 233 tests**）。真机用遗留 status=7 记录验证成功。
 - **弱网组合演练（R90）**：主源 8 MB 后断连→同源 Range 重试 503→备用源 Range 206 续传剩余 291.7 MB→完整下载通过校验（临时 minSdk 29 目标随后被安装前校验拒绝）；设备保持 38/0.4.1。真实 GitHub/CDN 仍待实测。
-- **断点续传（R88）**：下载前磁盘空间预检（APK+8 MB 余量）；`.part` 半成品按 `sha256:size` 绑定清单，HTTP `Range`/206 严格校验 `Content-Range` 后追加并重建 SHA-256，中途断连同源重试一次、可切 mirrors 续传；200/范围不符从零重下，校验失败丢弃；JVM **51 suites / 229 tests**。真机回环演练：首次发送 8 MB 后断连 → 1 秒后 `Range: bytes=8388608-` → 206 续传剩余 291.7 MB → 完整下载后通过校验（随后被安装前校验拒绝）。真实 GitHub/CDN 的 Range 行为待真机实测。
-- **签名备用更新源（R87）**：清单可选 `mirrors`（≤8 个 HTTPS/回环 URL，纳入离线签名 canonical payload；旧清单兼容）；`AppUpdater` 主源失败自动回退备用源，全部失败提示已尝试源数；`sign_update_manifest.py`/示例清单已支持；JVM **51 suites / 229 tests**。本机回环演练主源 18081 关闭→备用源 18080 下载 300 MB 包成功（随后被安装前校验拒绝）。真实 GitHub/HTTPS 镜像尚未实测（本轮 GitHub 不可达）。
-- **OTA 失败分支修复（R86）**：真机演练发现 Device Owner 静默安装因签名不符拒绝更新包时，旧逻辑误回退系统安装器并显示误导性的「系统安装未完成 / 厂商白名单」；现直接提示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致…」并提供「重新检查」，不再回退；新增 `UpdateStartFailureTest` 2 项（JVM **51 suites / 229 tests**）。另演练 minSdk 29 不兼容包在安装前被校验拒绝（「更新包不是声谈安装包」）；真实 PackageInstaller commit 失败/PENDING/超时/回滚仍待演练。最终 0.4.1/38 构建：kiosk `686b2fee…`、standalone `387ab972…`、release `b2d88e25…`、debug `5e26bb90…`（测试 APK 未变）。
+- **断点续传（R88）**：下载前磁盘空间预检（APK+8 MB 余量）；`.part` 半成品按 `sha256:size` 绑定清单，HTTP `Range`/206 严格校验 `Content-Range` 后追加并重建 SHA-256，中途断连同源重试一次、可切 mirrors 续传；200/范围不符从零重下，校验失败丢弃；JVM **52 suites / 233 tests**。真机回环演练：首次发送 8 MB 后断连 → 1 秒后 `Range: bytes=8388608-` → 206 续传剩余 291.7 MB → 完整下载后通过校验（随后被安装前校验拒绝）。真实 GitHub/CDN 的 Range 行为待真机实测。
+- **签名备用更新源（R87）**：清单可选 `mirrors`（≤8 个 HTTPS/回环 URL，纳入离线签名 canonical payload；旧清单兼容）；`AppUpdater` 主源失败自动回退备用源，全部失败提示已尝试源数；`sign_update_manifest.py`/示例清单已支持；JVM **52 suites / 233 tests**。本机回环演练主源 18081 关闭→备用源 18080 下载 300 MB 包成功（随后被安装前校验拒绝）。真实 GitHub/HTTPS 镜像尚未实测（本轮 GitHub 不可达）。
+- **OTA 失败分支修复（R86）**：真机演练发现 Device Owner 静默安装因签名不符拒绝更新包时，旧逻辑误回退系统安装器并显示误导性的「系统安装未完成 / 厂商白名单」；现直接提示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致…」并提供「重新检查」，不再回退；新增 `UpdateStartFailureTest` 2 项（JVM **52 suites / 233 tests**）。另演练 minSdk 29 不兼容包在安装前被校验拒绝（「更新包不是声谈安装包」）；真实 PackageInstaller commit 失败/PENDING/超时/回滚仍待演练。最终 0.4.1/38 构建：kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`（测试 APK 未变）。
 
 ## 构建
 

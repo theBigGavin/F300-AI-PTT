@@ -4,10 +4,10 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `686b2feeba1863668bb0aaf66647a6162344fa0653f80b8673e766ecc3a4dae9`（297,268,231 B / 283.50 MB）；standalone `387ab972…d228708`、release `b2d88e25…1eadd`、debug `5e26bb90…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
-- 设备当前安装：kiosk `686b2fee…`，`lastUpdateTime=2026-12-23 01:31:18`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `2fae64a50e0298312327fae6dbde0b45b5bf4efccf3bd5306bd3334795b2cb5d`（297,268,231 B / 283.50 MB）；standalone `ecd2431a…d228708`、release `146e4bc0…1eadd`、debug `f77a71c9…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
+- 设备当前安装：kiosk `2fae64a5…`，`lastUpdateTime=2026-12-23 02:12:55`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
-- 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f` 历史构建均通过干净克隆 6/6；**R89 最终构建（HEAD `297fcf3`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 307.8s、exit 0；克隆内 JVM 51 suites/229 tests 通过；六项最终 APK 逐字节一致（kiosk `686b2fee…`、standalone `387ab972…`、release `b2d88e25…`、debug `5e26bb90…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
+- 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f` 历史构建均通过干净克隆 6/6；**R89 最终构建（HEAD `297fcf3`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 307.8s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`a32e619`（R89 干净克隆记录）、`297fcf3`（R89 审计链头显示）、`eadd7ac`（R88 干净克隆记录）、`e809a1f`（R88 Range 续传/空间预检）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）。本地 `main` 领先 `origin/main`（`bb49c34`）4 个提交，GitHub HTTPS 恢复后需补推。
 
 ## 2. 结论（Go / No-Go）
@@ -20,7 +20,7 @@
 
 | 领域 | 已验证 | 关键证据 |
 |---|---|---|
-| 构建/发布工程 | 干净克隆逐字节一致（6 APK）、gate 43/43、bridge 22/22、JVM 51 suites/229 tests；debug 强制 `--rerun-tasks` 归一 | `round82-clean-clone-*`、`round82-build-release*.log`、`round82-repackage-debug.log` |
+| 构建/发布工程 | 干净克隆逐字节一致（6 APK）、gate 43/43、bridge 22/22、JVM 52 suites/233 tests；debug 强制 `--rerun-tasks` 归一 | `round82-clean-clone-*`、`round82-build-release*.log`、`round82-repackage-debug.log` |
 | 离线 ASR | 真实 PTT→麦克风→离线 Paraformer→草稿/发送；部分结果/修订/最终回写；声学回环（TTS 外放→麦克风）多次成功；F9/F10/F11 真实按键 | `round79-asr-streaming-latency-live-corrections.json`、`round76-*`、`round82-acoustic-*` |
 | ASR 性能（应用层） | 首字 2.97s→约 0.66–1.44s；修订随解码即时刷新并同步暂定草稿；尾静音复用松手→草稿 0.25–1.45s；松手仍在说话时回退全量解码（约 2.5–4.7s） | `round79-*`、`round82-operator-profile-comparison.txt` |
 | ASR 原生算子 | ARMv7 NEON LayerNorm/RMSNorm（ORT 源码补丁，11 文件）；单线程微基准 4–5.8×；per-op 118.2→61.4 ms/run（−48%）；生产 sherpa A/B：1760 vs 1816.5 ms 中位（约 −3%）；文本不变 | `round82-armv7-neon-layernorm.json`、`round73-production-ab-layernorm.*` |
@@ -36,7 +36,7 @@
 
 | 优先级 | 项 | 现状 / 影响 | 建议下一步 |
 |---|---|---|---|
-| **P0** | OTA 失败/PENDING/回滚分支未闭环 | **37→38 成功路径已闭环**（R85，82s、自动重启、数据保留）。**R86 失败演练**：minSdk 29 不兼容包在安装前被校验拒绝（「更新包不是声谈安装包」）；debug 签名 v39 触发 DO 拒绝（`silent install refused: update APK signer does not match installed app`），修复后明确显示「更新包无法安装 / 已拒绝安装：更新包签名与当前应用不一致」+「重新检查」，不再误回退系统安装器。仍未真机演练：真实 `PackageInstaller` commit 失败（如 OLDER_SDK 通过应用校验后）、`PENDING_USER_ACTION`、90s 超时、升级中断电/回滚、真实移动网络耗时 | 构造能通过应用校验但被 PackageInstaller 拒绝的包/超时场景；在 0.4.2/39 上回归 |
+| **P0** | OTA 失败/PENDING/回滚分支未闭环 | **37→38 成功路径已闭环**（R85）。**R86**：minSdk 29 包被安装前校验拒绝；debug 签名包触发 DO 拒绝并修复误导性回退 UI。**R91**：临时 release 签名 v39（缺失必需 uses-library）真实进入 DO 静默会话，`02:03:57 session result status=7 FAILED INSTALL_FAILED_MISSING_SHARED_LIBRARY`，系统重启 HOME 后 `UpdateInstallReceiver` 写结果 prefs；**发现并修复**重开设置页看不到持久失败结果的 bug（`UpdateInstallNotice`，显示「后台安装未完成 / 更新包与当前系统不兼容… / 重新检查」后清空 prefs），真机遗留记录验证通过；设备保持 38/0.4.1。仍未真机演练：`PENDING_USER_ACTION`、90s 超时、commit 前失败、升级中断电/回滚、真实移动网络耗时 | 构造 PENDING/超时/断电场景或明确 OEM 回滚边界；在 0.4.2/39 上回归 |
 | **P0** | 生产 HTTPS 更新源与密钥轮换 | 仅用第三方 echo（httpbin.io）验证真实公网 HTTPS 签名清单；无生产托管/CDN/灰度/可用性；发布密钥轮换流程未演练；Android 7 不信任 Let's Encrypt YE2 链（须用 Amazon/DigiCert/SSL.com 等并在旧设备实测） | 选定并部署生产 HTTPS 主机（设备信任的 CA 链），演练灰度/回滚/密钥轮换；把 CA 要求写入运维手册（已记 `docs/ota-deployment.md` §8） |
 | **P1** | 更新源单点/备用镜像/弱网下载 | R87 已支持签名 `mirrors` 回退；R88 已支持 Range 断点续传（`.part` 按 `sha256:size` 绑定、严格校验 206 Content-Range、同源重试一次、可切 mirrors 续传）与磁盘空间预检，本机回环断连演练通过；但**真实 GitHub/HTTPS CDN 镜像未实测**（API24 证书链/302/速度/Azure Range 行为），未在真实弱网/满盘下演练。 | 在 Android 7.1 真机实测 GitHub Release/其他 HTTPS 镜像；真实弱网/满盘演练；多区域 CDN；生产仍以自有 HTTPS 主源 + 备用镜像为方案 |
 | **P1** | frp 隧道服务器证书校验 | `frpc` 配置 `transport.tls.enable=true` 但未校验证书（自签/无 SAN 的 frps 证书），存在 MITM 风险；Agent/内置 frpc 均如此 | 为 frps 配置带 SAN 的受控证书，frpc 设 `trustedCaFile`/`serverName`，把 CA 纳入 pairing invite/config 并真机验证 |
@@ -59,10 +59,11 @@
 
 ## 6. 本轮（Round 74/84）动作
 
-- Round 80（本轮）：弱网组合演练（主源断连→同源 Range 503→备用源 Range 206 续传成功；临时目标随后被安装前校验拒绝，设备保持 38/0.4.1）；无产品改动；清理并恢复最终态；干净克隆沿用 R89 `297fcf3` PASS。
-- Round 79：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 51/229、gate 43/43、重建 `686b2fee…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
+- Round 81（本轮）：真实 PackageInstaller 失败演练（临时缺失 uses-library v39 → status 7 INSTALL_FAILED_MISSING_SHARED_LIBRARY；系统重启 HOME）+ 修复重开设置页不显示持久失败结果（`UpdateInstallNotice`，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机遗留 status=7 记录显示成功并清空 prefs）；清理并恢复最终态；推送/干净克隆见提交后补记。
+- Round 80：弱网组合演练（主源断连→同源 Range 503→备用源 Range 206 续传成功；临时目标随后被安装前校验拒绝，设备保持 38/0.4.1）；无产品改动；清理并恢复最终态；干净克隆沿用 R89 `297fcf3` PASS。
+- Round 79：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 52/233、gate 43/43、重建 `2fae64a5…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
 - Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 50/226、gate 43/43、重建 `ad1fdf1d…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；干净克隆 HEAD `e809a1f` 首次 PASS 6/6（4m41s、elapsed 310.5s、exit 0）。
-- Round 77：实现签名备用更新源 `mirrors` + `AppUpdater` 回退（JVM 51/229、gate 43/43、重建 `686b2fee…`、`adb install -r` 后回环演练主源关闭→备用源下载成功）；清理并恢复最终态；GitHub 推送仍因 SSL 不可达待补。
-- Round 76：OTA 失败分支真机演练（minSdk 不兼容包被安装前校验拒绝；debug 签名包触发 DO 拒绝）→ 修复签名拒绝时的误导性回退 UI；重建 0.4.1/38 最终构建（kiosk `686b2fee…`）并 `adb install -r` 安装；51 suites/229 tests；gate 43/43；`adb install -r` 覆盖旧 38 后数据/审计/Keystore 保留；清理并恢复最终态。
+- Round 77：实现签名备用更新源 `mirrors` + `AppUpdater` 回退（JVM 52/233、gate 43/43、重建 `2fae64a5…`、`adb install -r` 后回环演练主源关闭→备用源下载成功）；清理并恢复最终态；GitHub 推送仍因 SSL 不可达待补。
+- Round 76：OTA 失败分支真机演练（minSdk 不兼容包被安装前校验拒绝；debug 签名包触发 DO 拒绝）→ 修复签名拒绝时的误导性回退 UI；重建 0.4.1/38 最终构建（kiosk `2fae64a5…`）并 `adb install -r` 安装；52 suites/233 tests；gate 43/43；`adb install -r` 覆盖旧 38 后数据/审计/Keystore 保留；清理并恢复最终态。
 - Round 75：版本升级 **0.4.1 / BUILD 38**（release notes、脚本/gate/clean-clone 期望、示例清单更新）；全量构建 + gate 43/43 + debug 归一；**真实 37→38 OTA 成功**（证据 `round85-*`）；设备最终 `0.4.1/38`，配置还原、Kiosk LOCKED、DO 保留、审计绿色、`/health` ok/v1.2.0、LED 绿色待机。
 - 更新后的未关闭项见 §4；下一次发布 0.4.2/39 门槛见 §5（其中 1 已部分完成）。

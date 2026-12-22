@@ -66,3 +66,33 @@ internal object UpdateStartFailure {
         return "已拒绝安装：$why。\n请从官方更新源重新检查更新，或联系管理员确认更新包签名与来源。"
     }
 }
+
+/** What to show when a PackageInstaller result was persisted while Settings was not alive. */
+internal data class PersistedInstallNotice(val title: String, val detail: String, val button: String)
+
+/**
+ * Converts a stored [UpdateInstallRecord] into the notice Settings should show on its next open.
+ * The system restarts the app HOME when a Device Owner install session finishes; the failure
+ * result is written by UpdateInstallReceiver in the new process, after the old Settings activity
+ * (and its poll loop) is gone. Without this, a real PackageInstaller failure was stored but never
+ * shown to the operator.
+ */
+internal object UpdateInstallNotice {
+    fun forPersisted(record: UpdateInstallRecord?): PersistedInstallNotice? {
+        if (record == null) return null
+        return when (UpdateInstallResult.phaseFor(record.statusCode)) {
+            UpdateInstallPhase.SUCCEEDED -> null
+            UpdateInstallPhase.PENDING_USER_ACTION -> PersistedInstallNotice(
+                title = "需要确认安装",
+                detail = "系统要求手动确认本次安装（v${record.versionName.ifBlank { "更新包" }} / BUILD ${record.versionCode}）。\n请点「重新检查」重新获取更新后再次安装。",
+                button = "重新检查",
+            )
+            UpdateInstallPhase.FAILED -> PersistedInstallNotice(
+                title = "后台安装未完成",
+                detail = UpdateInstallResult.describe(record.statusCode, record.message) +
+                    "\n更新包仍保存在本机；可点「重新检查」重新获取更新后重试，或联系管理员。",
+                button = "重新检查",
+            )
+        }
+    }
+}
