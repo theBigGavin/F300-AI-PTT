@@ -131,3 +131,17 @@
 - **解释**：这些轻量逐元素/广播节点的 ORT profile `dur` 和/或 wall time 主要不是 Eigen 算术，而是**非计算开销**（输出张量分配/arena、kernel 派发、profiling 记录、可能的线程池同步）；绕过 Eigen 没有收益。**per-op profile 求和不能单独用来预测墙钟收益**，任何优化必须做受控无 profiling A/B；LayerNorm（R82）是真正标量计算重的节点，per-op 确实 118.2→61.4 ms/run，但端到端也只有小/噪声内变化。
 - **回退**：删除临时头与计数器；`element_wise_ops.cc`、`where_op.cc` 还原为 ORT 1.28.2 原始文件 + R82 补丁（仅保留既有 Sin/Cos 等 hunk）；生成器与补丁还原为 R82（11 文件 / 46,792 B）；构建目录 `libonnxruntime.so` 还原为 jniLibs 的 `0cc155f9…`（哈希核对一致）；设备 `/data/local/tmp/ew` 等已清。**jniLibs/APK 本轮从未改动**，设备仍运行 R82 kiosk `762dc83d…`（拉回一致）。
 - **下一步**：只攻真正计算密集的 `DynamicQuantizeMatMul`/ARMv7 U8×S8 QGEMM（1032 ms/run；`qgemm_bench` 单线程基线 3.06–3.27 GFLOP/s、与朴素参考一致）和/或图级融合减少节点数；同时先查清直接 ORT harness（~2.4–2.6 s）与生产 sherpa decode（~1.8 s）的差异，后续 A/B 以生产口径为准。证据 `verification/audit-2026-12-21/round83-*`。
+
+## 8. Round 73：R82 NEON LayerNorm 的生产口径受控 A/B 复核（2026-12-22 23:15–23:25）
+
+- 背景：Round 83 发现逐元素/Where 的 per-op profile 时间不能代表真实墙钟收益；因此用**生产 sherpa C API 路径**对 R82 NEON LayerNorm 做受控 A/B，确认它是否有真实端到端收益。
+- 方法：xlarge 设备，同 `test_zh.wav`（5.6115s）、同生产 `model.int8.onnx`、同 `asr_sherpa_runner`（jniLibs 的 c-api/cxx-api/jni 库），4 线程 CPU；每轮交替 old/new：
+  - old = LayerNorm 之前的 ORT `c59a8113…`（14,244,456 B，备份 `.cache/r82-libonnxruntime-previous.so`）
+  - new = R82 ARMv7 NEON LayerNorm ORT `0cc155f9…`（14,246,216 B，当前 jniLibs）
+- 结果（decode_ms，文本每次相同「对我做了介绍啊那么我想说的是呢大家如果对我的研究感兴趣呢嗯」）：
+  - Round 1：old 1800 / new **1763**
+  - Round 2：old 3106（异常值，热/调度）/ new **1756**
+  - Round 3：old 1833 / new **1760**
+  - 去掉 old 3106 异常值：old 1800/1833（中位/均值 1816.5）→ new 1756/1760/1763（中位 1760、均值 1759.7）≈ **−56.8 ms（−3.1%）**；new 三次非常稳定；最好对最好 1800→1756（−44 ms，−2.4%）。
+- 结论：受控生产 A/B 证实 R82 NEON LayerNorm 有**小幅真实端到端收益（约 3%）**，与 LayerNorm 在画像中占 ~4.9%、per-op −48% 的量级一致；结合 R83 阴性结果，轻量逐元素节点的 profile 求和会高估收益。R82 是有效但温和的原生优化；生产 APK 保持不变。
+- 清理：设备 `/data/local/tmp/ab`、`/ew`、基准二进制/helper 已删；应用仍 R82 kiosk `762dc83d…`（拉回一致），main 568+asr 586+tts 600+frpc 636、resumed t188、LOCKED、boot 221、时钟 23:18:24；config/审计未动。证据 `verification/audit-2026-12-21/round73-production-ab-layernorm.*`。
