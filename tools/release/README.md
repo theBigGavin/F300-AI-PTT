@@ -507,6 +507,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：kill 残留旧进程 9634/9695 后单实例 main 10022+asr 10040+tts 10051+frpc 10082、resumed t208、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、config 原样 47B、回复卡+REPLAY+空草稿、ASR ready 20.1s/TTS ready 39.3s、boot 221、auto_time=1、时钟 01:32:32；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：仅提供显示/人工记录；无自动定期上报/管理端或 OTA 对账；屏上短指纹 14 hex（56 bit）供人工抄录，完整 64-hex 仅在 contentDescription；异常不显示链头；整份数据+Keystore 重建后需靠记录值比对发现；本轮未产生新审计事件、未重跑声学 PTT。**干净克隆 HEAD `297fcf3`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m38s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 307.8s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round89-*`。
 
+### Round 99 验证（单次连续 75 轮声学长稳 28 分 39 秒；纯验证，无产品改动，2026-12-23 03:56–04:36）
+
+- 方法同 R97，75 轮连续执行（03:56:44→04:25:23，每轮约 22–23s），每 5 轮采 PSS/堆/温度/电量/PID；本轮跳过逐轮撤销，草稿累积后统一清理。
+- 采样：PSS 46,419（start）→44,410→47,782→50,943→51,289→48,793→51,896→48,582→**52,591（after40 峰值）**→50,698→47,350→49,950→46,441→47,825→52,017→**52,173（after75）** KB；44.4–52.6 MB 锯齿波动，无单调上升；Native 13,705→15,321（峰值 17,633）、Dalvik 8,507→12,583、Java 9,360→13,440 KB；zone0 29,975→37,825 m°C（+7.85°C）、zone1 30,956→38,996 m°C（+8.04°C）；电池 100%/20.0°C；PID 15600,15619,15631,15663 全程稳定。
+- 日志：`F300AsrPerf` 179 行（final=true 5、预览 54、partialUi 51），FATAL 0、E AndroidRuntime 0、ANR 0、F300Ota 0。
+- 草稿：跳过撤销后累积 186 字（短/填充词）；结束后 63 次撤销（首轮 45 次至 58 字 + 18 次至 0）清空；最终主界面回复卡+REPLAY+空草稿+「已撤销上一步，草稿仍未发送。」；审计 3056B+189B 链 mtime 21:20 未变、config 原样、`/health` ok/v1.2.0、Kiosk LOCKED、LED pid357 绿色待机、boot 221、auto_time=1、时钟 04:31:06。
+- 边界：单次 28 分 39 秒（略不足 30 分钟）；累计 R95+R96+R97+R99 = 135 轮约 55 分钟；未含 OTA/审计事件风暴/重启/弱网/飞行模式；草稿非准确率测试；温度升至 37.8/39.0°C 无热节流/崩溃，非热箱测试；无产品代码/APK 改动，R91 干净克隆 PASS（`542b1f1`）仍适用。证据 `round99-*`。
+
 ### Round 98 验证（模型/数据集许可复核；文档，无产品代码改动，2026-12-23 03:50–04:05）
 
 - 新增 `docs/model-license-review-0.4.1.md`：核对生产实际打包的 ASR/标点/Matcha/Vocos/Piper 模型 SHA-256 与随包 README/MODEL_CARD；更新 `THIRD_PARTY_NOTICES.txt`。
