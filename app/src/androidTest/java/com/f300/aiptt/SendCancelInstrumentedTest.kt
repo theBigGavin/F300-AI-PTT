@@ -92,7 +92,7 @@ class SendCancelInstrumentedTest {
                 scenario.onActivity { it.onSend() }
 
                 waitFor("sending state and waiting notice", 8_000) {
-                    sending(scenario) && hasText(scenario, "正在发送给") && hasText(scenario, "等待回复")
+                    sending(scenario) && hasText(scenario, "已发送给") && hasText(scenario, "Agent 正在处理")
                 }
                 assertTrue("waiting notice should show elapsed seconds", hasTextMatching(scenario, Regex("已等待 \\d+ 秒")))
                 waitFor("elapsed timer to advance past zero", 5_000) {
@@ -102,14 +102,15 @@ class SendCancelInstrumentedTest {
                 assertTrue("on-screen 取消发送 CTA should be clickable", clickByDescription(scenario, "取消发送"))
 
                 waitFor("cancel notice and idle sending state", 6_000) {
-                    !sending(scenario) && hasText(scenario, "已取消发送，草稿已保留")
+                    !sending(scenario) && hasText(scenario, "已取消等待")
                 }
-                assertEquals("draft must be preserved after cancelling an in-flight turn", draft, composer(scenario).text)
-                assertTrue("replay action should return after cancel", hasDescription(scenario, "重播"))
-                assertTrue("new-chat action should return after cancel", hasDescription(scenario, "新建对话"))
+                // Optimistic confirmation: the confirmed message left the composer immediately and
+                // is already part of the conversation; cancelling only stops waiting for the reply.
+                assertEquals("draft is cleared once the message is confirmed as sent", "", composer(scenario).text)
+                assertTrue("confirmed user message must be persisted", ConversationStore(target).messages().any { it.content == draft })
+                assertTrue("cancelled turn must not add an assistant reply", ConversationStore(target).messages().none { it.content == "这条回复不应到达" })
+                assertTrue("compact new-chat control should remain available after cancel", hasDescription(scenario, "新建对话"))
                 assertTrue("cancel CTA should be hidden after cancel", !hasDescription(scenario, "取消发送"))
-                // The cancelled turn must not be appended to conversation history.
-                assertTrue(ConversationStore(target).messages().none { it.content == draft })
             } finally {
                 try { scenario.onActivity { it.cancelSpeechForTest() } } catch (_: Throwable) {}
                 try { scenario.close() } catch (_: AssertionError) {}

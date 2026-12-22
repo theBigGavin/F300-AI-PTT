@@ -26,6 +26,8 @@ Optional headers on `POST /v1/chat/completions`: `X-F300-Session-Id` resumes an 
 
 The bridge also exposes `GET /pairing/invite` directly on its loopback port for loopback tooling/tests (Host/Origin guards apply; `allowedOrigins` may list the DSH GUI origin). Keys are read only from the server-side pairing config; they never appear in logs or client source.
 
+`timeoutMs` defaults to `0` (no forced turn timeout): the F300 app waits for a reply until network failure or explicit user cancel (B / 取消发送, which closes the HTTP request and aborts the Agent). Set `timeoutMs` to a positive millisecond value (100..3,600,000) only when an operator hard cap is desired; an expired explicit cap still returns 504 `upstream_timeout`.
+
 Quick start after installing into a profile (defaults to `127.0.0.1:11435`):
 
 ```powershell

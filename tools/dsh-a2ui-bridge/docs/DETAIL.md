@@ -32,7 +32,7 @@ Override the row's `config` in the profile patch (or through the profile's norma
 |---|---|---|
 | `host` | `"127.0.0.1"` | Listen address. |
 | `port` | `11435` | Listen port, 1–65535. |
-| `timeoutMs` | `120000` | Per-request budget covering agent creation and the turn; on expiry the session is cancelled and the HTTP call returns an OpenAI-style 504 error. |
+| `timeoutMs` | `0` | Optional hard cap in milliseconds. Default `0` means no forced timeout: long Agent turns (tools/reasoning) may run until the reply arrives, the network fails, or the user cancels (closing the client request triggers `onClose → abort`). Only an explicit value `100..3600000` cancels the session on expiry and returns an OpenAI-style 504 `upstream_timeout`. |
 | `maxBodyBytes` | `262144` | Maximum request body; larger bodies get 413. |
 | `maxConcurrent` | `8` | Simultaneous completions; excess requests get a 429 error. Each accepted request still gets its own session. |
 | `allowHostTools` | `false` | When false, the bridge applies a scoped `agentCtx.tools.restrict({allow: []})` during Agent setup, so voice turns are plain conversation with no inherited Host tools. Set true to keep the Host's normal tools for bridge sessions. |

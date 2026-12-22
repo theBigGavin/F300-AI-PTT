@@ -32,7 +32,7 @@ $envelope.messages[0].createSurface.components[0] # VoiceReply，text 为同一�
 |---|---|---|
 | `host` | `"127.0.0.1"` | 监听地址。 |
 | `port` | `11435` | 监听端口，1–65535。 |
-| `timeoutMs` | `120000` | 单次请求预算，覆盖创建 Agent 和整个轮次；超时会取消会话并返回 OpenAI 风格 504 错误。 |
+| `timeoutMs` | `0` | 可选的强制超时上限（毫秒）。默认 `0` 不设强制超时：长 Agent 轮次（工具/推理）可持续到回复、网络失败或用户主动取消（客户端断开连接会触发 `onClose → abort` 取消会话）；只有显式设为 `100..3600000` 时才在到期后取消会话并返回 504 `upstream_timeout`。 |
 | `maxBodyBytes` | `262144` | 请求体最大字节数，超出返回 413。 |
 | `maxConcurrent` | `8` | 同时进行的补全请求上限，超出返回 429。每个被接受的请求仍有独立会话。 |
 | `allowHostTools` | `false` | 为 false 时，桥接在 Agent 启动阶段应用作用域受限的 `agentCtx.tools.restrict({allow: []})`，使语音请求只做普通对话，不继承任何 Host 工具。设为 true 可为桥接会话保留 Host 的正常工具。 |

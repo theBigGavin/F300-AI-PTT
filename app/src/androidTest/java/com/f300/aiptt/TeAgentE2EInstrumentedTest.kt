@@ -111,11 +111,12 @@ class TeAgentE2EInstrumentedTest {
             waitFor("auto-speak to start", 20_000) { speaking(scenario) }
             waitFor("auto-speak to finish", 75_000) { !speaking(scenario) }
 
-            // Replay via the real on-screen 重播 button (uses the stored a2ui/1 speech text).
+            // Replay via the VoiceReply card's own inline play/replay bar (the old global bottom
+            // 重播 button was removed; the card bar uses the stored a2ui/1 speech text).
             Thread.sleep(420)
             var replayClicked = false
-            scenario.onActivity { replayClicked = clickByDescription(it.window.decorView, "重播") }
-            assertTrue("Bottom 重播 button should be clickable", replayClicked)
+            scenario.onActivity { replayClicked = clickByDescription(it.window.decorView, "重播当前回复") }
+            assertTrue("VoiceReply inline replay bar should be clickable", replayClicked)
             waitFor("replay to start speaking", 20_000) { speaking(scenario) }
             scenario.onActivity { it.cancelSpeechForTest() }
             waitFor("replay cancel", 10_000) { !speaking(scenario) }

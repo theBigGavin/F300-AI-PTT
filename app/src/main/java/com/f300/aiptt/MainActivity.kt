@@ -26,6 +26,9 @@ import java.util.concurrent.atomic.AtomicLong
  * resident offline ASR/TTS services. Only a confirmed B-key draft leaves the device; voice never
  * auto-sends. Replies from a bound Agent are parsed as a2ui/1 and rendered as native surfaces.
  */
+/** After two minutes the ticker switches from "processing" to an explicit still-working hint. */
+private const val LONG_TURN_HINT_SECONDS = 120L
+
 class MainActivity : Activity(), TeMainScreen.Listener {
     private lateinit var screen: TeMainScreen
     private lateinit var recordingOverlay: TeRecordingOverlay
@@ -62,7 +65,12 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             val seconds = ((SystemClock.elapsedRealtime() - sendStartedAt) / 1000L).coerceAtLeast(0L)
             // Update the visible elapsed time without a full re-render and without TalkBack
             // announcing every tick; start/cancel/result transitions still announce.
-            screen.setNotice("正在发送给 $sendNoticeTarget，等待回复…已等待 ${seconds} 秒（可按 B 或点「取消发送」）", announce = false)
+            val status = if (seconds >= LONG_TURN_HINT_SECONDS) {
+                "已发送给 $sendNoticeTarget，Agent 仍在处理…已等待 ${seconds} 秒（可继续等待，或按 B/点「取消发送」）"
+            } else {
+                "已发送给 $sendNoticeTarget，Agent 正在处理…已等待 ${seconds} 秒（可按 B 或点「取消发送」）"
+            }
+            screen.setNotice(status, announce = false)
             handler.postDelayed(this, 1000L)
         }
     }
@@ -179,6 +187,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             runtime = TeAgentRuntime.shared(applicationContext)
             updateAgentLabel()
             screen.refreshSystemStatus()
+            screen.startClock()
             if (engineReady && !recording && !recognizing && !sending && !speaking) {
                 setIdleStatus()
                 render()
@@ -316,6 +325,23 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
         notice = ""
         speak(reply)
+    }
+
+    override fun onReplayText(text: String) {
+        if (recording || recognizing || sending || newChatConfirming) return
+        if (speaking) {
+            stopSpeaking()
+            notice = "已停止播报。"
+            setIdleStatus()
+            render()
+            return
+        }
+        if (text.isBlank()) {
+            showError("没有可以重播的内容。")
+            return
+        }
+        notice = ""
+        speak(text)
     }
 
     override fun onCancelSend() {
@@ -646,8 +672,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         handler.removeCallbacks(sendTicker)
         sending = false
         screen.setSending(false)
+        screen.clearPendingReply()
         if (::config.isInitialized) AgentLinkTracker.markIdle()
-        notice = "已取消发送，草稿已保留；可修改后再按 B 发送。"
+        notice = "已取消等待；消息已保留在对话中。可重新口述或继续，Agent 可能已收到请求。"
         setIdleStatus()
         render()
     }
@@ -672,7 +699,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         sendNoticeTarget = targetName
         sendStartedAt = SystemClock.elapsedRealtime()
         handler.removeCallbacks(sendTicker)
-        notice = "正在发送给 $targetName，等待回复…已等待 0 秒（可按 B 或点「取消发送」）"
+        notice = "已发送给 $targetName，Agent 正在处理…已等待 0 秒（可按 B 或点「取消发送」）"
+        // Optimistic confirmation: the user message is accepted and shown in the conversation
+        // immediately; only the Agent reply is awaited. The draft is cleared now (not after the
+        // reply), so a slow Agent turn never leaves the confirmed message sitting in the composer.
+        store.append(ChatMessage("user", text))
+        screen.addUserMessage(text)
+        screen.clearComposer()
+        undoStack.clear()
+        screen.showPendingReply("已发送，$targetName 正在处理…")
         screen.setSending(true)
         setIdleStatus()
         render()
@@ -701,12 +736,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.removeCallbacks(sendTicker)
                     sending = false
                     screen.setSending(false)
+                    screen.clearPendingReply()
                     if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
-                    store.append(ChatMessage("user", text))
                     store.append(ChatMessage("assistant", reply))
-                    screen.addUserMessage(text)
-                    screen.clearComposer()
-                    undoStack.clear()
                     val parsed = A2uiReplyParser.parse(reply)
                     if (parsed.structured) {
                         if (!A2uiReplyParser.apply(a2uiStore, parsed)) screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } })
@@ -724,8 +756,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     handler.removeCallbacks(sendTicker)
                     sending = false
                     screen.setSending(false)
+                    screen.clearPendingReply()
                     if (agent == null && !config.testMode) AgentLinkTracker.markFailed()
-                    showError("AI 请求失败，草稿已保留：${readableError(error)}")
+                    showError("未收到 Agent 回复（消息已保留在对话中）：${readableError(error)}")
                 }
             }
         }
@@ -900,6 +933,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     override fun onPause() {
+        if (::screen.isInitialized) screen.stopClock()
         if (!waitingForUserUnlock && ::recordingOverlay.isInitialized) cancelActiveCapture()
         super.onPause()
     }

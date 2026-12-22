@@ -249,3 +249,11 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终六项：kiosk `60b9500a…ea1f266`（297,219,023 B / 283.45 MB）、standalone `cf80a347…088053`（297,218,995 B / 283.45 MB）、release `b9d49829…5c191f`（297,218,995 B / 283.45 MB）、debug `0c614fa9…83b1ee`（447,680,269 B / 426.94 MB）、debugTest `4521c5c5…1888e2a3`（819,815 B / 0.78 MB）、releaseTest `972e9cfb…4ac893f`（826,819 B / 0.79 MB）。
 - 干净克隆：`mainDirty=False`，**首次即全匹配**：`BUILD SUCCESSFUL in 4m 23s`、**218 actionable tasks: 218 executed**、`BRIDGE 20/20 passed`、`RELEASE GATE: PASS (43/43)`、**`compared=6 mismatches=0 elapsed=292.6s`、exit 0**、`CLEAN-CLONE PASS`。证据：`round60-clean-clone-pass.log`、`round60-clean-clone-build.log`、`round60-clean-clone-gate.json`、`round60-dsh-sticky-session-workspace-api.json`。
 - 推送：`79e65ea..188130c main -> main`，`git ls-remote` = `188130c…`。
+
+### Round 62 验证（官方 build 37，草稿/乐观发送/超时策略 + 主界面去冗余与时钟，2026-12-22 13:00–14:20；含 Round 61 工作）
+
+- 代码：`TeMainScreen` 草稿多行/滚动、移除底部重播与新建对话整行、Agent 行 48dp 新建图标、仅发送中显示取消 CTA、状态栏时钟；`MainActivity` 乐观确认发送/pending 占位/长轮次提示/时钟启停；`StatusClock` + `StatusClockTest` 3；`OpenAiClient.DEFAULT_READ_TIMEOUT_MS=0`；桥 `timeoutMs` 默认 0 + zero-timeout 慢轮次测试；仪器测试源码同步（未运行）。
+- `build_release.ps1` 首次：`BUILD SUCCESSFUL in 1m51s`、bridge 21/21、gate 43/43；debug 旧增量 `cb23a474…`（448,030,559 B）、debugTest 旧增量 `2105a626…`；强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，45s）→ debug `956e93c4…`（447,680,269 B / 426.94 MB）、debugTest `ef957285…`（820,171 B / 0.78 MB）；刷新 43 s、bridge 21/21、gate 43/43；releaseTest 重签 `ef068efb…`（826,819 B / 0.79 MB）。
+- 最终六项：kiosk `5f0ed3db…f9dc11`（297,219,023 B / 283.45 MB）、standalone `182cb1a1…2bf41`（297,218,995 B / 283.45 MB）、release `f2ca3982…1f1010`（297,218,995 B / 283.45 MB）、debug `956e93c4…bdd8f54`（447,680,269 B / 426.94 MB）、debugTest `ef957285…399fe939`（820,171 B / 0.78 MB）、releaseTest `ef068efb…acd2071`（826,819 B / 0.79 MB）。
+- 设备安装 14:04:33；xlarge UI dump：时钟 `14:04` [265,6][315,25] desc=当前时间；新建对话图标 [78,133][139,194] clickable；无底部重播/新建行；VoiceReply 内联播放条 [39,586][441,649] desc=重播当前回复；草稿空提示 [31,716][449,779]。
+- 干净克隆结果待提交后补记。

@@ -22,8 +22,9 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        // Must exceed the DSH bridge's default 120 s budget so a bridge-side 504/error reaches
-        // the app; the user can also cancel sooner with B (see MainActivity.cancelPendingSend).
+        // Agent turns can legitimately run for minutes (tools/reasoning); do not force the request
+        // to fail on a client-side read timeout. 0 disables OkHttp's read timeout: the turn ends
+        // when the reply arrives, the network fails, or the user cancels (B / 取消发送).
         .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
@@ -105,7 +106,8 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     }
 
     companion object {
-        const val DEFAULT_READ_TIMEOUT_MS = 130_000
+        /** 0 = no forced client-side read timeout; explicit user cancel or network failure ends the wait. */
+        const val DEFAULT_READ_TIMEOUT_MS = 0
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         @JvmStatic

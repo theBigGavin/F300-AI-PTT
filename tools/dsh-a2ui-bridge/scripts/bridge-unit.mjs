@@ -1207,6 +1207,50 @@ await test('workspace/session APIs list and create workspaces, list titles, and 
   return { workspacesListed: true, workspaceCreated: true, sessionsTitled: true, chosenWorkspaceCwd: true };
 });
 
+await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish without forced failure or cancellation', async () => {
+  const bridge = await startBridge({
+    config: { timeoutMs: 0 },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() {
+            // Longer than the old 120 s default is impractical in a unit test; 300 ms plus the
+            // explicit zero config proves no abort timer is armed for this turn.
+            setTimeout(() => idle.resolve(), 300);
+          },
+          whenIdle: () => idle.promise,
+          cancel(cause) { state.cancelled.push(cause); idle.resolve(); },
+          session: {
+            async readEvents() {
+              return [
+                { type: 'turn/start', seq: 1, data: { turn: 1 } },
+                { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', source: { kind: 'model', provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '慢但成功' }] } } },
+                { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+              ];
+            },
+          },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const started = Date.now();
+    const response = await postChat(bridge.url, { messages: [{ role: 'user', content: '请慢慢处理' }] });
+    const elapsed = Date.now() - started;
+    assert.equal(response.status, 200, response.text);
+    assert.ok(elapsed >= 250, `agent should have completed slowly, elapsed=${elapsed}`);
+    assert.ok(response.json.choices[0].message.content.includes('慢但成功'));
+    assert.equal(bridge.state.cancelled.length, 0, 'no timeout cancellation may be forced');
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'slow turn disposal');
+  } finally {
+    await bridge.stop();
+  }
+  return { slowTurnCompleted: true, noForcedCancel: true };
+});
+
 // ---------------------------------------------------------------------------
 const passed = results.filter((result) => result.ok).length;
 const report = { schema: 'dsh-shengtan-a2ui-bridge/unit-evidence/1', testedAt: new Date().toISOString(), runtime: process.version, kind: 'in-process mock DSH services (no model calls)', total: results.length, passed, failed: results.length - passed, results };

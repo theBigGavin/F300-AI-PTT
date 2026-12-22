@@ -42,7 +42,10 @@ try {
 const DEFAULTS = Object.freeze({
   host: '127.0.0.1',
   port: 11435,
-  timeoutMs: 120_000,
+  // 0 = no forced turn timeout. Long Agent turns may legitimately run for minutes; the client
+  // cancels explicitly (closing the HTTP request aborts the turn), or an operator may set
+  // timeoutMs to a positive hard cap (100..3_600_000 ms).
+  timeoutMs: 0,
   maxBodyBytes: 262_144,
   maxConcurrent: 8,
   allowHostTools: false,
@@ -162,8 +165,8 @@ function normalizeConfig(raw) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new TypeError(`${PLUGIN_NAME}: config.port must be an integer from 1 to 65535`);
   }
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 3_600_000) {
-    throw new TypeError(`${PLUGIN_NAME}: config.timeoutMs must be an integer from 100 to 3600000`);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 3_600_000 || (timeoutMs > 0 && timeoutMs < 100)) {
+    throw new TypeError(`${PLUGIN_NAME}: config.timeoutMs must be 0 (no forced timeout) or an integer from 100 to 3600000`);
   }
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 256 || maxBodyBytes > 16_777_216) {
     throw new TypeError(`${PLUGIN_NAME}: config.maxBodyBytes must be an integer from 256 to 16777216`);
@@ -1479,8 +1482,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
 
       if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
 
-      timer = setTimeout(() => entry.abort('timeout'), config.timeoutMs);
-      timer.unref?.();
+      if (config.timeoutMs > 0) {
+        timer = setTimeout(() => entry.abort('timeout'), config.timeoutMs);
+        timer.unref?.();
+      }
 
       // Exact identified UserMessage shape accepted by ReactLoopAgent.followup:
       // createUserMessage() normally supplies `id` and `role`; this plugin is
@@ -1778,8 +1783,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
     } catch { /* ignore a dead socket */ }
   });
   // Bound slow/abandoned HTTP exchanges slightly above the model timeout.
-  server.requestTimeout = config.timeoutMs + 10_000;
-  server.headersTimeout = Math.min(60_000, config.timeoutMs + 5_000);
+  // With the default timeoutMs=0 there is no forced request deadline; an explicit operator cap
+  // still bounds slow/abandoned exchanges. Headers always keep a short 60 s guard.
+  server.requestTimeout = config.timeoutMs > 0 ? config.timeoutMs + 10_000 : 0;
+  server.headersTimeout = config.timeoutMs > 0 ? Math.min(60_000, config.timeoutMs + 5_000) : 60_000;
   server.keepAliveTimeout = 5_000;
 
   await new Promise((resolve, reject) => {

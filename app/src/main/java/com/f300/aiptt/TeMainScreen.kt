@@ -7,6 +7,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -38,6 +40,8 @@ internal class TeMainScreen(
         fun onDelete()
         fun onSend()
         fun onReplay()
+        /** Replays one specific plain-text reply card (VoiceReply cards use their own play bar). */
+        fun onReplayText(text: String) { onReplay() }
         fun onNewChat()
         /** Cancels the in-flight AI turn from the on-screen send-cancel action. */
         fun onCancelSend() {}
@@ -64,11 +68,9 @@ internal class TeMainScreen(
     private val noticeView = TextView(activity)
     private val emptyView = TextView(activity)
     private lateinit var undoButton: View
-    private lateinit var replayAction: LinearLayout
-    private lateinit var replayIcon: TePixelIconView
-    private lateinit var replayLabel: TextView
     private lateinit var newChatAction: View
     private lateinit var cancelSendAction: View
+    private lateinit var actionsRow: View
     private var voicePlayback: TeA2uiRenderer.PlaybackBinding? = null
     private lateinit var asrBadge: TextView
     private lateinit var ttsBadge: TextView
@@ -76,6 +78,7 @@ internal class TeMainScreen(
     private lateinit var wifiIcon: TePixelIconView
     private lateinit var signalIcon: TePixelIconView
     private lateinit var batteryIcon: TePixelIconView
+    private lateinit var clockView: TextView
     private val renderer = TeA2uiRenderer(
         activity, store, palette,
         onAction = { id, event -> listener.onSurfaceAction(id, event) },
@@ -83,6 +86,7 @@ internal class TeMainScreen(
     )
     private val renderedSurfaces = LinkedHashMap<String, View>()
     private val renderedRevisions = HashMap<String, Long>()
+    private var pendingReplyView: TextView? = null
 
     /** Composer authority: same pure editing semantics as the original IM shell. */
     private var composer = ComposerState()
@@ -126,6 +130,7 @@ internal class TeMainScreen(
 
     fun clearThread() {
         thread.removeAllViews()
+        pendingReplyView = null
         voicePlayback = null
         renderedSurfaces.clear()
         renderedRevisions.clear()
@@ -185,17 +190,88 @@ internal class TeMainScreen(
     /** Plain-text assistant replies (legacy/local models) remain readable without A2UI. */
     fun addPlainAssistantReply(text: String) {
         thread.removeView(emptyView)
-        thread.addView(TextView(activity).apply {
-            this.text = text; textSize = 20f; setTextColor(palette.onCard)
+        // Plain replies have no VoiceReply play bar, so the card itself is a replay control
+        // (tap to speak this reply). VoiceReply cards keep their own inline play/stop bar.
+        thread.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
-            setPadding(dp(14), dp(13), dp(14), dp(14)); setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(14), dp(13), dp(14), dp(12))
             tag = "plain-assistant"
+            isClickable = true
+            isFocusable = true
+            contentDescription = "回复，点按重播"
+            setOnClickListener { listener.onReplayText(text) }
+            addView(TextView(activity).apply {
+                this.text = text; textSize = 20f; setTextColor(palette.onCard)
+                setLineSpacing(dp(3).toFloat(), 1f)
+            })
+            addView(mono("▶ 点按重播", 9, palette.tealInk, true).apply { setPadding(0, dp(7), 0, 0) })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
         scrollToLatest()
     }
 
+    /**
+     * Immediately after the user confirms a send, the message bubble is already in the thread.
+     * This lightweight inline placeholder confirms the turn is in flight while the Agent works;
+     * it is replaced by the real reply (or removed on cancel/failure).
+     */
+    fun showPendingReply(text: String = "已发送，Agent 正在处理…") {
+        clearPendingReply()
+        thread.removeView(emptyView)
+        val view = TextView(activity).apply {
+            this.text = text
+            textSize = 16f
+            setTextColor(palette.onPageSoft)
+            background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            tag = "pending-assistant"
+            contentDescription = text
+        }
+        pendingReplyView = view
+        thread.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        scrollToLatest()
+    }
+
+    fun clearPendingReply() {
+        pendingReplyView?.let { thread.removeView(it) }
+        pendingReplyView = null
+        if (thread.childCount == 0) {
+            thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
+    }
+
     private fun scrollToLatest() {
         threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    // ---- wall clock in the status strip -----------------------------------------------------
+    private val clockHandler = Handler(Looper.getMainLooper())
+    private val clockTick = object : Runnable {
+        override fun run() {
+            refreshClock()
+            scheduleClock()
+        }
+    }
+
+    private fun scheduleClock() {
+        clockHandler.removeCallbacks(clockTick)
+        clockHandler.postDelayed(clockTick, 60_000L - (System.currentTimeMillis() % 60_000L) + 100L)
+    }
+
+    private fun refreshClock() {
+        if (!::clockView.isInitialized) return
+        clockView.text = StatusClock.format(System.currentTimeMillis())
+    }
+
+    /** Called from Activity.onResume so the status-bar clock is visible and updates each minute. */
+    fun startClock() {
+        clockHandler.removeCallbacks(clockTick)
+        refreshClock()
+        scheduleClock()
+    }
+
+    fun stopClock() {
+        clockHandler.removeCallbacks(clockTick)
     }
 
     fun setNotice(message: String, announce: Boolean = true) {
@@ -299,6 +375,7 @@ internal class TeMainScreen(
         if (text.isEmpty()) {
             draftView.text = "按住左侧 PTT 说话"
             draftView.setTextColor(palette.onDockSoft)
+            draftView.scrollTo(0, 0)
             draftView.contentDescription = "草稿输入框，当前为空。按住左侧 PTT 说话，松开后文字写入草稿"
             return
         }
@@ -319,12 +396,17 @@ internal class TeMainScreen(
         draftView.setTextColor(palette.onDock)
         draftView.caret = composer.selectionEnd.coerceIn(0, text.length)
         draftView.invalidate()
+        draftView.post {
+            val layout = draftView.layout ?: return@post
+            val maxScroll = (layout.height + draftView.totalPaddingTop + draftView.totalPaddingBottom - draftView.height).coerceAtLeast(0)
+            if (draftView.scrollY > maxScroll) draftView.scrollTo(0, maxScroll)
+        }
     }
 
     private fun offsetAt(x: Float, y: Float): Int {
         val layout = draftView.layout ?: return composer.text.length
         val tx = (x - draftView.totalPaddingLeft).coerceAtLeast(0f)
-        val ty = (y - draftView.totalPaddingTop).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
+        val ty = (y + draftView.scrollY - draftView.totalPaddingTop).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
         val line = layout.getLineForVertical(ty)
         return layout.getOffsetForHorizontal(line, tx).coerceIn(0, composer.text.length)
     }
@@ -337,6 +419,11 @@ internal class TeMainScreen(
         addView(asrBadge)
         ttsBadge = mono("TTS ● IDLE", 9, palette.muted, true).apply { setPadding(dp(4), dp(2), dp(4), dp(2)) }
         addView(ttsBadge)
+        clockView = mono("--:--", 9, palette.onPage, true).apply {
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            contentDescription = "当前时间"
+        }
+        addView(clockView)
         addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
         wifiIcon = icon("wifi", 15, palette.onPage); addView(wifiIcon)
         addView(mono("4G", 9, palette.onPageSoft).apply { setPadding(dp(2), 0, dp(2), 0) })
@@ -365,7 +452,17 @@ internal class TeMainScreen(
         addView(mono("CH.01", 9, palette.card, true).apply {
             background = rounded(palette.onPage, TeTokens.R_TAG); setPadding(dp(6), dp(4), dp(6), dp(4))
         })
-        addView(txt("当前对话", 11, palette.onPageSoft, true).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Compact 48dp icon-only "new chat" lives in the agent row instead of a full-width bottom
+        // button, so conversation reading space is not spent on a secondary action.
+        newChatAction = TePixelIconView(activity).apply {
+            setIcon("plus", palette.inkOnSignal)
+            background = pressed(palette.tealHi, palette.teal, TeTokens.R_CARD, palette.insetStroke, palette.insetStroke)
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            contentDescription = "新建对话"
+            setOnClickListener { listener.onNewChat() }
+        }
+        addView(newChatAction, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
+        addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
         addView(agentView.apply {
             textSize = 11f; setTextColor(palette.onPage); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             // 48dp minimum touch target (was a 22.7dp text pill).
@@ -378,39 +475,28 @@ internal class TeMainScreen(
 
     private fun actions(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(8))
-        replayAction = actionButton("play", palette.orangeInk, "重播") { listener.onReplay() }
-        newChatAction = actionButton("plus", palette.tealInk, "新建对话") { listener.onNewChat() }
+        // The idle action row is gone: replay lives on each reply card and new chat is the compact
+        // icon in the agent row. Only the in-flight cancel CTA occupies this row while waiting.
+        visibility = View.GONE
+        actionsRow = this
         cancelSendAction = actionButton("stop", palette.danger, "取消发送") { listener.onCancelSend() }.apply { visibility = View.GONE }
-        replayIcon = replayAction.getChildAt(0) as TePixelIconView
-        replayLabel = replayAction.getChildAt(1) as TextView
-        addView(replayAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
-        addView(newChatAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
-        addView(cancelSendAction, LinearLayout.LayoutParams(0, dp(48), 1f))
+        addView(cancelSendAction, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
     }
 
-    /** Swaps the bottom actions for a full-width CTA while an AI turn is in flight. */
+    /** Shows the full-width cancel CTA only while an AI turn is in flight; idle reading stays clean. */
     fun setSending(active: Boolean) {
-        if (!::cancelSendAction.isInitialized) return
-        replayAction.visibility = if (active) View.GONE else View.VISIBLE
-        newChatAction.visibility = if (active) View.GONE else View.VISIBLE
+        if (!::actionsRow.isInitialized || !::cancelSendAction.isInitialized) return
+        actionsRow.visibility = if (active) View.VISIBLE else View.GONE
         cancelSendAction.visibility = if (active) View.VISIBLE else View.GONE
+        if (::newChatAction.isInitialized) {
+            newChatAction.isEnabled = !active
+            newChatAction.alpha = if (active) 0.45f else 1f
+        }
     }
 
-    /**
-     * Replay turns into an active stop control while speech is playing: the play glyph becomes a
-     * stop glyph, the label reads 停止播报, and the pill fills orange with pressed-state feedback.
-     */
+    /** Playback state is rendered on the VoiceReply cards' own play/stop bar (see PlaybackBinding). */
     fun setSpeaking(active: Boolean) {
-        if (!::replayAction.isInitialized) return
-        replayIcon.setIcon(if (active) "stop" else "play", if (active) palette.inkOnSignal else palette.orangeInk)
-        replayLabel.text = if (active) "停止播报" else "重播"
-        replayLabel.setTextColor(if (active) palette.inkOnSignal else palette.onCard)
-        replayAction.background = if (active) {
-            pressed(palette.orangeHi, palette.orange, TeTokens.R_CARD, palette.orangeLo, palette.orangeLo)
-        } else {
-            pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
-        }
-        replayAction.contentDescription = if (active) "停止播报" else "重播"
+        // Retained for callers; the old bottom replay button no longer exists.
     }
 
     /** Live playback telemetry from SpeechPlayer: real waveform, elapsed/total time and progress. */
@@ -439,16 +525,30 @@ internal class TeMainScreen(
                 addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
             }
         })
+        var downX = 0f
+        var downY = 0f
+        var downScroll = 0
+        var dragMode = 0 // 0 = tap/undecided, 1 = select text, 2 = scroll overflowing draft
         draftView.apply {
-            textSize = 21f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setLineSpacing(dp(2).toFloat(), 1f)
+            textSize = 21f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setLineSpacing(dp(3).toFloat(), 1f)
             setBackground(rounded(palette.dockField, TeTokens.R_CARD)); setPadding(dp(12), dp(11), dp(12), dp(11))
             includeFontPadding = false
-            isSingleLine = true
-            contentDescription = "草稿输入框，点按移动光标，拖动框选文字"
+            // Drafts grow with their content (up to ~5 lines) instead of showing a single clipped
+            // line; taller drafts scroll vertically by dragging. Tap/select still work per line.
+            isSingleLine = false
+            minHeight = dp(48)
+            setMaxHeight(dp(140))
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            contentDescription = "草稿输入框，点按移动光标，拖动框选文字；内容较长时可上下拖动查看"
             setOnTouchListener { _, event ->
                 if (composer.text.isEmpty()) return@setOnTouchListener true
+                val layout = draftView.layout
+                val contentHeight = if (layout == null) 0 else layout.height + draftView.totalPaddingTop + draftView.totalPaddingBottom
+                val maxScroll = (contentHeight - draftView.height).coerceAtLeast(0)
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        downX = event.x; downY = event.y; downScroll = draftView.scrollY; dragMode = 0
                         val anchor = offsetAt(event.x, event.y)
                         composer = ComposerState(composer.text, anchor, anchor)
                         draftView.anchor = anchor
@@ -456,17 +556,25 @@ internal class TeMainScreen(
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val focus = offsetAt(event.x, event.y)
-                        val anchor = draftView.anchor.coerceIn(0, composer.text.length)
-                        composer = ComposerState(composer.text, anchor, focus)
-                        renderDraft()
+                        val dx = kotlin.math.abs(event.x - downX)
+                        val dy = kotlin.math.abs(event.y - downY)
+                        if (dragMode == 0 && maxScroll > 0 && dy > dp(8) && dy > dx) dragMode = 2
+                        if (dragMode == 2) {
+                            draftView.scrollTo(0, (downScroll - (event.y - downY).toInt()).coerceIn(0, maxScroll))
+                        } else {
+                            dragMode = 1
+                            val focus = offsetAt(event.x, event.y)
+                            val anchor = draftView.anchor.coerceIn(0, composer.text.length)
+                            composer = ComposerState(composer.text, anchor, focus)
+                            renderDraft()
+                        }
                         true
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragMode = 0; true }
                     else -> false
                 }
             }
-        }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(7) }) }
+        }.also { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }) }
     }
 
     /**

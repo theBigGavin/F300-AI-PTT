@@ -111,11 +111,10 @@ class OpenAiClientTest {
     }
 
     @Test
-    fun defaultReadTimeoutOutlastsBridgeBudget() {
-        // DSH bridge default timeoutMs is 120 s; the app must wait slightly longer to receive its
-        // structured 504 instead of disconnecting first at 60 s.
-        assertTrue(OpenAiClient.DEFAULT_READ_TIMEOUT_MS >= 120_000 + 10_000)
-        assertTrue(OpenAiClient.DEFAULT_READ_TIMEOUT_MS > 60_000)
+    fun defaultReadTimeoutDoesNotForceLongAgentTurnToFail() {
+        // Long Agent turns (tools/reasoning) must not be turned into failures by a client-side
+        // deadline; 0 disables OkHttp's read timeout. The user can still cancel explicitly.
+        assertEquals(0, OpenAiClient.DEFAULT_READ_TIMEOUT_MS)
     }
 
     @Test
