@@ -7,8 +7,8 @@
 - 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `ad1fdf1dc7a22b70014918c8a13722e65416851810970fed77399dc116fd48e0`（297,268,231 B / 283.50 MB）；standalone `3edc8516…d228708`、release `593fc1dd…1eadd`、debug `efa87596…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
 - 设备当前安装：kiosk `ad1fdf1d…`，`lastUpdateTime=2026-12-23 01:02:36`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
-- 可复现性：R85/R86/R87 历史构建均通过干净克隆 6/6；**R88 最终构建（`ad1fdf1d…`，HEAD 见提交后补记）干净克隆结果见提交后补记**。
-- 最近提交：R88 Range 续传/空间预检（本轮提交，见文末）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）、`69dff42`（R86 干净克隆记录）、`a110736`（R86 OTA 拒绝提示修复 + 失败分支演练 + 0.4.1/38 重建）、`aafdd6e`（0.4.1/38 首次发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
+- 可复现性：R85/R86/R87 历史构建均通过干净克隆 6/6；**R88 最终构建（HEAD `e809a1f`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m41s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 310.5s、exit 0；克隆内 JVM 50 suites/226 tests 通过；六项最终 APK 逐字节一致。
+- 最近提交：`e809a1f`（R88 Range 续传/空间预检）、`bb49c34`（release notes 修正）、`9fffd6f`（R87 mirrors 回退）、`69dff42`（R86 干净克隆记录）、`a110736`（R86 OTA 拒绝提示修复 + 失败分支演练 + 0.4.1/38 重建）、`aafdd6e`（0.4.1/38 首次发布 + 真实 37→38 OTA）、`77e79e0`（0.4.0 readiness 汇总）。当前工作区干净。
 
 ## 2. 结论（Go / No-Go）
 
