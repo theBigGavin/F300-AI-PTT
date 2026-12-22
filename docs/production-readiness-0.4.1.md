@@ -59,7 +59,8 @@
 
 ## 6. 本轮（Round 74/84）动作
 
-- Round 79（本轮）：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 51/229、gate 43/43、重建 `686b2fee…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
+- Round 80（本轮）：弱网组合演练（主源断连→同源 Range 503→备用源 Range 206 续传成功；临时目标随后被安装前校验拒绝，设备保持 38/0.4.1）；无产品改动；清理并恢复最终态；干净克隆沿用 R89 `297fcf3` PASS。
+- Round 79：审计链头外部锚定显示（`KioskAuditAnchor` + 设置页，JVM 51/229、gate 43/43、重建 `686b2fee…`、真机显示 `链头 f28c1d7d…3b35ba` + contentDescription 完整链头/MAC 起始序号，审计文件未动）；清理并恢复最终态；**干净克隆 HEAD `297fcf3` 首次 PASS 6/6（4m38s、elapsed 307.8s、exit 0）**；GitHub 推送仍待恢复。
 - Round 78：实现 Range 断点续传 + 磁盘空间预检（`UpdateDownloadPlan` + `AppUpdater`，JVM 50/226、gate 43/43、重建 `ad1fdf1d…`、`adb install -r` 后自定义服务器断连→Range 206 续传演练成功）；干净克隆 HEAD `e809a1f` 首次 PASS 6/6（4m41s、elapsed 310.5s、exit 0）。
 - Round 77：实现签名备用更新源 `mirrors` + `AppUpdater` 回退（JVM 51/229、gate 43/43、重建 `686b2fee…`、`adb install -r` 后回环演练主源关闭→备用源下载成功）；清理并恢复最终态；GitHub 推送仍因 SSL 不可达待补。
 - Round 76：OTA 失败分支真机演练（minSdk 不兼容包被安装前校验拒绝；debug 签名包触发 DO 拒绝）→ 修复签名拒绝时的误导性回退 UI；重建 0.4.1/38 最终构建（kiosk `686b2fee…`）并 `adb install -r` 安装；51 suites/229 tests；gate 43/43；`adb install -r` 覆盖旧 38 后数据/审计/Keystore 保留；清理并恢复最终态。

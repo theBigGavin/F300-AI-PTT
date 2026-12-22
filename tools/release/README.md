@@ -493,6 +493,12 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原原 config 47B、清 updates 缓存 0、停 range server pid 10056、移除 adb reverse、删临时密钥/文件；kill 残留旧进程后重启，最终单实例 main 9634+asr 9653+tts 9664+frpc 9695、resumed t204、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 01:06:05；拉回 kiosk SHA-256 `686b2fee…` 与 dist 一致。
 - 边界：回环 HTTP 自定义服务器验证 Range；真实 HTTPS/CDN/GitHub 的 Range/证书链/302/速度待真机；未在真实满盘/弱网下演练；无并行分块；临时目标被安装前校验拒绝；未重跑声学 PTT。**干净克隆 HEAD `e809a1f`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m41s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 310.5s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 51/229 通过。证据 `round88-*`。
 
+### Round 90 验证（弱网组合演练：断连同源重试→镜像回退→镜像 Range 续传；纯验证，无产品改动，2026-12-23 01:50–02:05）
+
+- 临时清单 v39 `0.4.2-ota-fail`：`apkUrl=http://127.0.0.1:18081/...`（主源），`mirrors=[http://127.0.0.1:18080/...]`；目标为临时 release 签名 minSdk 29 APK（300,102,651 B，sha `f874ddec…`，非交付）；发布密钥签名（canonical `cd4253f8…`）。自定义 `mirror_resume_server.py`：镜像 18080 提供清单+APK Range/206；主源 18081 无 Range 请求返回 200 发送 8,388,608 B 后断连，带 Range 请求返回 503。设备两端 `adb reverse`（18080/18081）。
+- 首轮只 reverse 18080：主源在设备侧连接失败 → 直接走镜像全量（日志 `mirror GET no-range -> 200 full`），证明回退但未续传；补 `adb reverse tcp:18081` 后重试：`01:51:47 primary GET no-range -> 200 then DROP after 8388608 bytes` → `01:51:48 primary GET Range=bytes=8388608- -> 503` → `01:51:48 mirror GET Range=bytes=8388608- -> 206 bytes 8388608-300102650/300102651 (291714043 bytes)`；App 完成下载，通过大小/SHA-256 后被安装前校验拒绝，UI「更新下载未完成 / 更新包不是声谈安装包（已尝试 2 个更新源）」+「重新检查」；设备保持 38/0.4.1。证明「断连同源重试→镜像回退→镜像续传」组合生效。
+- 清理/最终态：还原 config 47B、清 updates 缓存 0、停双服务器 pid 10352、移除两个 reverse、删临时密钥/文件；kill 全部旧进程后重启，最终 main 10879+10899+asr 10917+tts 10924+frpc 10984、resumed t209、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 01:53:41；kiosk SHA-256 `686b2fee…` 与 dist 一致。无产品改动，R89 干净克隆 PASS（`297fcf3`）仍适用。边界：回环 HTTP；真实 GitHub/HTTPS CDN 的 Range/证书链/302/速度未实测；临时目标被安装前校验拒绝；无并行分块；未重跑声学 PTT。证据 `round90-*`。
+
 ### Round 89 验证（审计链头外部锚定显示；0.4.1/38 最终重建 `686b2fee…`，2026-12-23 01:30–01:50）
 
 - 代码：新增 `KioskAuditAnchor.kt`（`shortHead` 8+6 hex 校验/规范化；`statusLine` 仅正常结果追加 `· 链头 <short>`，异常/无链头/旧仅哈希链保持原提示；`contentDescription` 暴露完整 64-hex 链头与 `MAC 起始序号`）；`TeSettingsActivity.renderAuditIntegrity()` 改用上述格式化并设置 contentDescription；新增 `KioskAuditAnchorTest` 3 项。
