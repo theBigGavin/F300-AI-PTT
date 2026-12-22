@@ -14,6 +14,21 @@ import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 
+/**
+ * Validates the configured update-manifest URL before any network access. Returns a user-facing
+ * error, or null when the URL is HTTPS or an explicit loopback HTTP test URL. This keeps the
+ * friendly Chinese guidance for plain non-loopback HTTP instead of surfacing the platform's raw
+ * "Cleartext HTTP traffic ... not permitted" exception from the HTTP stack.
+ */
+internal fun updateManifestUrlError(url: String): String? {
+    val trimmed = url.trim()
+    return when {
+        trimmed.isBlank() -> "尚未配置更新地址。请在 config.json 中填写 updateUrl；离线时可请维护者通过电脑安装新版 APK。"
+        !UpdateSigning.isSecureHttpUrl(trimmed) -> "更新地址必须使用 HTTPS（本机回环测试可用 HTTP）"
+        else -> null
+    }
+}
+
 /** Signed release manifest installed beside the APK or served by the maintainer's update host. */
 internal data class UpdateManifest(
     val versionCode: Int,
@@ -87,12 +102,9 @@ internal class AppUpdater(private val context: Context, private val listener: Li
 
     fun check(manifestUrl: String, currentVersionCode: Int) {
         val url = manifestUrl.trim()
-        if (url.isBlank()) {
-            listener.onUpdateCheckFailed("尚未配置更新地址。请在 config.json 中填写 updateUrl；离线时可请维护者通过电脑安装新版 APK。")
-            return
-        }
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            listener.onUpdateCheckFailed("更新地址必须使用 HTTPS（本机回环测试可用 HTTP）")
+        val urlError = updateManifestUrlError(url)
+        if (urlError != null) {
+            listener.onUpdateCheckFailed(urlError)
             return
         }
         disconnectActive()
