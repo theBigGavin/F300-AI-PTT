@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 116（goal round 105）：审计链篡改异常路径真机演练（纯验证，无产品改动，2026-12-23 13:35–13:44）
+
+- 备份：log 3056 B sha `def85c9668fe4071…`；chain 189 B sha `0d3cdf4f2aa7aea7…`（seq=4、head `f28c1d7d…3b35ba`、mac `ff304130…`、macFromSeq=3）。
+- 篡改：仅链头 `f28c1d7d…`→`e28c1d7d…`（log 未动）；重启应用 → 锚点 `ok=false`、reason「日志末尾 seq/哈希与链头文件不一致（尾部被截断、追加或链头被替换）」、head/shortHead/macFromSeq=null、macVerified=false、chainedLines=4、totalLines=43、exportedAt=1798004172687；收集器（临时台账）→ `VERIFICATION_FAILED` exit=3 + ALERT。
+- 恢复：备份 push 回设备（`cp -p`、chown/chmod 0600）、清理临时文件、重启应用；log/chain SHA-256 与备份完全一致（`def85c96…`/`0d3cdf4f…`），mtime 变为 13:36。锚点恢复 `ok=true`、seq=4、head `f28c…`、macVerified=true、macFromSeq=3、exportedAt=1798004199046；主台账收集器 → `UNCHANGED_OK` exit=0。
+- 最终：boot 225、main 9582/asr 9600/tts 9611/frpc 9634、MainActivity t72、LOCKED、config 47B、`/health` ok/v1.2.0、LED 绿色、空草稿、时钟 13:37:07、无新崩溃（最后 04:36:27）；kiosk `d191bdbc…` 未变；无产品改动，R114 干净克隆 PASS（`b86732d`）仍适用。证据 `round116-*`。
+
 ### Round 115（goal round 104）：真实公网 HTTPS + 预置分片续传演练（纯验证，无产品改动，2026-12-23 13:32–13:44）
 
 - 目标：临时签名清单 v39 `0.4.2-https-transport`（canonical `321d81596e0afacec33a8e7a6fd0fd2a01c53910e7309626844ef9f37e7db5b6`）`apkUrl=https://mirrors.aliyun.com/ubuntu/dists/noble/Release`（公开 254,968 B 文本，sha `26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184`，非 APK）。主机 curl：HTTPS 200 / 254,968 B / 0.99s；`-r 0-65535` → 206 / 65,536 B。
