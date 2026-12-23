@@ -59,6 +59,13 @@
 
 - **OPEN**：设备不可达；待物理恢复后运行清理脚本并回填最终状态到本文件/REMEDIATION。
 
+## 方案 C：ROM 层修复准备（2026-12-23 09:30–10:00）
+
+- 用户选择方案 C（ROM 层修复）。环境核查：项目 `dist\F300-ShengTan-flash-kit`/`F300-ShengTan-kiosk-kit` 含 T2 clean system（`system_clean.img`，SHA-256 `f2a6919a…`）+ Magisk 修补 boot（`8d0e08d2…`）+ fastboot 28.0.2 + Magisk 28.1 APK；研究目录 `..\F300-research` 含镜像/研究记录；设备为 Magisk 28.1 root、SELinux Permissive。
+- 根因确认到具体方法：`services.odex` 内嵌 dex（文件偏移 `0x18ac`，7,245,300 B）中 `InstrumentationWatcher$InstrumentationWorkaround.onInstrumentationFinished` 在 `mPackageName` 非空后直接读 `iInfo.targetPackage`，`iInfo==null` 时 NPE（与 Round58 dropbox 一致）。
+- 已构建补丁：在 `onInstrumentationFinished`（dex 文件偏移 `0x1389fc`）与 `onInstrumentationStarted`（`0x138ad4`）原位把冗余 `iget-object v0,v3,mPackageName`（`5430d20d`）替换为 `if-eqz v4, +0x5e`（`38045e00`，跳至 `0x0062 return-void`），等长无重定位；重算 DEX 签名/校验和；`dexdump -d` 退出 0 并确认反汇编。产物 `services-patched.dex`（sha `93170241…`）、`services-patched.jar`（3,210,880 B，sha `3ca14b24…`）、Magisk 模块 `f300_services_instrumentation_fix`（覆盖 `system/framework/services.jar`）。
+- 脚本/文档：`tools/release/rom_instrumentation_fix/build_patch.py`（可复现构建，已运行）、`deploy_magisk_module.ps1 -Action Check|Apply|Rollback`（无设备 Check 返回 exit 2 已验证）、`docs/rom-instrumentation-fix-plan.md`（含风险/回退/验证步骤）。**尚未部署/未真机验证**：设备 09:42 仍 `adb devices` 为空、fastboot 无设备；需物理恢复后按文档顺序执行。
+
 ## 第 3 轮复核（Round 93，04:54:31）
 
 - `adb devices -l` 为空；`adb shell` 返回 `no devices/emulators found`；USB PnP 仅主机蓝牙/HID；设备仍不可达。

@@ -589,6 +589,15 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### 方案 C：ROM instrumentation 修复（准备，2026-12-23 09:30–10:00；未部署/未真机验证）
+
+- 环境：`dist\F300-ShengTan-flash-kit`/`F300-ShengTan-kiosk-kit`（`images\system.img` = T2 `system_clean.img`，sha `f2a6919a…`；`images\boot.img` sha `8d0e08d2…`；`tools\fastboot.exe` 28.0.2；`payload\Magisk-v28.1.apk`）；`..\F300-research`（T2 参考镜像/研究记录/`ext4_readonly.py`）；设备为 Magisk 28.1 root、SELinux Permissive。
+- 根因：`/framework/oat/arm/services.odex`（23,220,704 B）内嵌 dex（偏移 `0x18ac`，7,245,300 B）的 `InstrumentationWatcher$InstrumentationWorkaround.onInstrumentationFinished` 在 `mPackageName` 非空后直接 `iget-object iInfo.targetPackage`，`iInfo==null` 时 NPE（Round58 dropbox 明确）。
+- 补丁：两方法 code offset `0x0004` 的冗余 `iget-object v0,v3,mPackageName`（dex 文件偏移 `0x1389fc`/`0x138ad4`，`5430d20d`）原位替换为 `if-eqz v4, +0x5e`（`38045e00`，跳 `0x0062 return-void`）；等长无重定位；重算 DEX SHA-1/Adler-32；`dexdump -d` exit 0 并核对反汇编。
+- 产物（`..\.cache\r104-rom\`，不入库）：`services-patched.dex`（sha `93170241…`）、`services-patched.jar`（3,210,880 B，sha `3ca14b24…`）、`magisk-module\f300_services_instrumentation_fix\`（`module.prop` + `system\framework\services.jar`）。
+- 脚本：`tools/release/rom_instrumentation_fix/build_patch.py`（可复现构建，已运行）；`deploy_magisk_module.ps1 -Action Check|Apply|Rollback`（无设备 Check exit 2 已验证；不自动重启）。文档：`docs/rom-instrumentation-fix-plan.md`（部署/验证/风险/回退）。
+- **状态**：设备 09:42 仍 `adb devices` 为空、fastboot 无设备；未部署、未真机验证。需物理恢复后先清理测试残留，再按文档部署并观察 boot/dropbox，失败按回退方案处理。无产品 APK 改动；R91 干净克隆 PASS（`542b1f1`）仍适用。
+
 ### Round 102（TTS 英文听感 small.en 复核 + 可复现筛选脚本；主机侧，2026-12-23 04:50–05:15）
 
 - 本机下载/运行 faster-whisper **small.en**（`.cache/whisper`，加载 81.3s 含下载；CPU int8 4 线程；soundfile 解码），复测 R100 WAV：生产路由 `quality-en_hello.wav` →「Hello, welcome to S-H-E-N-G-T-A-N. This is our flying English test.」；base.en/tiny 同样把 offline 听成 flying/Flying/AirFline（三模型一致）。Matcha 探针 small.en：01-ai→Oh, you saw that.；02-hello→Hello, Joe；03→Hello, I'm Samba. This is an official in English test.；05-agent-wifi→거치 와와；06-ai-content→Now to use the accounting tent.。

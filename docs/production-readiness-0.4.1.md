@@ -83,6 +83,8 @@
 
 ## 设备阻塞（R93 复核：设备仍不可达）
 
+> 方案 C 进展（2026-12-23 09:30–10:00）：已在项目环境中找到 T2 clean system 镜像、Magisk boot、fastboot 刷机包与 root 证据；定位到 `InstrumentationWorkaround.onInstrumentationFinished` 的 `iInfo` 空指针，并构建/静态验证等长字节补丁与 Magisk 覆盖模块（`docs/rom-instrumentation-fix-plan.md`、`tools/release/rom_instrumentation_fix/`）。**尚未部署/真机验证**；设备 09:42 仍离线，需物理恢复后按文档执行部署与回退验证。
+
 - 04:54:31 `adb devices -l` 仍为空、USB PnP 无 DOSMONO、`adb shell` 无设备；自 04:36:27 事故起已连续 R91/R92/R93 三轮无法恢复。
 - Goal 按策略标记 blocked：具体条件为 DOSMONO T2 物理离线，需人工物理断电/重新插拔；恢复后先运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验最终状态，再继续设备侧遗留验证。
 - 主机侧成果与证据见 `docs/incident-2026-12-23-instrumentation-crash.md`、`round100-*`、`round102-*`、`round103-device-blocked.json`。
