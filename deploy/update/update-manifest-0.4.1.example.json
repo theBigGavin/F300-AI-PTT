@@ -5,8 +5,8 @@
   "mirrors": [
     "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
   ],
-  "sha256": "8085c5665771e1b2f6e87f0ce73f7eedce000bb5b541db06a495352f37135482",
+  "sha256": "a0f973587881ec82710b6d75ab5c7f08f02c7c1482541dd44ce72d5041449f2c",
   "size": 297268231,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含 Range 续传/空间预检/mirrors/审计链头显示/持久安装失败提示/长号码逐位分句播报修复/审计锚点 JSON 导出并在应用启动与恢复时自动刷新）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "7spjQ4Un2jJOKsOcnyYkYk6FWRWZ+KCY2+CFHpqDg9LCXYKJVPQ4evH9X8nb1a01VBAn6pMfCnLOVlD50P8gUT11lVQ1ARfHT9uIBrCW+Uh/vmUjLSzlgFfC19SokC20LgNtnpQ2s+lxw//qutR1x+P8oxSL68FvLjSn92fEwjM8ZnlE60EFFlaFEBXE4zQJHa8AWglUfcKkRLwoybw+yGXvsC/zGbFCV7Oo00MdmJfO6qtryNmcFNZN+hAGfqMtZrGul82sWoZlIKFjTdso/kW3puDMP4MGFsBD8bcKvnViKxW+x3SAblDN5azml7xSYAWHaPy3Jx2UnJgMO2WMTA=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含 Range 续传/空间预检/mirrors/审计链头显示/持久安装失败提示/长号码逐位分句播报修复/审计锚点 JSON 导出、启动自动刷新与可选 HTTPS 上报）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "iXD6Q7Ek3B77PG6HhBQSJEi75QlN7J4xJq2Ld4P+AAsNXpCrRn6n1noKCPr+BBkH6nw+OietkdGPwqpDfp2oPs+UCcgUg1FAqZ5n7t65re1puBtqToL4NEzG1g3ZDDdl65Bq0GfRUQsnIXaPtfuwTjHQt7pqGGr4bbSN7hf/Fy61g5XeAWN/nHEwvrARSPwYExbjYSaIjuX8CxMf7I+gZpCPWgBhvsjacc6GajiMVn6Lo0xCVRanAzp4hVJvrrIrX3nSUvvA8TbpCTm0QOlYvlTYKiV7da+xvohkRKJpaZjLz/+2jU6pZZjzysfYUwPy/4yBdhiXa0lYXjKhwH9SMA=="
 }

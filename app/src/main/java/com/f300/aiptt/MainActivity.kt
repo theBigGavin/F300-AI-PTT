@@ -231,7 +231,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 requireMac = AndroidKeyStoreAuditSigner.hasKey(),
             )
             val dir = getExternalFilesDir(null) ?: filesDir
-            KioskAuditAnchor.writeExport(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME), result, System.currentTimeMillis())
+            val exportedAt = System.currentTimeMillis()
+            KioskAuditAnchor.writeExport(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME), result, exportedAt)
+            // Optional remote reporting to a management endpoint (HTTPS, or loopback HTTP for tests).
+            // Best-effort on a short-lived daemon thread; never blocks the UI or the local export.
+            val reportUrl = if (::config.isInitialized) config.auditAnchorUrl else ""
+            if (AuditAnchorReporter.isEnabled(reportUrl)) {
+                val json = KioskAuditAnchor.exportJson(result, exportedAt)
+                Thread({ AuditAnchorReporter.post(reportUrl, json) }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
+            }
         }
     }
 

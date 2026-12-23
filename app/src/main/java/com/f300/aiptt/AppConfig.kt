@@ -12,6 +12,8 @@ data class AppConfig(
     val systemPrompt: String = "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。",
     val testMode: Boolean = false,
     val updateUrl: String = "",
+    /** Optional HTTPS (or loopback HTTP for tests) endpoint that receives the exported audit anchor JSON. */
+    val auditAnchorUrl: String = "",
     val kioskExitPin: String = "",
     val kioskExitPinHash: String = "",
     /** Optional operator switch for cached "thinking" filler phrases in long TTS replies (default on). */
@@ -92,6 +94,7 @@ data class AppConfig(
                     ),
                     testMode = root.optBoolean("testMode", false),
                     updateUrl = root.optString("updateUrl", "").trim(),
+                    auditAnchorUrl = root.optString("auditAnchorUrl", "").trim(),
                     kioskExitPin = pinValue,
                     kioskExitPinHash = pinHash,
                     fillerEnabled = root.optBoolean("fillerEnabled", true),
