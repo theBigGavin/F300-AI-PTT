@@ -55,7 +55,14 @@ $apkPath = ((Invoke-Adb shell pm path com.f300.aiptt | Select-Object -First 1) -
 $distKiosk = Join-Path $root 'dist\F300-ShengTan-0.4.1\F300-ShengTan-0.4.1-kiosk.apk'
 $expected = ''
 if (Test-Path -LiteralPath $distKiosk) { $expected = (Get-FileHash -LiteralPath $distKiosk -Algorithm SHA256).Hash.ToLower() }
-$deviceSha = (Invoke-Adb shell "sha256sum $apkPath" | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -First 1)
+$deviceSha = ''
+if ($apkPath) {
+    # Android 7 toybox on this ROM has no sha256sum; Magisk's busybox does.
+    $deviceSha = (Invoke-Adb shell "su -c '/data/adb/magisk/busybox sha256sum $apkPath'" | ForEach-Object { ($_ -split '\s+')[0] } | Where-Object { $_ -match '^[0-9a-f]{64}$' } | Select-Object -First 1)
+    if (-not $deviceSha) {
+        $deviceSha = (Invoke-Adb shell "sha256sum $apkPath" | ForEach-Object { ($_ -split '\s+')[0] } | Where-Object { $_ -match '^[0-9a-f]{64}$' } | Select-Object -First 1)
+    }
+}
 if ($deviceSha) { Write-Output "installed_apk_sha256=$deviceSha expected_kiosk_sha256=$expected match=$($deviceSha -eq $expected)" }
 
 # 4) Kiosk/activity/process state.

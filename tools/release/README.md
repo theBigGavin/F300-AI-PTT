@@ -589,7 +589,15 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
-### 方案 C：ROM instrumentation 修复（准备，2026-12-23 09:30–10:00；未部署/未真机验证）
+### Round 105：方案 C ROM 修复部署 + 真机验证（2026-12-23 10:20–10:27）
+
+- 设备恢复：用户物理重启后 10:20:06 `adb devices` 可见（serial 2435319090000740，boot_count 223）；`recover_after_instrumentation.ps1 -Apply`（已修复无 `sha256sum` 问题：改用 `/data/adb/magisk/busybox sha256sum`）卸载 `com.f300.aiptt.test`、删除 `tts-probes/benchmark/benchmark-models/`、移除遗留 `otaprobe.apk`；核验安装 APK sha `2fae64a5…`、Kiosk LOCKED、审计 3056B+189B 链、config 47B、`/health` ok/v1.2.0、LED 绿色。
+- 部署：`deploy_magisk_module.ps1 -Action Apply`（修复 `$ErrorActionPreference` 对 adb push stderr 的处理）→ `/data/adb/modules/f300_services_instrumentation_fix`；`adb reboot` 10:22:48 → 10:23:47 `boot_completed=1`，`boot_count` 223→224（仅 +1），未 bootloop；`/system/framework/services.jar` sha `e9cd5b2e…def442` = 模块 jar；原只读 `services.odex` 仍 `b1091de9…`；app 自动恢复 main 1201/asr 1587/tts 1594/frpc 1646、MainActivity t0、Kiosk LOCKED。
+- 基线 dropbox：`system_server_crash` 48 条，最后一条 2026-12-23 04:36:27（725 B，`InstrumentationInfo.targetPackage ... onInstrumentationFinished(InstrumentationWatcher.java:229)`）。
+- 验证：最小 `WavListeningInstrumentedTest -e play 0` → OK (1 test) 4.093s；`TtsQualityInstrumentedTest`（当初 04:36:27 崩溃的同一测试）→ **OK (1 test) 57.774s，exit 0**；10s 后设备在线、boot_count 224 未变、dropbox 仍 **48** 条无新增；app 自动重启 main 3722/asr 3741/tts 3754/frpc 3783、MainActivity t53、Kiosk LOCKED；logcat 仅正常 `InstrumentationWorkaround: starting, instr not matched ...` 日志。
+- 清理：10:27 再次 `recover_after_instrumentation.ps1 -Apply` 卸载测试包/删 WAV；`/health` ok/v1.2.0；boot_count 224；模块保留。证据 `round105-*`、`round105-rom-fix-verified.json`。残留：仅两次 instrumentation 验证；其他 ROM 路径/长稳未穷尽；重刷 system 后需重装模块；异常时 `-Action Rollback` 或 fastboot 回刷 clean boot/system。
+
+### 方案 C：ROM instrumentation 修复（准备，2026-12-23 09:30–10:00；已于 Round 105 部署验证）
 
 - 环境：`dist\F300-ShengTan-flash-kit`/`F300-ShengTan-kiosk-kit`（`images\system.img` = T2 `system_clean.img`，sha `f2a6919a…`；`images\boot.img` sha `8d0e08d2…`；`tools\fastboot.exe` 28.0.2；`payload\Magisk-v28.1.apk`）；`..\F300-research`（T2 参考镜像/研究记录/`ext4_readonly.py`）；设备为 Magisk 28.1 root、SELinux Permissive。
 - 根因：`/framework/oat/arm/services.odex`（23,220,704 B）内嵌 dex（偏移 `0x18ac`，7,245,300 B）的 `InstrumentationWatcher$InstrumentationWorkaround.onInstrumentationFinished` 在 `mPackageName` 非空后直接 `iget-object iInfo.targetPackage`，`iInfo==null` 时 NPE（Round58 dropbox 明确）。

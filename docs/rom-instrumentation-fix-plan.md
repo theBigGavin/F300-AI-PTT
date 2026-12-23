@@ -1,6 +1,6 @@
 # ROM 层修复方案（方案 C）：DOSMONO T2 `InstrumentationWatcher` 空指针
 
-> 状态（2026-12-23 09:50）：**已定位根因、已构建并静态验证补丁与 Magisk 覆盖模块；尚未部署/未在真机验证**——设备自 04:36:27 起离线（ADB/USB/fastboot 均不可见），需要先物理恢复。
+> 状态（2026-12-23 10:30）：**已部署并真机验证通过**。用户于 10:20 物理重启恢复设备后，安装 Magisk 模块并重启（boot_count 223→224）；原先触发崩溃的 `TtsQualityInstrumentedTest` 重跑 `OK (1 test)` 57.774s，设备保持在线、无新增 `system_server_crash`（dropbox 仍 48 条）；随后已卸载测试包/清理 WAV，模块保留。验证细节见 §8；回退方案仍适用。
 > 适用范围：这台测试机（汉王 F300 硬件，运行 T2 开放 Android 7.0 系统 + Magisk 28.1）。这是实验性 ROM 修改，不是生产 APK 变更；生产 kiosk 不依赖 instrumentation。
 
 ## 1. 项目环境里找到了什么
@@ -106,3 +106,13 @@ InstrumentationInfo.targetPackage on a null object reference
 
 - 方案 C **可行且有明确靶点**：项目环境包含 T2 clean system 镜像、Magisk boot、fastboot 刷机包与 root；已定位到 `InstrumentationWorkaround.onInstrumentationFinished` 的 `iInfo` 空指针，并完成等长字节补丁与 Magisk 覆盖模块构建、dexdump 静态验证。
 - **当前唯一硬阻塞仍是设备离线**：09:42 检查 `adb devices` 为空、fastboot 无设备；需物理恢复后才能部署/验证。恢复后建议顺序：清理测试残留 → 部署模块 → 观察启动 → 记录 dropbox → 单次短 instrumentation 验证 → 通过后再考虑把此修复用于日常测试；失败则按 §6 回退。
+
+## 8. 真机验证结果（2026-12-23 10:20–10:27）
+
+- 用户物理重启后设备恢复（10:20:06，serial 2435319090000740，boot_count 223）；先运行 `recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV，设备回到 0.4.1/38 `2fae64a5…`、Kiosk LOCKED、审计/配置/health/LED 正常。
+- 10:22 安装 `f300_services_instrumentation_fix`；`adb reboot` 10:22:48 → 10:23:47 `boot_completed=1`，`boot_count=224`（仅 +1），未 bootloop。overlay 生效：`/system/framework/services.jar` = 修补 jar（sha `e9cd5b2e…def442`），只读 `services.odex` 仍原样 `b1091de9…`。app 自动恢复、Kiosk LOCKED、`/health` ok/v1.2.0。
+- 基线：dropbox `system_server_crash` 48 条，最后一条 2026-12-23 04:36:27 为 `onInstrumentationFinished(InstrumentationWatcher.java:229)` 的 `targetPackage` NPE。
+- 验证 1：`WavListeningInstrumentedTest -e play 0` → `OK (1 test)` 4.093s；设备在线、boot_count 224、崩溃仍 48 条。
+- 验证 2：**`TtsQualityInstrumentedTest`（04:36:27 崩溃的同一测试）→ `OK (1 test)`，57.774s，exit 0**；10s 后设备在线、boot_count 224 未变、dropbox 崩溃仍 48 条（无新增）；app 自动重启 main 3722/asr 3741/tts 3754/frpc 3783、MainActivity t53、Kiosk LOCKED；logcat 只有正常 `InstrumentationWorkaround: starting, instr not matched ...` 日志，无 FATAL/InstrumentationWatcher 错误。
+- 10:27 再次清理测试包/WAV；模块保留。证据 `round105-rom-fix-verified.json`、`round105-*`。
+- 残留：仅两次 instrumentation 验证；其他路径/长稳/重刷后重装未覆盖；Round100 的 USB 不枚举挂死是否还会发生未证实；如出现异常按 §6 回退。

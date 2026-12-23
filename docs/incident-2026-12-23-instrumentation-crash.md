@@ -57,7 +57,7 @@
 
 ## 当前状态
 
-- **OPEN**：设备不可达；待物理恢复后运行清理脚本并回填最终状态到本文件/REMEDIATION。
+- **RESOLVED（2026-12-23 10:27）**：用户于 10:20 前物理重启设备，ADB 恢复（serial 2435319090000740，boot_count 223）。已运行修复后的 `recover_after_instrumentation.ps1 -Apply`：卸载 `com.f300.aiptt.test`、删除 `tts-probes/benchmark/benchmark-models`、移除遗留 `otaprobe.apk`；核验 0.4.1/38 kiosk `2fae64a5…`、Kiosk LOCKED、审计 3056B+189B 链（mtime 21:20）、config 原样 47B、`/health` ok/v1.2.0、LED 绿色待机、主界面空草稿。
 
 ## 方案 C：ROM 层修复准备（2026-12-23 09:30–10:00）
 
@@ -72,3 +72,14 @@
 - 同一阻塞条件已持续 R91、R92、R93 三个连续 goal round；goal 按策略标记为 **blocked**（具体条件：DOSMONO T2 物理离线，ADB/USB/fastboot 均不可见，需人工物理断电/重新插拔）。
 - 阻塞期间主机侧已完成：事故记录、恢复脚本 `tools/release/recover_after_instrumentation.ps1`、TTS Whisper small.en 复核（`tools/release/whisper_tts_screen.py`）、模型许可复核（`docs/model-license-review-0.4.1.md`）、R95–R99 长稳证据。
 - 恢复后第一件事：运行 `tools/release/recover_after_instrumentation.ps1 -Apply`，把最终状态回填本文件并将状态改为 RESOLVED；随后继续设备侧遗留验证。证据 `verification/audit-2026-12-21/round103-device-blocked.json`。
+
+## 恢复与修复验证记录（2026-12-23 10:20–10:27）
+
+- **10:20:06** 用户物理重启后 `adb devices` 可见：`2435319090000740 device product:tl5086_dosmono model:DOSMONO_T2`；`boot_count=223`；app main 1131/asr 1391/tts 1402/frpc 1442；MainActivity t0；Kiosk LOCKED。
+- **清理**：`recover_after_instrumentation.ps1 -Apply`（修复 Android 7 无 `sha256sum` 的兼容问题，改用 Magisk busybox）→ 卸载 `com.f300.aiptt.test`、删除 `tts-probes/`、`benchmark/`、`benchmark-models/`、`otaprobe.apk`；安装 APK SHA-256 `2fae64a5…` 与 dist 一致；审计 43 行/3056B + 189B 链 mtime 21:20；config 47B；`/health` ok/v1.2.0（frpc visitor 约 30s 后恢复）；LED pid358 绿色待机。
+- **部署修复（方案 C）**：10:22 安装 Magisk 模块 `f300_services_instrumentation_fix`（`system/framework/services.jar` sha `e9cd5b2e…def442`）；`adb reboot` 10:22:48；10:23:47 `boot_completed=1`，`boot_count` 223→224（仅 +1）；overlay 生效：`/system/framework/services.jar` = 修补 jar；只读 `services.odex` 仍 `b1091de9…` 未改；app 自动重启 main 1201/asr 1587/tts 1594/frpc 1646，Kiosk LOCKED。
+- **崩溃基线**：`dumpsys dropbox --print system_server_crash` 共 **48** 条；最后一条 `2026-12-23 04:36:27`（725 B）正是 `InstrumentationInfo.targetPackage on a null object reference at InstrumentationWatcher$InstrumentationWorkaround.onInstrumentationFinished(InstrumentationWatcher.java:229)` ← `DispatchHandler.handleMessage(InstrumentationWatcher.java:120)`。
+- **验证 1**：安装 release 测试 APK，运行最小 `WavListeningInstrumentedTest -e play 0` → `OK (1 test)`，4.093s；8s 后设备在线、`boot_count=224`、dropbox 崩溃仍 48 条。
+- **验证 2**：运行 **当初 04:36:27 崩溃的同一测试 `TtsQualityInstrumentedTest`** → **`OK (1 test)`，57.774s，exit 0**；10s 后设备在线、`boot_count=224` 未变、dropbox 崩溃仍 **48** 条（无新增）；app 正常重启 main 3722/asr 3741/tts 3754/frpc 3783，MainActivity t53，Kiosk LOCKED；logcat 仅正常 `InstrumentationWorkaround: starting, instr not matched ...`，无 FATAL/InstrumentationWatcher 错误。
+- **清理**：10:27 再次 `recover_after_instrumentation.ps1 -Apply` 卸载测试包/删 WAV；审计/配置未动；`/health` ok/v1.2.0；模块保留安装。证据 `round105-rom-fix-verified.json`、`round105-*`。
+- **结论**：空值补丁对已复现的 `InstrumentationWorkaround` NPE 路径有效；设备未再失联。残留：仅验证两次 instrumentation；其他 ROM 稳定性/其他路径未穷尽；重刷 system 后需重装模块；如异常按 §6 回退。

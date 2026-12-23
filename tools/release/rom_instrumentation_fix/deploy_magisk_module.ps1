@@ -10,7 +10,8 @@ param(
 # The device was offline when this script was written; only the no-device path has been exercised.
 # It does NOT reboot automatically: after Apply/Rollback, reboot manually and run -Action Check.
 
-$ErrorActionPreference = 'Stop'
+# adb push writes progress to stderr; Windows PowerShell would treat that as a terminating error under 'Stop'.
+$ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 if (-not $Adb) { $Adb = Join-Path $root 'dist\F300-ShengTan-flash-kit\tools\adb.exe' }
 $moduleId = 'f300_services_instrumentation_fix'

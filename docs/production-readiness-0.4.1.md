@@ -83,7 +83,7 @@
 
 ## 设备阻塞（R93 复核：设备仍不可达）
 
-> 方案 C 进展（2026-12-23 09:30–10:00）：已在项目环境中找到 T2 clean system 镜像、Magisk boot、fastboot 刷机包与 root 证据；定位到 `InstrumentationWorkaround.onInstrumentationFinished` 的 `iInfo` 空指针，并构建/静态验证等长字节补丁与 Magisk 覆盖模块（`docs/rom-instrumentation-fix-plan.md`、`tools/release/rom_instrumentation_fix/`）。**尚未部署/真机验证**；设备 09:42 仍离线，需物理恢复后按文档执行部署与回退验证。
+> 方案 C 进展（2026-12-23 10:20–10:27，**已恢复并验证**）：用户物理重启后设备恢复（boot_count 223）；清理测试包/WAV；安装 `f300_services_instrumentation_fix` 并重启（boot_count 224，+1；overlay `services.jar` sha `e9cd5b2e…` 生效，原 `services.odex` 未改）。基线 dropbox `system_server_crash` 48 条；`WavListeningInstrumentedTest -e play 0` OK 4.093s；**当初崩溃的 `TtsQualityInstrumentedTest` 重跑 OK 57.774s，设备在线、boot_count 224 未变、dropbox 仍 48 条无新增**；app/Kiosk 正常，随后清理测试包/WAV，模块保留。残留：仅两次验证、其他 ROM 路径未穷尽、重刷 system 后需重装模块。详见 `docs/rom-instrumentation-fix-plan.md` §8、`round105-rom-fix-verified.json`。
 
 - 04:54:31 `adb devices -l` 仍为空、USB PnP 无 DOSMONO、`adb shell` 无设备；自 04:36:27 事故起已连续 R91/R92/R93 三轮无法恢复。
 - Goal 按策略标记 blocked：具体条件为 DOSMONO T2 物理离线，需人工物理断电/重新插拔；恢复后先运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验最终状态，再继续设备侧遗留验证。
