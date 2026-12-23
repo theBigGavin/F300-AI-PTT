@@ -14,6 +14,8 @@ data class AppConfig(
     val updateUrl: String = "",
     /** Optional HTTPS (or loopback HTTP for tests) endpoint that receives the exported audit anchor JSON. */
     val auditAnchorUrl: String = "",
+    /** Optional bearer token for auditAnchorUrl (kept only in private config.json; never logged or exported). */
+    val auditAnchorToken: String = "",
     val kioskExitPin: String = "",
     val kioskExitPinHash: String = "",
     /** Optional operator switch for cached "thinking" filler phrases in long TTS replies (default on). */
@@ -95,6 +97,7 @@ data class AppConfig(
                     testMode = root.optBoolean("testMode", false),
                     updateUrl = root.optString("updateUrl", "").trim(),
                     auditAnchorUrl = root.optString("auditAnchorUrl", "").trim(),
+                    auditAnchorToken = root.optString("auditAnchorToken", "").trim(),
                     kioskExitPin = pinValue,
                     kioskExitPinHash = pinHash,
                     fillerEnabled = root.optBoolean("fillerEnabled", true),

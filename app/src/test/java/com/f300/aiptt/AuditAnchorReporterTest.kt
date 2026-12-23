@@ -35,16 +35,26 @@ class AuditAnchorReporterTest {
                 1798000000000L,
             )
             val url = "http://127.0.0.1:${server.port}/audit-anchor"
-            assertTrue("204 should count as success", AuditAnchorReporter.post(url, json))
+            assertTrue("204 should count as success", AuditAnchorReporter.post(url, json, "s3cr3t-demo-token"))
             server.await()
             assertEquals("POST", server.method.get())
             assertTrue(server.contentType.get().contains("application/json"))
+            assertEquals("Bearer s3cr3t-demo-token", server.authorization.get())
+            assertFalse("token must never be written into the anchor body", server.body.get().contains("s3cr3t-demo-token"))
             assertEquals(json, server.body.get())
             assertTrue(server.body.get().contains("\"schema\": \"f300-audit-anchor/1\""))
             assertTrue(server.body.get().contains("\"exportedAt\": 1798000000000"))
             assertEquals("f300-audit-anchor/1", server.anchorHeader.get())
         } finally {
             server.close()
+        }
+        val noTokenServer = OneShotHttpServer(204)
+        try {
+            assertTrue(AuditAnchorReporter.post("http://127.0.0.1:${noTokenServer.port}/audit-anchor", "{}"))
+            noTokenServer.await()
+            assertEquals("", noTokenServer.authorization.get())
+        } finally {
+            noTokenServer.close()
         }
     }
 
@@ -71,6 +81,7 @@ class AuditAnchorReporterTest {
         val contentType = AtomicReference<String>("")
         val body = AtomicReference<String>("")
         val anchorHeader = AtomicReference<String>("")
+        val authorization = AtomicReference<String>("")
         private val worker = Thread {
             try {
                 socket.soTimeout = 8_000
@@ -99,6 +110,7 @@ class AuditAnchorReporterTest {
                             "content-length" -> contentLength = value.toIntOrNull() ?: 0
                             "content-type" -> contentType.set(value)
                             "x-f300-audit-anchor" -> anchorHeader.set(value)
+                            "authorization" -> authorization.set(value)
                         }
                     }
                     val payload = ByteArray(contentLength)

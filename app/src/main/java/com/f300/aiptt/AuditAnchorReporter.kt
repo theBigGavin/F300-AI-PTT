@@ -31,7 +31,7 @@ internal object AuditAnchorReporter {
      * Blocking POST of [json] to [url]. Must be called off the main thread. Returns true only for
      * a 2xx response. Never throws; connection/read timeouts are bounded.
      */
-    fun post(url: String, json: String): Boolean {
+    fun post(url: String, json: String, token: String = ""): Boolean {
         if (!isEnabled(url)) return false
         var connection: HttpURLConnection? = null
         return try {
@@ -46,6 +46,10 @@ internal object AuditAnchorReporter {
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "F300-AuditAnchor/1")
                 setRequestProperty(HEADER_DEVICE, "f300-audit-anchor/1")
+                // Optional shared secret for the management endpoint. Sent only in the request
+                // header over HTTPS (or loopback in tests); never included in the anchor JSON/body.
+                val bearer = token.trim()
+                if (bearer.isNotEmpty()) setRequestProperty("Authorization", "Bearer $bearer")
             }
             connection.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
             connection.responseCode in 200..299

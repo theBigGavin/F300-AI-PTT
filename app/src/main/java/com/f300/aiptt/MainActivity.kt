@@ -238,7 +238,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             val reportUrl = if (::config.isInitialized) config.auditAnchorUrl else ""
             if (AuditAnchorReporter.isEnabled(reportUrl)) {
                 val json = KioskAuditAnchor.exportJson(result, exportedAt)
-                Thread({ AuditAnchorReporter.post(reportUrl, json) }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
+                val reportToken = if (::config.isInitialized) config.auditAnchorToken else ""
+                Thread({ AuditAnchorReporter.post(reportUrl, json, reportToken) }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
             }
         }
     }
