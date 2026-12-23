@@ -154,8 +154,15 @@ def main() -> int:
 
     jar_path = out / "services-patched.jar"
     with zipfile.ZipFile(jar_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nCreated-By: F300 services instrumentation null-check patch\r\n\r\n")
-        z.writestr("classes.dex", patched_bytes)
+        # Fixed timestamps keep the jar byte-for-byte reproducible.
+        for name, payload in (
+            ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nCreated-By: F300 services instrumentation null-check patch\r\n\r\n".encode()),
+            ("classes.dex", patched_bytes),
+        ):
+            info = zipfile.ZipInfo(name, date_time=(2026, 12, 23, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, payload, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
     module = out / "magisk-module" / "f300_services_instrumentation_fix"
     (module / "system" / "framework").mkdir(parents=True, exist_ok=True)
@@ -172,6 +179,13 @@ def main() -> int:
         encoding="utf-8",
     )
     (module / "system" / "framework" / "services.jar").write_bytes(jar_path.read_bytes())
+    # Drop any stale dalvik-cache entries for services so the patched dex is used/recompiled cleanly.
+    (module / "post-fs-data.sh").write_text(
+        "#!/system/bin/sh\n"
+        "# F300 services instrumentation fix: clear stale services dex-cache entries (best effort).\n"
+        "rm -f /data/dalvik-cache/arm/*services* /data/dalvik-cache/*services* 2>/dev/null\n",
+        encoding="utf-8",
+    )
 
     info = {
         "image": str(image),

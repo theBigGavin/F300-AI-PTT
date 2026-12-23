@@ -55,14 +55,16 @@ InstrumentationInfo.targetPackage on a null object reference
 - 等长替换，不改变任何偏移；重新计算 DEX SHA-1 签名与 Adler-32 校验和。
 - `onInstrumentationFinished`（崩溃点）与 `onInstrumentationStarted`（同构潜在 NPE）都加保护。
 - 验证：`dexdump -d` 对修补后的 dex 退出码 0；两方法反汇编确认 `0004: if-eqz v4, 0062` 后紧接原 `0006: iget-object v1, v4, targetPackage`；分支目标 `0x0062` 为 `return-void`。
+- OAT 头部核对：`services.odex` 的 OatDexFile 条目（文件偏移 `0x187e`，location `/system/framework/services.jar`）记录的 dex 校验和为 `0x28f9f50a`；修补 dex 头部校验和为 `0x1a24574b`（原 dex 头部存储 `0x34ae2695`）→ 旧 odex 与修补 jar 不匹配，ART 应判定过期。
+- 模块另含 `post-fs-data.sh`：尽力清理 `/data/dalvik-cache/**/*services*` 旧缓存（`deploy_magisk_module.ps1 -Action Apply` 会 `chmod -R 755` 使脚本可执行）。构建脚本固定 ZIP 时间戳，连续两次构建 jar SHA-256 均为 `e9cd5b2e…def442`。
 
 产物（主机侧，未入库；在 `..\.cache\r104-rom\`）：
 
 | 产物 | 大小 | SHA-256 |
 |---|---:|---|
 | `services-patched.dex` | 7,245,300 B | `9317024119d518784d2ccb5ac15d83a28924b73dcc9bd01e0578cde4227a106e` |
-| `services-patched.jar`（含 `classes.dex` + manifest） | 3,210,880 B | `3ca14b241778afc71e004b59f7b4dd93596b487aee8ccc9272d275e8ba00d889` |
-| `magisk-module\f300_services_instrumentation_fix\` | — | `module.prop` + `system\framework\services.jar`（同上 jar） |
+| `services-patched.jar`（含 `classes.dex` + manifest） | 3,210,880 B | `e9cd5b2eb765388badb2d6e3689aea6e11ee91f5c0c75300023e150587def442` |
+| `magisk-module\f300_services_instrumentation_fix\` | — | `module.prop` + `system\framework\services.jar`（同上 jar）+ `post-fs-data.sh`（清理旧 dalvik-cache） |
 | `patch-info.json` | — | 记录镜像/odex/dex 哈希与替换点 |
 
 可复现构建脚本：`tools/release/rom_instrumentation_fix/build_patch.py`（只读 `system_clean.img`/已保存 odex，校验镜像 SHA-256、原 dex SHA-256、原字节后修补；不会写设备）。已实际运行生成上述产物。
