@@ -91,3 +91,5 @@
 - 04:54:31 `adb devices -l` 仍为空、USB PnP 无 DOSMONO、`adb shell` 无设备；自 04:36:27 事故起已连续 R91/R92/R93 三轮无法恢复。
 - Goal 按策略标记 blocked：具体条件为 DOSMONO T2 物理离线，需人工物理断电/重新插拔；恢复后先运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验最终状态，再继续设备侧遗留验证。
 - 主机侧成果与证据见 `docs/incident-2026-12-23-instrumentation-crash.md`、`round100-*`、`round102-*`、`round103-device-blocked.json`。
+
+- **R106 干净克隆**：HEAD `1efbe74`（mainDirty=False）BUILD SUCCESSFUL 7m12s、bridge 22/22、gate 43/43、compared=6；首次仅 debug/debugTest/releaseTest 因主树增量输出残留临时探针类不一致（production 3 项一致），删除探针源并强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks` 后重建 dist，六项与克隆全部一致（kiosk `4173df21…`、release `4990a186…`、standalone `af1a060e…`、debug `32541f9b…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
