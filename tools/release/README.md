@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 117（goal round 106）：审计锚点远程上报支持 Bearer 令牌；最终构建 `10a81cc6…`（2026-12-23 13:42–13:58）
+
+- 功能：`AppConfig.auditAnchorToken`（仅私有 config.json）；`AuditAnchorReporter.post(url,json,token)` 非空时加 `Authorization: Bearer <token>`，空令牌不加；`MainActivity.exportAuditAnchor` 传入。`AuditAnchorReporterTest` 扩展：令牌头正确送达、正文不含令牌、空令牌无 Authorization 头。JVM **54 suites / 250 tests / 0 failures**，bridge 22/22，gate 43/43。
+- 真机（kiosk `10a81cc6…`，lastUpdateTime 13:44:18，boot_count 225 未变；临时 config `auditAnchorUrl=http://127.0.0.1:18084/audit-anchor`、`auditAnchorToken=s3cr3t-demo-token`；回环服务器要求 Bearer 否则 401）：收到 2 次 POST（13:44:32/13:44:36），`Authorization: Bearer s3cr3t-demo-token`、accepted=true、各 400 B、`X-F300-Audit-Anchor: f300-audit-anchor/1`、正文不含令牌、exportedAt 1798004670267/1798004673478（与最新锚点一致）；锚点 ok=true、seq=4、head `f28c1d7d…3b35ba`。
+- 清理/最终态：恢复原 47B config（无 URL/令牌）、停服务器 pid 3148、移除 reverse、kill 旧进程重启；审计字节不变（sha `def85c96…`/`0d3cdf4f…`，mtime 13:36）、config 47B、`/health` ok/v1.2.0、LED 绿色、空草稿；main 10185/asr 10204/tts 10214/frpc 10240、MainActivity t77、LOCKED、boot 225、时钟 13:45:52；无新崩溃（最后 04:36:27）。
+- 最终产物（0.4.1/38）：kiosk `10a81cc6ab7d0e6ba7e1e7315b8f097ce53d080f6fe691477a59cae5bce857be`（297,268,231 B）；standalone `c89c0ed488da0d02f2c73184c121125ba768dc73754154b11437b6d89d6ff8f1`；release `af623a4d2eec966c085509566a33c092d340deb23c00139389d4ccdb0026670b`；debug `c30f694c98abbb07c51aab537ec0eff20d856d0ed3b73a17db731ef8822f67a4`（448,162,842 B）；debugTest `e99195bc…`（1,022,358 B）；releaseTest `83fbdaf6…`（1,031,619 B）。示例清单重签 canonical `4f9a1a4c922d526de2b9b5e41f3a75a63e8b62dd795372d46112c99bffa5f7d0`；旧 `d191bdbc…` 被取代。证据 `round117-*`；边界：设备实测回环 HTTP + 演示令牌；生产 HTTPS/鉴权仅策略/JVM；无重试队列/令牌轮换；新构建 clean clone 见补记。
+
 ### Round 116（goal round 105）：审计链篡改异常路径真机演练（纯验证，无产品改动，2026-12-23 13:35–13:44）
 
 - 备份：log 3056 B sha `def85c9668fe4071…`；chain 189 B sha `0d3cdf4f2aa7aea7…`（seq=4、head `f28c1d7d…3b35ba`、mac `ff304130…`、macFromSeq=3）。
