@@ -215,7 +215,24 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 render()
             }
         }
+        // Keep the off-device anchor current on every foreground/resume, even if Settings was not
+        // opened since the last audit event (MDM/ops pull audit-anchor.json without root).
+        exportAuditAnchor()
         if (AppPreferences.kioskEnabled(this)) KioskController.enter(this)
+    }
+
+    /** Best-effort refresh of audit-anchor.json from the same verification used by Settings. */
+    private fun exportAuditAnchor() {
+        runCatching {
+            val result = KioskAuditLog.verify(
+                File(filesDir, KioskAuditLog.FILE_NAME),
+                File(filesDir, KioskAuditLog.CHAIN_FILE),
+                signer = AndroidKeyStoreAuditSigner,
+                requireMac = AndroidKeyStoreAuditSigner.hasKey(),
+            )
+            val dir = getExternalFilesDir(null) ?: filesDir
+            KioskAuditAnchor.writeExport(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME), result, System.currentTimeMillis())
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
