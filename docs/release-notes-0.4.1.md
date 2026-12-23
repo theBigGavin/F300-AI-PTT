@@ -64,3 +64,5 @@
 - **R106 干净克隆补记**：干净克隆 HEAD `1efbe74`（mainDirty=False）：BUILD SUCCESSFUL 7m12s、bridge 22/22、gate 43/43、compared=6；首次比较 production 3 项一致，debug/debugTest/releaseTest 因主树增量输出残留临时探针类而不一致；删除探针源后强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks）并重建 dist，主树与克隆 6 项全部一致：kiosk `4173df21…`、release `4990a186…`、standalone `af1a060e…`、debug `32541f9b…`（447,729,489 B）、debugTest `756242b0…`（820,243 B）、releaseTest `95a24a98…`（826,819 B）。
 
 - **R107 干净克隆**：HEAD `126a02f`（mainDirty=False）**首次比较即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 5m17s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 347s；六项最终 APK 逐字节一致：kiosk `58cb11c8…`、standalone `368834ff…`、release `bce58388…`、debug `23a4ba22…`、debugTest `756242b0…`、releaseTest `95a24a98…`。
+
+- **R108 干净克隆**：HEAD `60b59af`（mainDirty=False）**首次比较即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 5m33s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 363.5s；六项 APK 逐字节一致：kiosk `6afe8ad0…`、standalone `c99bde43…`、release `aa50dcff…`、debug `a0ed7eae…`、debugTest `756242b0…`、releaseTest `95a24a98…`。

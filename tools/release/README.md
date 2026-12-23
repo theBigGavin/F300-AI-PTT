@@ -648,3 +648,5 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - **R106 干净克隆补记**：`verify_clean_clone.ps1` 对 HEAD `1efbe74`（mainDirty=False）克隆构建 7m12s、bridge 22/22、gate 43/43；克隆产物 debug `32541f9b…`/debugTest `756242b0…`/releaseTest `95a24a98…` 为未受临时探针污染的干净输出；主树首次比较因增量 androidTest 残留临时探针类而不一致，删除探针源 + `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks）+ `build_release` 后 dist 六项与克隆完全一致。
 
 - **R107 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `126a02f`（mainDirty=False）首次比较即 **PASS 6/6**：BUILD SUCCESSFUL 5m17s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 347s；六项 APK 与 dist 逐字节一致。
+
+- **R108 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `60b59af`（mainDirty=False）首次比较即 **PASS 6/6**：BUILD SUCCESSFUL 5m33s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 363.5s；六项 APK 与 dist 逐字节一致。
