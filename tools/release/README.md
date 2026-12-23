@@ -589,6 +589,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 108（goal round 97）：号码前引导停顿；最终构建 `6afe8ad0…`（2026-12-23 11:35–11:58）
+
+- 诊断（临时 `ProductionPhoneSentenceProbeInstrumentedTest`，已删；探针 APK 已卸）：R107 构建上：`call. one three eight. …` → small.en「…or call **138-0013-8000**」完美；`call:` → 「…call 0013-8000」漏首组；`call,` → 「…call 10013-8000」；原始句（R107）→「13-00-13-8000」。
+- 修复：`expandPhoneNumbers` 在号码前（忽略空格）为 ASCII 字母/数字时，去尾部空格并补 `. ` 再输出分组；句首/标点/中文后不变。新增 1 项 JVM 测试（`PiperNumberReadingTest` 共 10 项）；JVM **53 suites / 243 tests / 0 failures**，bridge 22/22，gate 43/43。
+- 真机最终构建（kiosk `6afe8ad0…`，lastUpdateTime 11:42:15，boot_count 224 未变；探针 OK 93.784s）：`call. one three eight…` → 「…or call 138-0013-8000」✅；**原始句 `We need 3 or 4 agents online, or call 13800138000.` →「…or call 138-001-38000.」**（首组 138 正确；第二组 0013 听成 001，共 10 位 vs 11）；中文夹号码 small.en 识别数字 13800138000（尾随中文被误识为 12/2,3/Thank you!）；tiny.zh 只部分识别中文（混合 ASR 限制）。无新增 system_server_crash（最后仍 04:36:27；计数 47 因 48 条环形缓冲淘汰最旧一条）。
+- 清理：测试包卸、`tts-phone-sentence-probes/tts-number-probes/tts-prod-probes` 删、`updates/` 空；app main 10050/asr 10069/tts 10080/frpc 10111、MainActivity t79、Kiosk LOCKED、审计 3056B+189B 链、config 47B、`/health` ok/v1.2.0、LED 绿色、boot_count 224；安装 kiosk sha `6afe8ad0…` 与 dist 一致；模块保留。
+- 最终产物（0.4.1/38）：kiosk `6afe8ad00e8ec49eb79c90ca2ebb3e725fdf78caeee67ac448919ccd69ba6efe`（297,268,231 B）；standalone `c99bde4352f9ced2518618999862e16c1943c0208f3c0e0ecf95806b5d6b0edb`；release `aa50dcffd0f0fb31d2446a439b8256381a02922bfd4e000d2d8979128134b49e`；debug `a0ed7eae63eca4fab78759e10181ded80cd80d708e10965f752ad9b257c36a29`（447,745,873 B）；debugTest `756242b0…`（820,243 B）；releaseTest `95a24a98…`（826,819 B）。示例清单重签 canonical `a7445e5fcc3e532d61159837c6bbd36712fd9ebab196549bb0ac615fa17c1cc2`；旧 `58cb11c8…` 被取代。证据 `round108-*`；新构建 clean clone 见补记。
+
 ### Round 107（goal round 96）：长号码播报二次修复——`expandPhoneNumbers` 逐位+句号分组；最终构建 `58cb11c8…`（2026-12-23 11:05–11:32）
 
 - 诊断（临时 `ProductionNumberProbeInstrumentedTest`，已删；r107 探针 APK 已卸）：生产 TTS 合成 8 条号码诊断 WAV。修复前：纯 `13800138000` → Whisper「You're some balingling, you're some balinglingling.」（2.57s，纯数字走 Matcha）；慢速同样乱读；`one three eight. zero zero one three. eight zero zero zero.`（原始带句号文本）→ 完整「1 3 8 0 0 1 3 8 0 0 0」；逗号文本→「1-38-0013-800」；R106 句内→「…call 1-3-A」。

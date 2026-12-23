@@ -34,7 +34,22 @@ internal object LanguageSegments {
             var end = index + 1
             while (end < text.length && text[end] in '0'..'9') end++
             val digits = text.substring(index, end)
-            if (isPhoneLikeDigits(digits)) out.append(spokenDigitGroups(digits)) else out.append(digits)
+            if (isPhoneLikeDigits(digits)) {
+                // A phone number directly after a word ("call 138...") was only fully recognized
+                // when the first group started a new utterance too (Round 108: "call. one three
+                // eight. ..." -> "…or call 138-0013-8000"; without the break small.en dropped an 8).
+                // Put a sentence break after the preceding ASCII word/letter, keeping the pause.
+                var trimmed = out.length
+                while (trimmed > 0 && out[trimmed - 1] == ' ') trimmed--
+                val previous = if (trimmed > 0) out[trimmed - 1] else null
+                if (previous != null && (previous in 'a'..'z' || previous in 'A'..'Z' || previous in '0'..'9')) {
+                    out.setLength(trimmed)
+                    out.append(". ")
+                }
+                out.append(spokenDigitGroups(digits))
+            } else {
+                out.append(digits)
+            }
             index = end
         }
         return out.toString()

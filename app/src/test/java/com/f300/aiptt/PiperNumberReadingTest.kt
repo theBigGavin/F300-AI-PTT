@@ -48,7 +48,7 @@ class PiperNumberReadingTest {
     @Test
     fun phoneNumberExpandsToSpokenGroupsWithSentenceBreaks() {
         assertEquals(
-            "call one three eight. zero zero one three. eight zero zero zero.",
+            "call. one three eight. zero zero one three. eight zero zero zero.",
             LanguageSegments.expandPhoneNumbers("call 13800138000"),
         )
     }
@@ -63,8 +63,14 @@ class PiperNumberReadingTest {
 
     @Test
     fun leadingZeroCodeExpandsAndPlainWordsAreUntouched() {
-        assertEquals("code zero zero seven. ok", LanguageSegments.expandPhoneNumbers("code 007 ok"))
+        assertEquals("code. zero zero seven. ok", LanguageSegments.expandPhoneNumbers("code 007 ok"))
         assertEquals("hello world", LanguageSegments.expandPhoneNumbers("hello world"))
+    }
+
+    @Test
+    fun phoneAtSentenceStartOrAfterPunctuationDoesNotGainExtraBreak() {
+        assertEquals("one three eight. zero zero one three. eight zero zero zero.", LanguageSegments.expandPhoneNumbers("13800138000"))
+        assertEquals("call: one three eight. zero zero one three. eight zero zero zero.", LanguageSegments.expandPhoneNumbers("call: 13800138000"))
     }
 
     @Test
