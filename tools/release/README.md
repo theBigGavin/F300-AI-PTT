@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 118（goal round 107）：审计锚点上报单次瞬时失败重试；最终构建 `db2c592b…`（2026-12-23 13:58–14:22）
+
+- 功能：`AuditAnchorReporter.post` 对瞬时失败（I/O 异常/超时、HTTP 5xx、408、429）在 300ms 后重试一次（MAX_ATTEMPTS=2）；其他 4xx 立即返回 false；每次尝试新建连接并带相同头。`AuditAnchorReporterTest` 扩至 5 项（URL 策略；POST 头/正文/令牌；500×2→false 且 2 请求；500→204→true 且 2 请求；401 仅 1 次、429→204 重试成功）。JVM **54 suites / 252 tests / 0 failures**，bridge 22/22，gate 43/43。
+- 真机（kiosk `db2c592b…`，lastUpdateTime 14:02:54，boot_count 225 未变；临时 config `auditAnchorUrl=http://127.0.0.1:18085/audit-anchor`；回环服务器首次 POST 500、之后 200）：seq1 14:03:10 status=500 exportedAt=1798005787527 → seq2 14:03:10 status=200 同一 exportedAt（约 300ms 后重试成功）→ seq3 14:03:14 status=200 exportedAt=1798005791948；锚点 ok=true、seq=4、head `f28c1d7d…3b35ba`、exportedAt=1798005791948 与最新接受 POST 一致。
+- 清理/最终态：恢复原 47B config、停服务器 pid 18812、移除 reverse、kill 旧进程重启；审计字节不变（sha `def85c96…`/`0d3cdf4f…`，mtime 13:36）、config 47B、`/health` ok/v1.2.0、LED 绿色、空草稿；main 12146/asr 12164/tts 12176/frpc 12205、MainActivity t82、LOCKED、boot 225、时钟 14:04:28；无新崩溃（最后 04:36:27）。
+- 最终产物（0.4.1/38）：kiosk `db2c592b3c521929f3c2986ddc4366180ebfc7c3c5e29d35fbb0885800e2801a`（297,268,231 B）；standalone `85dfd4112cdf62d7790c40c314e1b1818064b2f0e6332863bc65e9ddb9a487e3`；release `92e44c7a4594f5a886ff99c0d5559a3a03c96cb4ea2a586de99922005b7c068e`；debug `3c4cdaa1702429cec6f1911faf713d702e93663ea6460c842eb65470a1d1e098`（448,162,943 B）；debugTest `2ce35dbd…`（820,259 B）；releaseTest `ec3efa62…`（826,819 B）。示例清单重签 canonical `49a0ba7e6cbcfc22e6b9c95c3fb75c2c9800fa916e7abaa3db685317938b2af8`；旧 `10a81cc6…` 被取代。证据 `round118-*`；边界：仅单次重试/固定 300ms，无持久重试队列；设备实测回环 HTTP；生产 HTTPS 管理端未真机验证；新构建 clean clone 见补记。
+
 ### Round 117（goal round 106）：审计锚点远程上报支持 Bearer 令牌；最终构建 `10a81cc6…`（2026-12-23 13:42–13:58）
 
 - 功能：`AppConfig.auditAnchorToken`（仅私有 config.json）；`AuditAnchorReporter.post(url,json,token)` 非空时加 `Authorization: Bearer <token>`，空令牌不加；`MainActivity.exportAuditAnchor` 传入。`AuditAnchorReporterTest` 扩展：令牌头正确送达、正文不含令牌、空令牌无 Authorization 头。JVM **54 suites / 250 tests / 0 failures**，bridge 22/22，gate 43/43。

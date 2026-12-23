@@ -60,11 +60,12 @@ class AuditAnchorReporterTest {
 
     @Test
     fun nonSuccessInvalidPolicyAndUnreachableEndpointsReturnFalse() {
-        val server = OneShotHttpServer(500)
+        val server = OneShotHttpServer(500, 500)
         try {
             val url = "http://127.0.0.1:${server.port}/fail"
             assertFalse("HTTP 500 must not be reported as success", AuditAnchorReporter.post(url, "{}"))
             server.await()
+            assertEquals("one retry after a 500", 2, server.requestCount.get())
         } finally {
             server.close()
         }
@@ -73,8 +74,41 @@ class AuditAnchorReporterTest {
         assertFalse(AuditAnchorReporter.post("http://127.0.0.1:1/audit-anchor", "{}"))
     }
 
+    @Test
+    fun retriesOnceOnServerErrorAndSucceedsWhenTheSecondAttemptIs2xx() {
+        val server = OneShotHttpServer(500, 204)
+        try {
+            assertTrue("second attempt is 204, so the retry should report success", AuditAnchorReporter.post("http://127.0.0.1:${server.port}/audit-anchor", "{}"))
+            server.await()
+            assertEquals(2, server.requestCount.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun retriesTransientStatusesButNotClientErrors() {
+        val unauthorized = OneShotHttpServer(401)
+        try {
+            assertFalse("401 must not be retried", AuditAnchorReporter.post("http://127.0.0.1:${unauthorized.port}/audit-anchor", "{}"))
+            unauthorized.await()
+            assertEquals(1, unauthorized.requestCount.get())
+        } finally {
+            unauthorized.close()
+        }
+        val throttled = OneShotHttpServer(429, 204)
+        try {
+            assertTrue("429 is transient and may be retried once", AuditAnchorReporter.post("http://127.0.0.1:${throttled.port}/audit-anchor", "{}"))
+            throttled.await()
+            assertEquals(2, throttled.requestCount.get())
+        } finally {
+            throttled.close()
+        }
+    }
+
     /** Minimal one-request HTTP server on loopback using only java.net (available in Android unit tests). */
-    private class OneShotHttpServer(private val statusCode: Int) {
+    private class OneShotHttpServer(vararg statusCodes: Int) {
+        private val statuses = statusCodes.toList()
         private val socket = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
         val port: Int get() = socket.localPort
         val method = AtomicReference<String>("")
@@ -82,10 +116,12 @@ class AuditAnchorReporterTest {
         val body = AtomicReference<String>("")
         val anchorHeader = AtomicReference<String>("")
         val authorization = AtomicReference<String>("")
+        val requestCount = java.util.concurrent.atomic.AtomicInteger(0)
         private val worker = Thread {
             try {
                 socket.soTimeout = 8_000
-                socket.accept().use { client ->
+                for (statusCode in statuses) {
+                    socket.accept().use { client ->
                     client.soTimeout = 4_000
                     val input = client.getInputStream()
                     val headerBytes = ByteArrayOutputStream()
@@ -121,10 +157,18 @@ class AuditAnchorReporterTest {
                         read += n
                     }
                     body.set(String(payload, 0, read, Charsets.UTF_8))
-                    val reason = if (statusCode == 204) "No Content" else "Internal Server Error"
+                    requestCount.incrementAndGet()
+                    val reason = when (statusCode) {
+                        204 -> "No Content"
+                        200 -> "OK"
+                        401 -> "Unauthorized"
+                        429 -> "Too Many Requests"
+                        else -> "Internal Server Error"
+                    }
                     val response = "HTTP/1.1 $statusCode $reason\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                     client.getOutputStream().write(response.toByteArray(Charsets.US_ASCII))
                     client.getOutputStream().flush()
+                }
                 }
             } catch (_: Exception) {
                 // Test assertions will fail if the request never arrived.
