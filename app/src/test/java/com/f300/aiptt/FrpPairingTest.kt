@@ -80,4 +80,80 @@ class FrpPairingTest {
         assertEquals("secretKey = [redacted]", EmbeddedFrp.redact("secretKey = abcdef0123456789"))
         assertTrue(EmbeddedFrp.redact("login to server success").contains("login to server success"))
     }
+
+    private val caPem = "-----BEGIN CERTIFICATE-----\n" +
+        "MIIBszCCAVugAwIBAgIUQ2hlY2tDZXJ0aWZpY2F0ZTAeFw0yNjEyMjMwMDAwMDBa\n" +
+        "-----END CERTIFICATE-----"
+    private val agent = BoundFrpAgent("HOME-02", 18102, "agent-home-02", "agent-secret-0123456789")
+
+    @Test
+    fun pinnedTlsEmitsCaAndServerNameAndLeavesLegacyConfigUnchanged() {
+        val legacy = FrpConfigBuilder.build(FrpClientSettings("frps.example", 7000, "token-1234567890"), listOf(agent))
+        assertFalse(legacy.contains("trustedCaFile"))
+        assertFalse(legacy.contains("transport.tls.serverName"))
+        val settings = FrpClientSettings(
+            "frps.example", 7000, "token-1234567890",
+            trustedCaPem = caPem, tlsServerName = "frps.example.test",
+        )
+        val pinned = FrpConfigBuilder.build(settings, listOf(agent), "/data/user/0/com.f300.aiptt/no_backup/frp/frps-ca.pem")
+        assertTrue(pinned.contains("transport.tls.enable = true"))
+        assertTrue(pinned.contains("transport.tls.trustedCaFile = \"/data/user/0/com.f300.aiptt/no_backup/frp/frps-ca.pem\""))
+        assertTrue(pinned.contains("transport.tls.serverName = \"frps.example.test\""))
+        assertTrue(pinned.indexOf("transport.tls.trustedCaFile") < pinned.indexOf("loginFailExit"))
+        // A serverName without CA is allowed (verify against system roots for that name).
+        val named = FrpConfigBuilder.build(
+            FrpClientSettings("frps.example", 7000, "token-1234567890", tlsServerName = "frps.example.test"),
+            listOf(agent),
+        )
+        assertTrue(named.contains("transport.tls.serverName = \"frps.example.test\""))
+        assertFalse(named.contains("trustedCaFile"))
+    }
+
+    @Test
+    fun pinnedTlsRejectsMissingPathBadPemBadServerNameAndDisabledTls() {
+        val pinned = FrpClientSettings(
+            "frps.example", 7000, "token-1234567890", trustedCaPem = caPem, tlsServerName = "frps.example.test",
+        )
+        assertThrows(IllegalArgumentException::class.java) { FrpConfigBuilder.build(pinned, listOf(agent)) }
+        assertThrows(IllegalArgumentException::class.java) {
+            FrpConfigBuilder.build(pinned, listOf(agent), "relative/ca.pem")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FrpConfigBuilder.build(pinned, listOf(agent), "/data/user/0/../secret.pem")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FrpConfigBuilder.build(pinned.copy(trustedCaPem = "not a pem"), listOf(agent), "/data/frps-ca.pem")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FrpConfigBuilder.build(pinned.copy(tlsServerName = "https://frps.example.test"), listOf(agent), "/data/frps-ca.pem")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FrpConfigBuilder.build(pinned.copy(tls = false), listOf(agent), "/data/frps-ca.pem")
+        }
+        // Extra text outside PEM blocks is rejected, and non-PEM content is rejected.
+        assertFalse(FrpTlsPin.isValidCaPem("prefix\n$caPem\nsuffix"))
+        assertTrue(FrpTlsPin.isValidCaPem(caPem.replace("\n", "\r\n")))
+    }
+
+    @Test
+    fun inviteCodecRejectsIncompleteOrMalformedPinning() {
+        val raw = AgentInviteCodec.encode(invite)
+        val pinnedRaw = raw + "&frpTlsCa=" + java.net.URLEncoder.encode(caPem, "UTF-8") + "&frpTlsServerName=frps.example.test"
+        val decoded = AgentInviteCodec.decode(pinnedRaw, 1_900_000_000L)
+        assertEquals(caPem, decoded.frpTlsCaPem)
+        assertEquals("frps.example.test", decoded.frpTlsServerName)
+        // CA without serverName, serverName without CA, garbage CA and bad names must all fail closed.
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentInviteCodec.decode(raw + "&frpTlsCa=" + java.net.URLEncoder.encode(caPem, "UTF-8"), 1_900_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentInviteCodec.decode(raw + "&frpTlsServerName=frps.example.test", 1_900_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentInviteCodec.decode(raw + "&frpTlsCa=not-a-cert&frpTlsServerName=frps.example.test", 1_900_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentInviteCodec.decode(raw + "&frpTlsCa=" + java.net.URLEncoder.encode(caPem, "UTF-8") + "&frpTlsServerName=bad name", 1_900_000_000L)
+        }
+    }
 }

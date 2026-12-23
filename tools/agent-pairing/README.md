@@ -50,3 +50,14 @@ Agent 主机 frpc  [[proxies]] type=stcp name=f300-dsh-01  ──TLS──▶ �
 - `fingerprint` 目前由签发者填入（本机取公网 frps 自签证书 SHA-256）；App 仅显示并让用户核对，**尚未在 TLS 握手中校验证书**。frpc 仍为 `transport.tls.enable=true` 默认跳过服务端校验，直到 frps 换稳定证书/私有 CA 并在 frpc 配置 `trustedCaFile`/`useSystemCa`。
 - `apiToken` 已接入 DSH 桥 Bearer 校验与 Android 请求；`frpsToken`/`secretKey` 仍明文存于应用私有 `agents.xml`（无 Keystore）。
 - 真机相机扫码→确认→frpc→正式 App 对话链路仍需实测；本工具只解决 Agent 侧签发与配置生成。
+
+## 可选：FRP TLS 证书固定（CA + serverName）
+
+默认邀请与旧版一致（`transport.tls.enable = true`，不校验证书）。若 frps 已配置由受控 CA 签发、带正确 SAN 的证书，可在私有邀请 JSON 中同时提供：
+
+- `frpTlsCa`：PEM 文本（一个或多个 `-----BEGIN CERTIFICATE-----` 块，≤16384 字符；可用 JSON 的 `\n` 换行）；
+- `frpTlsServerName`：frps 证书上的 DNS 名称（如 `frps.example.com`，不带协议/端口）。
+
+生成器会：把两项写入配对 URI（仅配置时追加，旧 URI 不变）；在 `--agent-frpc-out` 同目录写出 `frps-ca.pem`（0600），并在 Agent 侧 frpc 配置中加入 `transport.tls.trustedCaFile` 与 `transport.tls.serverName`；F300 扫码后在应用私有目录写 `no_backup/frp/frps-ca.pem`，其内置 frpc 使用同一 CA 与 serverName 校验服务器证书（错误 CA 或主机名不匹配会拒绝连接）。解绑/停止隧道时 CA 文件一并删除。未配置时行为与旧版完全一致。
+
+自测：`python -m unittest discover -s tools/agent-pairing -p "test_issue_invite.py"`（4 项）。

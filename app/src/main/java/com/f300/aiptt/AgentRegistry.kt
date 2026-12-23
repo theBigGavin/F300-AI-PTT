@@ -16,10 +16,16 @@ internal data class AgentRecord(
     val apiBasePath: String = "/v1",
     val defaultModel: String = "",
     val apiToken: String = "",
+    /** Optional FRP TLS pinning carried from the invite; empty = legacy unpinned TLS. */
+    val frpTlsCaPem: String = "",
+    val frpTlsServerName: String = "",
 ) {
     val apiBaseUrl: String get() = "http://127.0.0.1:$bindPort${apiBasePath.trimEnd('/')}"
     fun boundFrp(): BoundFrpAgent = BoundFrpAgent(agentId, bindPort, serverName, secretKey)
-    fun frpSettings(): FrpClientSettings = FrpClientSettings(frpsAddr, frpsPort, frpsToken)
+    fun frpSettings(): FrpClientSettings = FrpClientSettings(
+        frpsAddr, frpsPort, frpsToken,
+        trustedCaPem = frpTlsCaPem, tlsServerName = frpTlsServerName,
+    )
 }
 
 /** In-memory authority for bound Agents. Persistence must encrypt/save its toJson output privately. */
@@ -41,6 +47,7 @@ internal class AgentRegistry {
             frpsToken = invite.frpsToken, serverName = invite.serverName, secretKey = invite.secretKey,
             bindPort = invite.bindPort, fingerprint = invite.fingerprint, apiBasePath = invite.apiBasePath,
             apiToken = invite.apiToken,
+            frpTlsCaPem = invite.frpTlsCaPem, frpTlsServerName = invite.frpTlsServerName,
         )
         agents[record.agentId] = record
         if (currentId == null) currentId = record.agentId
@@ -80,7 +87,8 @@ internal class AgentRegistry {
                 .put("agentId", a.agentId).put("name", a.name).put("frpsAddr", a.frpsAddr).put("frpsPort", a.frpsPort)
                 .put("frpsToken", a.frpsToken).put("serverName", a.serverName).put("secretKey", a.secretKey)
                 .put("bindPort", a.bindPort).put("fingerprint", a.fingerprint).put("apiBasePath", a.apiBasePath)
-                .put("defaultModel", a.defaultModel).put("apiToken", a.apiToken))
+                .put("defaultModel", a.defaultModel).put("apiToken", a.apiToken)
+                .put("frpTlsCa", a.frpTlsCaPem).put("frpTlsServerName", a.frpTlsServerName))
         }
         return JSONObject().put("version", 1).put("currentId", currentId ?: JSONObject.NULL).put("agents", array).toString()
     }
@@ -96,11 +104,17 @@ internal class AgentRegistry {
                     val a = array.optJSONObject(i) ?: continue
                     val id = a.optString("agentId"); val port = a.optInt("bindPort")
                     if (id.isBlank() || port !in 1024..65535 || a.optString("secretKey").length < 16) continue
+                    // Fail closed on corrupted pinning metadata: keep the Agent but drop an invalid
+                    // CA/serverName pair instead of emitting an unusable or unsafe frpc config.
+                    val storedCa = FrpTlsPin.normalizeCaPem(a.optString("frpTlsCa"))
+                    val storedName = a.optString("frpTlsServerName").trim()
+                    val pinned = FrpTlsPin.isValidCaPem(storedCa) && FrpTlsPin.isValidServerName(storedName)
                     registry.agents[id] = AgentRecord(
                         id, a.optString("name").ifBlank { id }, a.optString("frpsAddr"), a.optInt("frpsPort"),
                         a.optString("frpsToken"), a.optString("serverName"), a.optString("secretKey"), port,
                         a.optString("fingerprint"), a.optString("apiBasePath").ifBlank { "/v1" }, a.optString("defaultModel"),
                         a.optString("apiToken"),
+                        if (pinned) storedCa else "", if (pinned) storedName else "",
                     )
                 }
                 registry.currentId = root.optString("currentId").takeIf { it in registry.agents }

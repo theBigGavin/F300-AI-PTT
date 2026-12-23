@@ -102,7 +102,21 @@ internal class EmbeddedFrp(private val context: Context) {
             val binary = File(dir, "frpc")
             installBinary(binary)
             val config = File(dir, "frpc.toml")
-            config.writeText(FrpConfigBuilder.build(settings, agents), Charsets.UTF_8)
+            // Optional FRP TLS pinning: write the invite's CA bundle to a private file and point
+            // frpc at it (plus the DNS serverName) so a self-signed/rogue frps is rejected.
+            val caFile = File(dir, "frps-ca.pem")
+            val caPath = if (settings.trustedCaPem.isNotBlank()) {
+                caFile.writeText(FrpTlsPin.normalizeCaPem(settings.trustedCaPem) + "\n", Charsets.UTF_8)
+                caFile.setReadable(false, false)
+                caFile.setReadable(true, true)
+                caFile.setWritable(false, false)
+                caFile.setWritable(true, true)
+                caFile.absolutePath
+            } else {
+                caFile.delete()
+                ""
+            }
+            config.writeText(FrpConfigBuilder.build(settings, agents, caPath), Charsets.UTF_8)
             config.setReadable(false, false)
             config.setReadable(true, true)
             config.setWritable(false, false)
@@ -211,6 +225,7 @@ internal class EmbeddedFrp(private val context: Context) {
 
     private fun deleteConfig() {
         try { File(File(context.noBackupFilesDir, "frp"), "frpc.toml").delete() } catch (_: Throwable) {}
+        try { File(File(context.noBackupFilesDir, "frp"), "frps-ca.pem").delete() } catch (_: Throwable) {}
     }
 
     private fun sha256(file: File): String {

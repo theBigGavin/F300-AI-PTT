@@ -53,4 +53,29 @@ class AgentRegistryTest {
         assertFalse(r.rename("missing", "名字"))
         assertEquals("书房工作站", r.current()!!.name)
     }
+
+    @Test
+    fun tlsPinMetadataRoundTripsAndCorruptStoredPinIsDroppedSafely() {
+        val ca = "-----BEGIN CERTIFICATE-----\n" +
+            "MIIBszCCAVugAwIBAgIUQ2hlY2tDZXJ0aWZpY2F0ZTAeFw0yNjEyMjMwMDAwMDBa\n" +
+            "-----END CERTIFICATE-----"
+        val r = AgentRegistry()
+        r.bind(invite("home", 18102).copy(frpTlsCaPem = ca, frpTlsServerName = "frps.example.test"))
+        val restored = AgentRegistry.fromJson(r.toJson()).get("home")!!
+        assertEquals(ca, restored.frpTlsCaPem)
+        assertEquals("frps.example.test", restored.frpTlsServerName)
+        assertEquals(ca, restored.frpSettings().trustedCaPem)
+        assertEquals("frps.example.test", restored.frpSettings().tlsServerName)
+        // Corrupted CA in the stored vault: keep the Agent but fail closed (no pinning emitted).
+        val broken = AgentRegistry.fromJson(r.toJson().replace("BEGIN CERTIFICATE", "BEGIN GARBAGE")).get("home")!!
+        assertEquals("", broken.frpTlsCaPem)
+        assertEquals("", broken.frpTlsServerName)
+        // Legacy stored JSON without pin keys loads with pinning disabled.
+        val legacy = AgentRegistry()
+        legacy.bind(invite("home", 18102))
+        val legacyRestored = AgentRegistry.fromJson(legacy.toJson()).get("home")!!
+        assertEquals("", legacyRestored.frpTlsCaPem)
+        assertEquals("", legacyRestored.frpTlsServerName)
+        assertFalse(legacy.toJson().contains("BEGIN CERTIFICATE"))
+    }
 }
