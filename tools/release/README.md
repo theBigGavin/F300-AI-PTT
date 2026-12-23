@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 109（goal round 98）：真实 `adb reboot` 中断 OTA 下载后 Range 续传（纯验证，无产品改动，2026-12-23 11:57–12:10）
+
+- 环境：`slow_range_server.py` 18080（无 Range 慢流/有 Range 206 快流），临时 config `updateUrl=http://127.0.0.1:18080/update-manifest.json`（原 47B 备份），目标 `0.4.2-ota-fail`（300,102,651 B，sha `f874ddec…`，minSdk29 非交付）。
+- 过程：12:00:12 无 Range 慢流开始；`.part` 29,163,520 B + meta 74 B（`f874ddec…:300102651`）；**12:00:31 `adb reboot`** → 12:01:24 boot_completed，boot_count 224→225，app 自动恢复 main 1197/asr 1460/tts 1472/frpc 1519、MainActivity t0、LOCKED；重启后 `.part` **56,754,176 B** + meta（关机前短暂继续写入）；12:02:06 manifest 200；12:02:24 下载 → 服务器 `Range=bytes=56754176- -> 206 bytes 56754176-300102650/300102651 (243,348,475 bytes), fast`；续传完成、通过大小/SHA-256 后被安装前校验拒绝（UI「更新下载未完成 / 更新包不是声谈安装包」+「重新检查」）；updates 清空、包保持 38/0.4.1 lastUpdateTime 11:42:15。
+- 清理/最终态：还原 config 47B、清 updates、停服务器 pid 26224、移除 reverse、kill 旧进程重启；boot_count 225、单实例 main 3432/asr 3450/tts 3462/frpc 3486、MainActivity t50、LOCKED、审计 3056B+189B 链、`/health` ok/v1.2.0、LED 绿色、空草稿、时钟 12:04:03；无新增 system_server_crash（最后仍 04:36:27）。
+- 备注：约 11:57–11:58 与 11:19–11:20 两次瞬时 ADB no-devices，设备未重启、uptime 连续、无崩溃记录；重试后继续。证据 `round109-*`；无产品改动，R108 干净克隆 PASS（`60b59af`）仍适用。
+
 ### Round 108（goal round 97）：号码前引导停顿；最终构建 `6afe8ad0…`（2026-12-23 11:35–11:58）
 
 - 诊断（临时 `ProductionPhoneSentenceProbeInstrumentedTest`，已删；探针 APK 已卸）：R107 构建上：`call. one three eight. …` → small.en「…or call **138-0013-8000**」完美；`call:` → 「…call 0013-8000」漏首组；`call,` → 「…call 10013-8000」；原始句（R107）→「13-00-13-8000」。
