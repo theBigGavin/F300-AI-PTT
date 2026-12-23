@@ -3,9 +3,62 @@ package com.f300.aiptt
 import android.content.Context
 import java.util.Locale
 
+private val DIGIT_WORDS: Array<String> = arrayOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+
 /** Splits mixed Chinese/English text so Matcha handles Chinese and Piper handles English. */
 internal object LanguageSegments {
     data class Segment(val text: String, val english: Boolean)
+
+    /**
+     * Expands phone/ID-like digit runs (>=7 digits, or multi-digit with a leading zero) into
+     * spoken English digit groups separated by sentence breaks, e.g.
+     * `13800138000` -> `one three eight. zero zero one three. eight zero zero zero.`
+     *
+     * The breaks matter: the low-quality Piper English voice runs a bare digit sequence together
+     * and ASR only catches the first one or two digits. Periods let [splitEnglish] synthesize each
+     * group as its own short utterance (Round 107 probe: with periods all 11 digits were
+     * transcribed correctly; commas alone were not enough). Short numbers are left untouched so
+     * dates/percentages/quantities keep their normal cardinal reading.
+     */
+    fun expandPhoneNumbers(text: String): String {
+        if (text.none { it in '0'..'9' }) return text
+        val out = StringBuilder(text.length + 48)
+        var index = 0
+        while (index < text.length) {
+            val character = text[index]
+            if (character !in '0'..'9') {
+                out.append(character)
+                index++
+                continue
+            }
+            var end = index + 1
+            while (end < text.length && text[end] in '0'..'9') end++
+            val digits = text.substring(index, end)
+            if (isPhoneLikeDigits(digits)) out.append(spokenDigitGroups(digits)) else out.append(digits)
+            index = end
+        }
+        return out.toString()
+    }
+
+    private fun isPhoneLikeDigits(digits: String): Boolean =
+        digits.length >= 7 || (digits.length > 1 && digits[0] == '0')
+
+    private fun spokenDigitGroups(digits: String): String {
+        val sizes: List<Int> = when (digits.length) {
+            11 -> listOf(3, 4, 4)
+            8 -> listOf(4, 4)
+            7 -> listOf(3, 4)
+            else -> if (digits.length <= 4) listOf(digits.length) else digits.chunked(3).map { it.length }
+        }
+        val groups = ArrayList<String>(sizes.size)
+        var offset = 0
+        for (size in sizes) {
+            val words = digits.substring(offset, offset + size).map { DIGIT_WORDS[it - '0'] }
+            groups.add(words.joinToString(" "))
+            offset += size
+        }
+        return groups.joinToString(". ") + "."
+    }
 
     fun split(text: String): List<Segment> {
         // First isolate runs of printable ASCII. A run is English only when it actually contains
@@ -362,7 +415,6 @@ internal class PiperEnglishTokenizer(
     private companion object {
         /** Lexicon gaps with stable pronunciations (espeak IPA). */
         val OVERRIDES: Map<String, String> = mapOf("or" to "ˈɔːɹ")
-        val DIGIT_WORDS: Array<String> = arrayOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
     }
 }
 

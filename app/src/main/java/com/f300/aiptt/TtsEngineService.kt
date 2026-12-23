@@ -157,7 +157,10 @@ class TtsEngineService : Service() {
     /** Heterogeneous Matcha/Piper workers with ordered bounded prefetch. */
     private fun runOrderedPipeline(request: RequestState, text: String, speed: Float) {
         val items = ArrayList<Utterance>()
-        for (segment in LanguageSegments.split(text)) {
+        // Phone/ID-like digit runs become English digit groups with sentence breaks so each group
+        // is synthesized as a short utterance (Round 107: bare/commas-only runs were unintelligible).
+        val expandedText = LanguageSegments.expandPhoneNumbers(text)
+        for (segment in LanguageSegments.split(expandedText)) {
             if (segment.english) {
                 for (utterance in LanguageSegments.splitEnglish(segment.text, englishMaxChars)) {
                     items.add(Utterance(true, utterance))

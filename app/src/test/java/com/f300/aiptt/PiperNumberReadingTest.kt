@@ -44,4 +44,34 @@ class PiperNumberReadingTest {
         assertEquals(2, tokens.count { it == "," })
         assertTrue(tokens.count { it == " " } >= 10)
     }
+
+    @Test
+    fun phoneNumberExpandsToSpokenGroupsWithSentenceBreaks() {
+        assertEquals(
+            "call one three eight. zero zero one three. eight zero zero zero.",
+            LanguageSegments.expandPhoneNumbers("call 13800138000"),
+        )
+    }
+
+    @Test
+    fun shortNumbersAndAlphanumericLabelsAreUntouched() {
+        assertEquals(
+            "We need 3 or 4 agents online, or call 45 percent; F300.",
+            LanguageSegments.expandPhoneNumbers("We need 3 or 4 agents online, or call 45 percent; F300."),
+        )
+    }
+
+    @Test
+    fun leadingZeroCodeExpandsAndPlainWordsAreUntouched() {
+        assertEquals("code zero zero seven. ok", LanguageSegments.expandPhoneNumbers("code 007 ok"))
+        assertEquals("hello world", LanguageSegments.expandPhoneNumbers("hello world"))
+    }
+
+    @Test
+    fun phoneInsideChineseTextBecomesSpokenEnglishGroups() {
+        assertEquals(
+            "请拨打 one three eight. zero zero one three. eight zero zero zero. 联系",
+            LanguageSegments.expandPhoneNumbers("请拨打 13800138000 联系"),
+        )
+    }
 }

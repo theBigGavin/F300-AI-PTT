@@ -589,6 +589,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 107（goal round 96）：长号码播报二次修复——`expandPhoneNumbers` 逐位+句号分组；最终构建 `58cb11c8…`（2026-12-23 11:05–11:32）
+
+- 诊断（临时 `ProductionNumberProbeInstrumentedTest`，已删；r107 探针 APK 已卸）：生产 TTS 合成 8 条号码诊断 WAV。修复前：纯 `13800138000` → Whisper「You're some balingling, you're some balinglingling.」（2.57s，纯数字走 Matcha）；慢速同样乱读；`one three eight. zero zero one three. eight zero zero zero.`（原始带句号文本）→ 完整「1 3 8 0 0 1 3 8 0 0 0」；逗号文本→「1-38-0013-800」；R106 句内→「…call 1-3-A」。
+- 修复：`LanguageSegments.expandPhoneNumbers()`（≥7 位或前导零多位数字→英文数字词，11 位 3-4-4 / 8 位 4-4 / 7 位 3-4 / 其余 >4 位每 3 位一组，组间 `. `；≤4 位单组）；`TtsEngineService.runOrderedPipeline` 先展开再 `split()`，`splitEnglish` 按句号拆成独立短句；`PiperEnglishTokenizer` 原逐位+逗号回退保留。新增 4 项 JVM 测试（`PiperNumberReadingTest` 共 9 项）。JVM **53 suites / 242 tests / 0 failures**，bridge 22/22，gate 43/43。
+- 最终构建真机复测（kiosk `58cb11c8…`，lastUpdateTime 11:18:36，boot_count 224 未变，dropbox system_server_crash 仍 48 条，ROM 修复模块生效）：纯号码 →「1 3 8 0 0 1 3 8 0 0 0」（4.21s）✅；慢速同样 ✅；整句 →「We need 3 or 4 agents online, or call 13-00-13-8000.」（6.52s，首组漏一个 8，其余全对）；group1/2/3 →「1 3 8」/「0-0-1-3.」/「8000.」。探针结束时 adb 短暂断开（~11:19:56–11:20:04，exit 255），但 boot_count 224、uptime 58min、无 system_server/app 崩溃记录，8 个 WAV 完整，app 自动恢复 main 7603/asr 7621/tts 7627/frpc 7663、MainActivity t72、Kiosk LOCKED。
+- 清理：测试包卸载、`tts-number-probes` 删除、`updates/` 空；审计 3056B+189B 链、config 47B、`/health` ok/v1.2.0、LED 绿色；安装 APK sha `58cb11c8…` 与 dist 一致；模块保留。
+- 最终产物（0.4.1/38）：kiosk `58cb11c80ad9a3543e805df7859d4ac680a4016d5ef15a276a8319615ab46655`（297,268,231 B）；standalone `368834ffee4d91cd4ec3189c12785a6c2d379a1b91c69631bd23f4a1296a4f14`；release `bce5838835cc9d2a7cc7a7c08c3770e84064b2a49a44101585d83a66ef44e95e`；debug `23a4ba22f45cf1299b130fe90e882e3245dde5d418d9f38440abc1d29567930f`（447,745,873 B）；debugTest `756242b0…`（820,243 B）；releaseTest `95a24a98…`（826,819 B）。示例清单重签 canonical `972b5c74ed2157fab8b5bc32b488332fbe5282c6cf12f47e7938e7c6ffedf506`；旧 `4173df21…`/`2fae64a5…` 被取代。证据 `round107-*`；边界：Whisper 筛选非人工听感、仅一个 11 位号码声学验证；新构建 clean clone 见后续补记。
+
 ### Round 106（goal round 95）：生产英文 OOV 实测 + 长号码播报修复；新最终构建 `4173df21…`（2026-12-23 10:30–11:05）
 
 - 探针：临时 `ProductionEnglishProbeInstrumentedTest`（已删；临时测试 APK 仅本地），用生产 `TtsClient`（英文段→Piper）合成 8 条英文 WAV 到 `tts-prod-probes`，本机 Whisper small.en/base.en 转写。
