@@ -726,6 +726,12 @@ class TeSettingsActivity : Activity() {
             result.ok, result.reason, result.head, result.macFromSeq, result.chainedLines, result.macProtectedLines,
         )
         auditSub.setTextColor(if (result.ok) positiveTeal else palette.danger)
+        // Machine-readable anchor for external custody/collection (MDM/adb pull/ticket). Best effort:
+        // an unavailable external directory must never break the Settings screen.
+        runCatching {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            KioskAuditAnchor.writeExport(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME), result, System.currentTimeMillis())
+        }
     }
 
     private fun updateNetworkStatus() {

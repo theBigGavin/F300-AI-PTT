@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class KioskAuditAnchorTest {
     private val head = "f28c1d7df0443e3becd5618829a55b8881087299459361699ff3504aee3b35ba"
@@ -50,5 +52,52 @@ class KioskAuditAnchorTest {
         val bad = KioskAuditAnchor.contentDescription(false, "MAC 校验失败", head, 3L, 4, 2)
         assertTrue(bad.startsWith("Kiosk 审计完整性状态：异常 · MAC 校验失败"))
         assertFalse(bad.contains(head))
+    }
+
+    @Test
+    fun exportJsonCarriesVerifiedAnchorAndNeverExportsAnUnverifiedHead() {
+        val good = AuditChainVerification(true, "", 43, 4, 4L, head, 2, true, 3L)
+        val json = KioskAuditAnchor.exportJson(good, 1798000000000L)
+        assertTrue(json.contains("\"schema\": \"f300-audit-anchor/1\""))
+        assertTrue(json.contains("\"ok\": true"))
+        assertTrue(json.contains("\"totalLines\": 43"))
+        assertTrue(json.contains("\"chainedLines\": 4"))
+        assertTrue(json.contains("\"seq\": 4"))
+        assertTrue(json.contains("\"head\": \"$head\""))
+        assertTrue(json.contains("\"shortHead\": \"f28c1d7d…3b35ba\""))
+        assertTrue(json.contains("\"macProtectedLines\": 2"))
+        assertTrue(json.contains("\"macVerified\": true"))
+        assertTrue(json.contains("\"macFromSeq\": 3"))
+        assertTrue(json.contains("\"exportedAt\": 1798000000000"))
+
+        val bad = AuditChainVerification(false, "MAC 校验失败 \"x\"\n", 43, 4, 4L, head, 2, true, 3L)
+        val badJson = KioskAuditAnchor.exportJson(bad, 1798000000001L)
+        assertTrue(badJson.contains("\"ok\": false"))
+        assertTrue(badJson.contains("\"head\": null"))
+        assertTrue(badJson.contains("\"shortHead\": null"))
+        assertTrue(badJson.contains("\"macFromSeq\": null"))
+        assertFalse("abnormal verification must not export the unverified head", badJson.contains(head))
+        assertTrue(badJson.contains("MAC 校验失败 \\\"x\\\"\\n"))
+    }
+
+    @Test
+    fun writeExportReplacesTheAnchorAndLeavesNoTempFile() {
+        val dir = Files.createTempDirectory("f300-audit-anchor").toFile()
+        try {
+            val file = File(dir, KioskAuditAnchor.EXPORT_FILE_NAME)
+            val first = AuditChainVerification(true, "", 43, 4, 4L, head, 2, true, 3L)
+            assertTrue(KioskAuditAnchor.writeExport(file, first, 111L))
+            assertTrue(file.readText().contains("\"exportedAt\": 111"))
+            assertTrue(file.readText().contains(head))
+            val second = AuditChainVerification(true, "", 44, 5, 5L, "a".repeat(64), 3, true, 3L)
+            assertTrue(KioskAuditAnchor.writeExport(file, second, 222L))
+            val text = file.readText()
+            assertTrue(text.contains("\"exportedAt\": 222"))
+            assertTrue(text.contains("\"head\": \"${"a".repeat(64)}\""))
+            assertFalse(text.contains(head))
+            assertFalse(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME + ".tmp").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
