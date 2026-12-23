@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 111（goal round 100）：审计锚点外部保管/对账工具（纯工具，无产品改动，2026-12-23 12:35–12:45）
+
+- 新增 `tools/release/collect_audit_anchor.ps1`：默认 `adb pull /sdcard/Android/data/com.f300.aiptt/files/audit-anchor.json`（或 `-AnchorFile` 本地文件）；校验 schema `f300-audit-anchor/1`、ok、64-hex head、shortHead 一致性；追加离机 JSONL 台账（默认 `..\.cache\audit-anchor-ledger.jsonl`，可用 `-Ledger` 指定）并比对同 serial 上一条：`FIRST_SEEN/UNCHANGED_OK/ADVANCED_OK` exit 0；`ROLLBACK_SUSPECTED`（seq 变小）、`FORK_SUSPECTED`（同 seq 不同 head）、`VERIFICATION_FAILED`（ok=false）exit 3；无效锚点/台账写失败 exit 4；设备/锚点不可用 exit 2。
+- 实测（输出见 `round111-audit-anchor-collector.log`）：真机 2435319090000740：首次 `FIRST_SEEN` exit 0（seq=4、head `f28c1d7d…3b35ba`、chainedLines=4、macVerified=True）；第二次 `UNCHANGED_OK` exit 0（previousSeq=4/previousHead 相同）。合成（离机文件、test-fork/test-rollback 序列）：分叉 seq=4 不同 head → `FORK_SUSPECTED` exit 3；回滚 seq=3 → `ROLLBACK_SUSPECTED` exit 3；ok=false → `VERIFICATION_FAILED` exit 3；head=z×64 → `ANCHOR_INVALID` exit 4。
+- 工作流：应用打开设置页写锚点（R110）→ 管理员/MDM 定时运行收集脚本 → 离机台账保管 → 异常退出码告警。仍非后台自动推送；需调度与保管；工具信任应用 `ok`，不自行复算 Keystore MAC。
+- 无产品改动；kiosk `52d6cc35…` 未变；R110 干净克隆 PASS（`d5d9e04`）仍适用。证据 `round111-*`。
+
 ### Round 110（goal round 99）：审计锚点 JSON 导出；最终构建 `52d6cc35…`（2026-12-23 12:10–12:32）
 
 - 功能：`KioskAuditAnchor.EXPORT_FILE_NAME='audit-anchor.json'`；`exportJson(result: AuditChainVerification, exportedAt)` 输出 schema `f300-audit-anchor/1`（ok/reason/totalLines/chainedLines/seq/head/shortHead/macProtectedLines/macVerified/macFromSeq/exportedAt；仅 ok=true 导出 head，异常时 head/shortHead/macFromSeq=null；JSON 转义）；`writeExport` temp+rename；`TeSettingsActivity.renderAuditIntegrity()` 在校验后 `runCatching` 写外部文件目录（MDM/adb pull/工单附件采集，无需 root）。新增 2 项 JVM 测试（`KioskAuditAnchorTest` 5 项；总 **53 suites / 245 tests / 0 failures**），bridge 22/22，gate 43/43。
