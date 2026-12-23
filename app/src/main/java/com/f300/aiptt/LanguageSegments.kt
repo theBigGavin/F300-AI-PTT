@@ -294,7 +294,34 @@ internal class PiperEnglishTokenizer(
         if (digits.isNotEmpty()) {
             for (letter in letters) appendWord(letter.toString(), out, depth + 1)
             val value = digits.toLongOrNull()
-            if (value != null) {
+            // Phone numbers, account/ID numbers and leading-zero codes are read digit by digit.
+            // Reading an 11-digit phone number as "thirteen billion ..." was unintelligible on
+            // the low-quality Piper English voice (Round 106 production probe: "call 13800138000"
+            // was transcribed as "call 13-duh-uh..." / "call 13."). Short numbers keep cardinal words.
+            val phoneLike = digits.length >= 7 || (digits.length > 1 && digits[0] == '0')
+            if (phoneLike) {
+                // Group long runs with short comma pauses (3-4-4 for 11-digit mobile numbers,
+                // 4-4 for 8-digit numbers, 3-4 for 7-digit numbers, groups of three otherwise).
+                // Without pauses the low-quality Piper voice runs the digits together and ASR
+                // only reliably catches the first one or two (Round 106).
+                val pauseAfter: Set<Int> = when {
+                    digits.length == 11 -> setOf(3, 7)
+                    digits.length == 8 -> setOf(4)
+                    digits.length == 7 -> setOf(3)
+                    digits.length > 4 -> (3 until digits.length step 3).toSet()
+                    else -> emptySet()
+                }
+                for ((index, digit) in digits.withIndex()) {
+                    appendWord(DIGIT_WORDS[digit - '0'], out, depth + 1)
+                    val position = index + 1
+                    if (position in pauseAfter) {
+                        out.add(",")
+                        out.add(" ")
+                    } else if (position < digits.length) {
+                        out.add(" ")
+                    }
+                }
+            } else if (value != null) {
                 // numberToWords returns a phrase, not one lexicon entry. Split it so each word is
                 // looked up normally; previously the whole phrase fell into the letter-by-letter
                 // fallback ("45" became "ef-oh-ar-tee-why-ef-eye-vee-ee").
@@ -335,6 +362,7 @@ internal class PiperEnglishTokenizer(
     private companion object {
         /** Lexicon gaps with stable pronunciations (espeak IPA). */
         val OVERRIDES: Map<String, String> = mapOf("or" to "ˈɔːɹ")
+        val DIGIT_WORDS: Array<String> = arrayOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
     }
 }
 

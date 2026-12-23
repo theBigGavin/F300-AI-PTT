@@ -1,0 +1,47 @@
+package com.f300.aiptt
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Round 106: long phone/ID-like digit runs are read digit by digit; short numbers keep cardinals. */
+class PiperNumberReadingTest {
+    private val lexicon: Map<String, String> = buildMap {
+        put("zero", "0"); put("one", "1"); put("two", "2"); put("three", "3"); put("four", "4")
+        put("five", "5"); put("six", "6"); put("seven", "7"); put("eight", "8"); put("nine", "9")
+        put("forty", "F"); put("thirteen", "T"); put("hundred", "H")
+        put("hello", "H"); put("call", "C"); put("f", "f")
+    }
+    private val tokenizer = PiperEnglishTokenizer(setOf(" "), lexicon)
+
+    @Test
+    fun phoneNumberIsReadDigitByDigit() {
+        assertEquals("C 1 3 8, 0 0 1 3, 8 0 0 0", tokenizer.tokenize("call 13800138000").joinToString(""))
+    }
+
+    @Test
+    fun shortNumbersKeepCardinalWords() {
+        assertEquals("F 5", tokenizer.tokenize("45").joinToString(""))
+        assertEquals("T", tokenizer.tokenize("13").joinToString(""))
+    }
+
+    @Test
+    fun leadingZeroCodeIsReadDigitByDigit() {
+        assertEquals("0 0 7", tokenizer.tokenize("007").joinToString(""))
+    }
+
+    @Test
+    fun ordinaryWordsAndAlphanumericLabelsStillUseLexicon() {
+        assertEquals("H", tokenizer.tokenize("hello").joinToString(""))
+        assertEquals("f3 H", tokenizer.tokenize("F300").joinToString(""))
+    }
+
+    @Test
+    fun phoneDigitsHaveSeparatorsSoPiperDoesNotMergeThem() {
+        val tokens = tokenizer.tokenize("13800138000")
+        val digitsOnly = tokens.filter { it != " " && it != "," }
+        assertEquals(listOf("1", "3", "8", "0", "0", "1", "3", "8", "0", "0", "0"), digitsOnly)
+        assertEquals(2, tokens.count { it == "," })
+        assertTrue(tokens.count { it == " " } >= 10)
+    }
+}
