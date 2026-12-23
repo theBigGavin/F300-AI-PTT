@@ -589,6 +589,13 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 115（goal round 104）：真实公网 HTTPS + 预置分片续传演练（纯验证，无产品改动，2026-12-23 13:32–13:44）
+
+- 目标：临时签名清单 v39 `0.4.2-https-transport`（canonical `321d81596e0afacec33a8e7a6fd0fd2a01c53910e7309626844ef9f37e7db5b6`）`apkUrl=https://mirrors.aliyun.com/ubuntu/dists/noble/Release`（公开 254,968 B 文本，sha `26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184`，非 APK）。主机 curl：HTTPS 200 / 254,968 B / 0.99s；`-r 0-65535` → 206 / 65,536 B。
+- 设备：临时 config updateUrl 回环（清单服务器 18080 + adb reverse）；预置 `updates/update.apk.part`=前 65,536 B、`.meta`=`26758a13…:254968`（71 B，u0_a92 sdcard_rw）。重启应用 → 13:33:11 清单 GET 200 →「发现新版本 v0.4.2-https-transport」；点下载约 **4.6s** → UI「更新下载未完成 / 更新包不是声谈安装包」+「重新检查」；updates 清空、包保持 38/0.4.1 lastUpdateTime 13:18:28、boot_count 225、无新崩溃。
+- 解读：真实公网 HTTPS（Android 7.1 系统 CA）下载+大小/SHA-256/归档校验通过（65,536 B 分片不可能通过 254,968 B/哈希校验）；Range 续传与 R88 逻辑/主机 206 一致，但阿里云无服务端日志，设备实际 Range 头为推断（若被忽略则从零下载仍可通过；回环 R93/R109 已直接观测 206）。
+- 清理/最终态：恢复原 47B config、清 updates、停清单服务器 pid 23920、移除 reverse、kill 旧进程重启；boot_count 225、main 9208/asr 9226/tts 9235/frpc 9260、MainActivity t70、LOCKED、审计 3056B+189B 链、config 47B、`/health` ok/v1.2.0、LED 绿色、空草稿、时钟 13:34:43；安装 kiosk sha `d191bdbc…` 与 dist 一致；模块保留。证据 `round115-*`；无产品改动，R114 干净克隆 PASS（`b86732d`）仍适用。
+
 ### Round 114（goal round 103）：带分隔符号码整号识别；最终构建 `d191bdbc…`（2026-12-23 13:10–13:36）
 
 - 问题：`138-0013-8000` 被拆成基数部分 → small.en「138-00-138-thou-der」；`400-830-9418` →「400-839-408」。修复：`expandPhoneNumbers` 先 `matchFormattedPhone`（单个 `-`/空格连接的 2–4 组，总 7–12 位，组形白名单：7:3-4/4-3；8:4-4；10:3-3-4/3-4-3/4-3-3；11:3-4-4/3-3-5/4-4-3/3-8/4-7/1-3-3-4；12:4-8/4-4-4），整段逐位分组并沿用 `. ` 引导停顿；`spokenDigitGroups` 补 9/10/12 位；日期 `2026-12-23`（4-2-2）、`2026 12 23`、`3-4`、`1-2` 不匹配。新增 2 项 JVM 测试（`PiperNumberReadingTest` 12 项；JVM **54 suites / 250 tests / 0 failures**），bridge 22/22，gate 43/43。
