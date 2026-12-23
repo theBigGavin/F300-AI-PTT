@@ -239,7 +239,22 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             if (AuditAnchorReporter.isEnabled(reportUrl)) {
                 val json = KioskAuditAnchor.exportJson(result, exportedAt)
                 val reportToken = if (::config.isInitialized) config.auditAnchorToken else ""
-                Thread({ AuditAnchorReporter.post(reportUrl, json, reportToken) }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
+                val appContext = applicationContext
+                Thread({
+                    // A fresh anchor supersedes any older pending one; attempt it now and, if it
+                    // still fails, keep it in the durable outbox and let JobScheduler retry later.
+                    if (AuditAnchorReporter.post(reportUrl, json, reportToken)) {
+                        AuditAnchorOutbox.clear(appContext)
+                        AuditAnchorOutbox.cancelRetry(appContext)
+                    } else {
+                        AuditAnchorOutbox.save(appContext, json)
+                        AuditAnchorOutbox.scheduleRetry(appContext)
+                    }
+                }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
+            } else if (::config.isInitialized && config.loadError == null) {
+                // Reporting explicitly disabled/removed in a valid config: drop any stale pending anchor.
+                AuditAnchorOutbox.clear(applicationContext)
+                AuditAnchorOutbox.cancelRetry(applicationContext)
             }
         }
     }
