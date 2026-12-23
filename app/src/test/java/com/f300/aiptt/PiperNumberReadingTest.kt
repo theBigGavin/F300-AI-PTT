@@ -80,4 +80,35 @@ class PiperNumberReadingTest {
             LanguageSegments.expandPhoneNumbers("请拨打 13800138000 联系"),
         )
     }
+
+    @Test
+    fun formattedPhoneNumbersAreRecognizedAsWholeNumbers() {
+        val expectedMobile = "call. one three eight. zero zero one three. eight zero zero zero."
+        assertEquals(expectedMobile, LanguageSegments.expandPhoneNumbers("call 138-0013-8000"))
+        assertEquals(expectedMobile, LanguageSegments.expandPhoneNumbers("call 138 0013 8000"))
+        assertEquals(
+            "US. four zero zero. eight three zero. nine four one eight.",
+            LanguageSegments.expandPhoneNumbers("US 400-830-9418"),
+        )
+        assertEquals(
+            "landline. zero seven five five. one two three four. five six seven eight.",
+            LanguageSegments.expandPhoneNumbers("landline 0755-12345678"),
+        )
+        assertEquals(
+            "hotline. zero one zero. one two three four. five six seven eight.",
+            LanguageSegments.expandPhoneNumbers("hotline 010-12345678"),
+        )
+        assertEquals(
+            "local. five five five. one two three four.",
+            LanguageSegments.expandPhoneNumbers("local 555-1234"),
+        )
+    }
+
+    @Test
+    fun datesRangesAndShortHyphenatedNumbersAreNotPhoneNumbers() {
+        assertEquals("2026-12-23", LanguageSegments.expandPhoneNumbers("2026-12-23"))
+        assertEquals("2026 12 23", LanguageSegments.expandPhoneNumbers("2026 12 23"))
+        assertEquals("We need 3-4 agents, or 45 percent.", LanguageSegments.expandPhoneNumbers("We need 3-4 agents, or 45 percent."))
+        assertEquals("version 1-2", LanguageSegments.expandPhoneNumbers("version 1-2"))
+    }
 }

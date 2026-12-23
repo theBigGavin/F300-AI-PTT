@@ -31,22 +31,19 @@ internal object LanguageSegments {
                 index++
                 continue
             }
+            // Grouped phone formats ("138-0013-8000", "138 0013 8000", "400-830-9418",
+            // "0755-12345678") must be handled as one phone number before single digit runs.
+            val grouped = matchFormattedPhone(text, index)
+            if (grouped != null) {
+                appendPhoneGroups(out, grouped.second)
+                index = grouped.first
+                continue
+            }
             var end = index + 1
             while (end < text.length && text[end] in '0'..'9') end++
             val digits = text.substring(index, end)
             if (isPhoneLikeDigits(digits)) {
-                // A phone number directly after a word ("call 138...") was only fully recognized
-                // when the first group started a new utterance too (Round 108: "call. one three
-                // eight. ..." -> "…or call 138-0013-8000"; without the break small.en dropped an 8).
-                // Put a sentence break after the preceding ASCII word/letter, keeping the pause.
-                var trimmed = out.length
-                while (trimmed > 0 && out[trimmed - 1] == ' ') trimmed--
-                val previous = if (trimmed > 0) out[trimmed - 1] else null
-                if (previous != null && (previous in 'a'..'z' || previous in 'A'..'Z' || previous in '0'..'9')) {
-                    out.setLength(trimmed)
-                    out.append(". ")
-                }
-                out.append(spokenDigitGroups(digits))
+                appendPhoneGroups(out, digits)
             } else {
                 out.append(digits)
             }
@@ -55,14 +52,66 @@ internal object LanguageSegments {
         return out.toString()
     }
 
+    /**
+     * Matches a phone-like sequence of 2–4 digit groups joined by a single hyphen or space, e.g.
+     * 138-0013-8000, 138 0013 8000, 400-830-9418, 0755-12345678, 555-1234. Returns (endIndex, allDigits)
+     * or null. Date/range shapes such as 2026-12-23 (4-2-2) and 3-4 are deliberately not matched.
+     */
+    private fun matchFormattedPhone(text: String, start: Int): Pair<Int, String>? {
+        val sizes = ArrayList<Int>()
+        val digits = StringBuilder()
+        var cursor = start
+        while (true) {
+            var end = cursor
+            while (end < text.length && text[end] in '0'..'9') end++
+            if (end == cursor) break
+            sizes.add(end - cursor)
+            digits.append(text, cursor, end)
+            cursor = end
+            if (sizes.size >= 4 || cursor + 1 >= text.length) break
+            val separator = text[cursor]
+            if ((separator != '-' && separator != ' ') || text[cursor + 1] !in '0'..'9') break
+            cursor += 1
+        }
+        if (sizes.size < 2) return null
+        val shapeAllowed = when (digits.length) {
+            7 -> sizes == listOf(3, 4) || sizes == listOf(4, 3)
+            8 -> sizes == listOf(4, 4)
+            10 -> sizes == listOf(3, 3, 4) || sizes == listOf(3, 4, 3) || sizes == listOf(4, 3, 3)
+            11 -> sizes == listOf(3, 4, 4) || sizes == listOf(3, 3, 5) || sizes == listOf(4, 4, 3) ||
+                sizes == listOf(3, 8) || sizes == listOf(4, 7) || sizes == listOf(1, 3, 3, 4)
+            12 -> sizes == listOf(4, 8) || sizes == listOf(4, 4, 4)
+            else -> false
+        }
+        return if (shapeAllowed) cursor to digits.toString() else null
+    }
+
+    private fun appendPhoneGroups(out: StringBuilder, digits: String) {
+        // A phone number directly after a word ("call 138...") was only fully recognized
+        // when the first group started a new utterance too (Round 108: "call. one three
+        // eight. ..." -> "…or call 138-0013-8000"; without the break small.en dropped an 8).
+        // Put a sentence break after the preceding ASCII word/letter, keeping the pause.
+        var trimmed = out.length
+        while (trimmed > 0 && out[trimmed - 1] == ' ') trimmed--
+        val previous = if (trimmed > 0) out[trimmed - 1] else null
+        if (previous != null && (previous in 'a'..'z' || previous in 'A'..'Z' || previous in '0'..'9')) {
+            out.setLength(trimmed)
+            out.append(". ")
+        }
+        out.append(spokenDigitGroups(digits))
+    }
+
     private fun isPhoneLikeDigits(digits: String): Boolean =
         digits.length >= 7 || (digits.length > 1 && digits[0] == '0')
 
     private fun spokenDigitGroups(digits: String): String {
         val sizes: List<Int> = when (digits.length) {
             11 -> listOf(3, 4, 4)
+            10 -> listOf(3, 3, 4)
+            12 -> listOf(4, 4, 4)
             8 -> listOf(4, 4)
             7 -> listOf(3, 4)
+            9 -> listOf(3, 3, 3)
             else -> if (digits.length <= 4) listOf(digits.length) else digits.chunked(3).map { it.length }
         }
         val groups = ArrayList<String>(sizes.size)
