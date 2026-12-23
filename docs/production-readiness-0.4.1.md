@@ -95,3 +95,5 @@
 - 主机侧成果与证据见 `docs/incident-2026-12-23-instrumentation-crash.md`、`round100-*`、`round102-*`、`round103-device-blocked.json`。
 
 - **R106 干净克隆**：HEAD `1efbe74`（mainDirty=False）BUILD SUCCESSFUL 7m12s、bridge 22/22、gate 43/43、compared=6；首次仅 debug/debugTest/releaseTest 因主树增量输出残留临时探针类不一致（production 3 项一致），删除探针源并强制 `:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks` 后重建 dist，六项与克隆全部一致（kiosk `4173df21…`、release `4990a186…`、standalone `af1a060e…`、debug `32541f9b…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
+
+- **R107 干净克隆**：HEAD `126a02f`（mainDirty=False）**首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 5m17s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 347s；六项 APK 逐字节一致（kiosk `58cb11c8…`、standalone `368834ff…`、release `bce58388…`、debug `23a4ba22…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。

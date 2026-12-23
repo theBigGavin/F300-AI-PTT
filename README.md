@@ -190,3 +190,5 @@ Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统�
 0.4.1 的 `release`/`kiosk`/`standalone` 已使用项目 release 证书签名且不可调试；debug 构建仅用于真机调试/仪器测试，不是发布包。生产签名密钥、`keystore.properties`、JDK、Android SDK、Gradle 缓存与构建输出不在源码仓库中。模型再分发权限未由本项目独立担保；公开或商业分发前，请自行审查上游模型与数据集条款。**生产就绪度仍未闭环**：DSH 单轮/超时错配、Agent 侧 frpc/二维码签发、二维码长期凭据与 TLS 证书校验、DSH 桥认证、长文 180 s 超时、filler/pacing、UI 对比度/触控/无障碍、全应用长稳/能效与目标 F300 整机验证等仍待完成；详见 `verification/audit-2026-12-21/PRODUCTION-READINESS.md`（审计目录被 gitignore，仅本地保留）。
 
 - **R106 干净克隆**：HEAD `1efbe74`（mainDirty=False）克隆构建 BUILD SUCCESSFUL 7m12s、bridge 22/22、gate 43/43；删除临时探针源并强制重打包后主树与克隆六项 APK 全部一致（kiosk `4173df21…`、release `4990a186…`、standalone `af1a060e…`、debug `32541f9b…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
+
+- **R107 干净克隆**：HEAD `126a02f`（mainDirty=False）首次即 **CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 5m17s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 347s；kiosk `58cb11c8…` 等六项 APK 逐字节一致。
