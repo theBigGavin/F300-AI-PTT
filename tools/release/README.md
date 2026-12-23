@@ -593,7 +593,7 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 
 - 功能：`MainActivity.onResume()` 调 `exportAuditAnchor()`：`KioskAuditLog.verify(filesDir log/chain, AndroidKeyStoreAuditSigner, requireMac=hasKey())` 后 `runCatching` 写 `audit-anchor.json`（外部目录）；设置页 `renderAuditIntegrity` 仍即时导出。JVM 53 suites / 245 tests，bridge 22/22，gate 43/43。
 - 真机（kiosk `8085c566…`，lastUpdateTime 12:34:41，boot_count 225 未变）：安装前 exportedAt=1797999355196；安装新包后应用自动启动（main 4354/asr 4375/tts 4388/frpc 4408、MainActivity t56、LOCKED），**未打开设置页**，锚点 exportedAt 自动更新为 **1798000483587**，ok=true、seq=4、head `f28c1d7d…3b35ba`、totalLines 43、chainedLines 4、macVerified true、macFromSeq 3；审计 3056B+189B 链 mtime 21:20、config 47B 未动；无新 system_server_crash（最后 04:36:27）；`/health` ok/v1.2.0、LED 绿色、空草稿。收集器再跑 `UNCHANGED_OK` exit=0（exportedAt=1798000483587）。
-- 最终产物（0.4.1/38）：kiosk `8085c5665771e1b2f6e87f0ce73f7eedce000bb5b541db06a495352f37135482`（297,268,231 B）；standalone `75a96e67834d360c0cd082938fde019e16939402bd2a3cffb313d388a846e3ee`；release `d0c2f0542636f70d72f4ae91c5fe58fe6c8abc1ae1d589ae8810a9a09a533838`；debug `97723dfbde7b3b3aa7a8e45f4815ac2d206c337a3b8f0930fc741cbaaca4c547`；debugTest `756242b0…`；releaseTest `95a24a98…`。示例清单重签 canonical `0b5f773a4b31fb2796efb597d04d4478956cc8741b12f33d4d91be188c919a9d`；旧 `52d6cc35…` 被取代。证据 `round112-*`；边界：非后台定时/远程 HTTPS 推送，需 MDM 定期拉取保管；新构建 clean clone 见补记。
+- 最终产物（0.4.1/38）：kiosk `8085c5665771e1b2f6e87f0ce73f7eedce000bb5b541db06a495352f37135482`（297,268,231 B）；standalone `75a96e67834d360c0cd082938fde019e16939402bd2a3cffb313d388a846e3ee`；release `d0c2f0542636f70d72f4ae91c5fe58fe6c8abc1ae1d589ae8810a9a09a533838`；debug `b8eaa89ebb84d648e12ed7a7d5dcc72229402084e948844487eee075400c53a5`；debugTest `756242b0…`；releaseTest `95a24a98…`。示例清单重签 canonical `0b5f773a4b31fb2796efb597d04d4478956cc8741b12f33d4d91be188c919a9d`；旧 `52d6cc35…` 被取代。证据 `round112-*`；边界：非后台定时/远程 HTTPS 推送，需 MDM 定期拉取保管；新构建 clean clone 见补记。
 
 ### Round 111（goal round 100）：审计锚点外部保管/对账工具（纯工具，无产品改动，2026-12-23 12:35–12:45）
 
@@ -678,3 +678,5 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - **R108 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `60b59af`（mainDirty=False）首次比较即 **PASS 6/6**：BUILD SUCCESSFUL 5m33s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 363.5s；六项 APK 与 dist 逐字节一致。
 
 - **R110 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `d5d9e04`（mainDirty=False）克隆构建 5m1s、bridge 22/22、gate 43/43、compared=6、elapsed 334.1s；仅 debug APK 主树增量输出 `ff5475aa…` 与克隆 `45f9fe3b…` 不一致，其余 5 项一致；`:app:packageDebug --rerun-tasks`（39 tasks，51s）+ `build_release` 后 dist 六项与克隆全部一致。
+
+- **R112 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `bcd90af`（mainDirty=False）克隆构建 5m9s、bridge 22/22、gate 43/43、compared=6、elapsed 337.7s；仅 debug APK 主树增量输出 `97723dfb…` 与克隆 `b8eaa89e…` 不一致，其余 5 项一致；`:app:packageDebug --rerun-tasks`（39 tasks，58s）+ `build_release` 后 dist 六项与克隆全部一致。

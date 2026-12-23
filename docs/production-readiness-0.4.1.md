@@ -111,3 +111,5 @@
 - **R108 干净克隆**：HEAD `60b59af`（mainDirty=False）**首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 5m33s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 363.5s；六项 APK 逐字节一致（kiosk `6afe8ad0…`、standalone `c99bde43…`、release `aa50dcff…`、debug `a0ed7eae…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 
 - **R110 干净克隆**：HEAD `d5d9e04`（mainDirty=False）BUILD SUCCESSFUL 5m1s、bridge 22/22、gate 43/43、compared=6、elapsed 334.1s；克隆输出 kiosk `52d6cc35…`、release `023bcb7b…`、standalone `c78fc1c5…`、debug `45f9fe3b…`、debugTest `756242b0…`、releaseTest `95a24a98…`；首次仅 debug APK 因主树增量输出不一致（`ff5475aa…`），`:app:packageDebug --rerun-tasks`（39 tasks）+ 重建 dist 后六项与克隆全部一致。
+
+- **R112 干净克隆**：HEAD `bcd90af`（mainDirty=False）BUILD SUCCESSFUL 5m9s、bridge 22/22、gate 43/43、compared=6、elapsed 337.7s；克隆输出 kiosk `8085c566…`、release `d0c2f054…`、standalone `75a96e67…`、debug `b8eaa89e…`、debugTest `756242b0…`、releaseTest `95a24a98…`；首次仅 debug APK 因主树增量输出不一致，`:app:packageDebug --rerun-tasks` + 重建 dist 后六项与克隆全部一致。
