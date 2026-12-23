@@ -119,3 +119,5 @@
 - **R112 干净克隆**：HEAD `bcd90af`（mainDirty=False）BUILD SUCCESSFUL 5m9s、bridge 22/22、gate 43/43、compared=6、elapsed 337.7s；克隆输出 kiosk `8085c566…`、release `d0c2f054…`、standalone `75a96e67…`、debug `b8eaa89e…`、debugTest `756242b0…`、releaseTest `95a24a98…`；首次仅 debug APK 因主树增量输出不一致，`:app:packageDebug --rerun-tasks` + 重建 dist 后六项与克隆全部一致。
 
 - **R113 干净克隆**：HEAD `b6dba61`（mainDirty=False）BUILD SUCCESSFUL 4m55s、bridge 22/22、gate 43/43、compared=6、elapsed 333.9s；克隆输出 kiosk `a0f97358…`、release `bc387045…`、standalone `73f245cd…`、debug `91b195d5…`、debugTest `2a3cf1fa…`、releaseTest `42414886…`；production 3 项首次一致，debug/test 经 `--rerun-tasks` 归一后六项与克隆全部一致。
+
+- **R114 干净克隆**：HEAD `b86732d`（mainDirty=False）**首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m53s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 318.7s；六项 APK 逐字节一致（kiosk `d191bdbc…`、standalone `2adf9d60…`、release `65b4d3fa…`、debug `5ad323a6…`、debugTest `2a3cf1fa…`、releaseTest `42414886…`）。

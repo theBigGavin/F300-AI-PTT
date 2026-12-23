@@ -207,3 +207,5 @@ Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统�
 - **R112 干净克隆**：HEAD `bcd90af`（mainDirty=False）克隆构建 5m9s、bridge 22/22、gate 43/43、compared=6；仅 debug APK 增量输出不一致，`:app:packageDebug --rerun-tasks` 归一后六项与克隆全部一致（kiosk `8085c566…`、debug `b8eaa89e…`、debugTest `756242b0…`、releaseTest `95a24a98…` 等）。
 
 - **R113 干净克隆**：HEAD `b6dba61`（mainDirty=False）克隆构建 4m55s、bridge 22/22、gate 43/43、compared=6；production 3 项一致；debug/debugTest/releaseTest 增量输出经 `--rerun-tasks` 归一后六项与克隆全部一致（kiosk `a0f97358…`、debug `91b195d5…`、debugTest `2a3cf1fa…`、releaseTest `42414886…` 等）。
+
+- **R114 干净克隆**：HEAD `b86732d`（mainDirty=False）首次即 **CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m53s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 318.7s；kiosk `d191bdbc…` 等六项 APK 逐字节一致。

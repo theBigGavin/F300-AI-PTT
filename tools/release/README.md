@@ -696,3 +696,5 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - **R112 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `bcd90af`（mainDirty=False）克隆构建 5m9s、bridge 22/22、gate 43/43、compared=6、elapsed 337.7s；仅 debug APK 主树增量输出 `97723dfb…` 与克隆 `b8eaa89e…` 不一致，其余 5 项一致；`:app:packageDebug --rerun-tasks`（39 tasks，58s）+ `build_release` 后 dist 六项与克隆全部一致。
 
 - **R113 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `b6dba61`（mainDirty=False）克隆构建 4m55s、bridge 22/22、gate 43/43、compared=6、elapsed 333.9s；production 3 项一致；debug/debugTest/releaseTest 增量输出与克隆不一致，`:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m26s）+ `build_release` 后六项与克隆全部一致。
+
+- **R114 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `b86732d`（mainDirty=False）首次比较即 **PASS 6/6**：BUILD SUCCESSFUL 4m53s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 318.7s；六项 APK 与 dist 逐字节一致。
