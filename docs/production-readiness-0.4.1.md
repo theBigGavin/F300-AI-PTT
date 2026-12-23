@@ -53,7 +53,7 @@
 | **P1** | 审计外部锚定/上报（R112 旧行） | **R112 自动刷新锚点**：`MainActivity.onResume` 校验后自动写 `audit-anchor.json`（无需打开设置页）；真机安装/启动后 exportedAt 1797999355196→1798000483587、seq=4/head 不变、审计链/config 未动；收集器 `UNCHANGED_OK`。**仍非后台定时/远程 HTTPS 推送**；需 MDM/管理员定期运行 `collect_audit_anchor.ps1` 并保管离机台账；异常路径未真机演练。 | 配置 MDM/计划任务定期采集告警；可选后台定时 HTTPS 上报；真实回滚场景演练 |
 | **P1** | 审计外部锚定/上报（R111 旧行） | **R111 外部保管/对账工具**：`tools/release/collect_audit_anchor.ps1` 拉取锚点→校验→追加离机 JSONL 台账并检测 `ROLLBACK_SUSPECTED`（seq 倒退）/`FORK_SUSPECTED`（同 seq 不同 head）/`VERIFICATION_FAILED`（exit 3）、无效锚点（exit 4）。真机两次采集 `FIRST_SEEN`→`UNCHANGED_OK`（seq 4/head `f28c1d7d…3b35ba`）；合成回滚/分叉/异常/无效均按预期 exit 3/3/3/4。仍非后台自动推送；需管理员/MDM 定时执行并保管台账；工具信任应用 `ok` 标志，不自行复算 MAC。 | 配置 MDM/计划任务定期采集与告警；可选后台定时导出/HTTPS 上报；演练真实回滚场景 |
 | **P1** | 审计外部锚定/上报（R110 旧行） | **R110 锚点导出**：打开设置页校验后自动写 `/sdcard/Android/data/com.f300.aiptt/files/audit-anchor.json`（schema f300-audit-anchor/1，含 ok/reason/seq/完整 head/shortHead/MAC 计数/exportedAt；异常时 head=null；temp+rename）；真机 400 B 实测 head `f28c1d7d…3b35ba`、totalLines 43、chainedLines 4、macVerified true、macFromSeq 3；审计链/config 未动。**仍非后台/远程自动上报**；需管理端/MDM 定期取走保管并与工单/OTA 对账；外部文件与日志同机，防回滚依赖外部保管。 | 管理端/MDM 定期采集与对账；可选后台定时导出/HTTPS 上报；对账流程演练 |
-| **P1** | 设备可用性/恢复（R100 事故） | **OPEN**：Round 100 第二次 app instrumentation 触发 ROM InstrumentationWatcher/system_server 崩溃，设备自 04:36:27 起 ADB/USB 失联，至 04:48+ 未恢复；最终 app/审计状态未核验；测试包 `com.f300.aiptt.test` 与测试 WAV 残留。已写事件记录 `docs/incident-2026-12-23-instrumentation-crash.md` 与恢复脚本 `tools/release/recover_after_instrumentation.ps1`（无设备时 exit 2 已验证）；README/tools README 已加禁止 instrumentation 警告。 | 物理断电/重新插拔 → 运行恢复脚本 -Apply 清理并核验 0.4.1/38 `2fae64a5…`、Kiosk、审计/配置/health/LED；回填最终状态；后续禁止在该设备跑 app instrumentation |
+| **P1** | 设备可用性/恢复（R100 事故） | **已关闭（R105 解决）**：R100 第二次 app instrumentation 触发 ROM InstrumentationWatcher/system_server 崩溃（04:36:27）；R105 方案 C ROM 修复模块（Magisk `f300_services_instrumentation_fix`，修补 `services.odex` 内嵌 dex 的 InstrumentationWatcher NPE）真机验证通过（`TtsQualityInstrumentedTest` OK 57.774s、boot_count 224 未变、无新增 system_server_crash）；设备恢复在线并清理测试包/WAV；事故记录 `docs/incident-2026-12-23-instrumentation-crash.md` 标 RESOLVED；R106 起多轮真机/重启/干净克隆正常。 | 保持模块；重大升级后复验；重刷 system 后按 `docs/rom-instrumentation-fix-plan.md` 重装模块；避免高频 instrumentation |
 | **P1** | 真人语音与 TTS 听感 | **R114 带分隔符号码**：`matchFormattedPhone` 整号识别 `-`/空格分组号码（7–12 位白名单；日期/范围不匹配）；真机 small.en：`138-0013-8000` →「138-0013-8000」✅（修复前「138-00-138-thou-der」）、`400-830-9418` →「400-830-9418.」✅（修复前「400-839-408」）、space/landline 正常；日期/尾段 ASR 修复前后均不稳（展开未改，音频时长相近），需人工听感确认；`+86`/括号格式暂不支持。JVM 54/250。 | 人工听感确认日期/长号码；支持国家码/括号格式（如需要）；更大模型复测 |
 | **P1** | 真人语音与 TTS 听感（R113 旧行） | **R108 号码前引导停顿**：`expandPhoneNumbers` 在 ASCII 字母/数字后的号码前补 `. `；原始句「We need 3 or 4 agents online, or call 13800138000.」→ small.en「…or call 138-001-38000.」（首组 138 正确；第二组漏一个 3；R107 为 13-00-13-8000）；带句号 `call. one three eight…` → 完整「138-0013-8000」；中文夹号码时 small.en 可识别数字 13800138000，中文部分 tiny 仅部分识别（混合语言 ASR 限制）。JVM 53/243。仍需人工听感/更大模型确认；仅一个号码模式声学验证。 | 人工听感确认整句与混合句；更大模型复测；其他号码模式声学抽检 |
 | **P1** | 真人语音与 TTS 听感（R107 旧行） | **R107 长号码二次修复**：新增 `expandPhoneNumbers` 将 ≥7 位/前导零数字展开为英文逐位词组并用句号分组（3-4-4 等），先展开再分段；纯号码 `13800138000` 经生产 TTS→Whisper small.en **完整「1 3 8 0 0 1 3 8 0 0 0」**（修复前「balingling」）；整句「…call 13800138000.」→「…call 13-00-13-8000.」（仅首组漏一个 8）；JVM 53/242。仍需人工听感确认整句/其他号码模式；仅小模型筛选。 | 人工听感确认；更大模型复测；其他号码长度/中文夹杂号码的声学抽检 |
@@ -66,6 +66,19 @@
 | **P2** | 其他 | Kiosk 4 位 PIN 熵有限、无应用内改 PIN UI、无递增惩罚；内置 frpc 监督整进程被杀；TTS filler 对比；扫码确认三态/超时；旧 VoiceUi 等 | 按产品优先级排期 |
 | **P3** | 文档/证据本地化 | `verification/audit-2026-12-21/` 被 gitignore（仅本地）；干净克隆复用本机 `.toolchain`/密钥/Gradle 缓存，非托管 CI | 发布时归档证据包；逐步把关键证据/脚本纳入可复现流水线 |
 
+## 4.1 产品化缺口（对外销售前，R122 评估）
+
+> 触发：R122 用户误删主机 `C:\workspace\software\frp` 导致 F300 隧道对端离线。恢复后发现这不是单次误操作，而是「Agent 侧 frpc 靠用户手工安装/启动/保活」的产品化缺口；也说明对外销售前需要默认托管中继服务与 Agent 侧零安装分发。
+
+| 缺口 | 现状与证据 | 对外销售前的最低要求 |
+|---|---|---|
+| Agent 侧 frpc 分发与守护 | DSH 插件/桥接本体只监听 `127.0.0.1:11435`；主机侧 `frpc.exe` 需用户自行下载、放置、启动、保活（本次误删即导致 0 在线）。Microsoft Defender 将官方 `frp_0.72.1_windows_amd64.zip` 判为威胁（本机 2026-12-23 17:26:09 threatId 2147939874；12-17 还检测过 Downloads 下 frpc.exe threatId 335323），直接随包分发会被误报/隔离。R122 已加 `tools/agent-pairing/agent_frpc_manager.ps1`（固定 SHA-256/大小/版本校验、Install/Start/Stop/Restart/Status、可选登录自启 .cmd 生成）作为第一步，但仍是脚本而非签名安装包。 | 正式签名安装包/服务（自动更新、崩溃自启、防火墙规则）；向 Microsoft 提交误报申诉或改用自研隧道 SDK；把 frpc 安装纳入配对流程，用户无需手工放置二进制 |
+| 默认 frps 托管服务/租户/计费 | 当前为自建 frps（单一入口）+ 静态 token；邀请手工携带 `frpsAddr/frpsPort/frpsToken`；无默认服务、无租户隔离、无限流/SLA/订阅计费。 | 多地域托管中继（受控 CA/SAN 证书接 R121 固定、按设备/Agent 短期凭证、租户隔离、限流、监控、SLA）；扫码即用的默认配对；硬件含首年服务 + 按设备/年续订；保留自带 frps/私有化部署给大客户 |
+| 信任与合规 | 中继承载 F300 与用户 PC Agent 之间的业务文本；语音识别/TTS 在端侧。运营方中继意味着信任转移。 | 明确 E2E 加密边界与是否落盘、数据出境/个保法评估；提供审计与数据保留策略；敏感客户走自带 frps/私有化 |
+| 其他商业化门槛 | 模型许可未通过（Piper lessac 等）；Windows 二进制/更新通道签名；托管控制面（OTA/审计锚点收集）与定价模型未定义。 | 法务复核或替换英文声音；代码签名证书与更新签名/回滚；云控制面与计费系统设计 |
+
+**建议路线**：近期把 Agent 侧 frpc 安装/自启纳入配对流程（`agent_frpc_manager.ps1` 可直接作为安装器内核）；中期上线默认 frps 托管 + 设备激活/订阅/配额 + 扫码即用配对，同时保留自带 frps；长期评估自研/内置隧道 SDK，降低对 frp 二进制的依赖与 AV 误报风险。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -76,6 +89,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 112–113（R122）：Agent 侧 frpc 管理器 + 产品化缺口评估（误删主机 frpc 后从回收站恢复并重启代理；新增 `agent_frpc_manager.ps1`：固定哈希安装/分离启动/Stop/Restart/Status/可选自启 .cmd；篡改/假二进制拒绝、沙箱与生产实例验证、隧道 200/UI 在线；**Defender 将官方 frp 0.72.1 Windows zip 判为威胁**；production-readiness 新增 §4.1 产品化缺口，R100 行更新为 R105 已关闭）；纯主机工具/文档，无 APK 改动；最终构建仍 `b3972946…`、R121 干净克隆 PASS（`2ccc6d4`）适用。
 - Round 110–111（R121）：FRP 隧道可选 TLS 证书固定（`frpTlsCa`/`frpTlsServerName` 配对 URI + Agent 侧 frpc 配置；F300 校验/持久化/`trustedCaFile`+`serverName`/私有 CA 文件；旧配对不变；JVM 55/260、Python 4 项；真机 frpc 0.72.1 `verify` 接受 pinned 配置、假 TLS frps 矩阵：pinned-ok 握手成功+登录前导、badca/badname 被 x509 拒绝、legacy 仍握手（风险证实）；新最终 kiosk `b3972946…` 297,268,291 B 已装设备；示例清单重签 canonical `eaba72b2…867195`；旧 `bb1d6c23…` 被取代；新构建干净克隆待跑）。
 - Round 109（R120）：审计锚点定时巡检/告警脚本（`audit_anchor_watch.ps1`；真机 3 周期 FIRST_SEEN→UNCHANGED_OK×2 无告警 exit 0；合成 fork/rollback/ok=false exit 3 各 1 条告警、fork 后健康仍 exit 3、不可用 2 周期 exit 2 无告警；未注册计划任务；纯工具无产品改动；干净克隆沿用 R119 `1ea465b0` PASS）。
 - Round 108（R119）：审计锚点持久待发 + JobScheduler 指数退避补发（`AuditAnchorOutbox` + `AuditAnchorRetryJobService`；真机待发 400 B + PERSISTED 任务，启动服务器后 10.4s/20.5s/40.4s 三次退避、第 4 次成功送达同一 exportedAt 锚点并清空待发；JVM 55/255；gate 43/43；新最终 kiosk `bb1d6c23…` 297,268,291 B 已装设备；示例清单重签 canonical `2b6c95bb…3da83da`；旧 `db2c592b…` 被取代；新构建干净克隆待跑）。

@@ -61,3 +61,25 @@ Agent 主机 frpc  [[proxies]] type=stcp name=f300-dsh-01  ──TLS──▶ �
 生成器会：把两项写入配对 URI（仅配置时追加，旧 URI 不变）；在 `--agent-frpc-out` 同目录写出 `frps-ca.pem`（0600），并在 Agent 侧 frpc 配置中加入 `transport.tls.trustedCaFile` 与 `transport.tls.serverName`；F300 扫码后在应用私有目录写 `no_backup/frp/frps-ca.pem`，其内置 frpc 使用同一 CA 与 serverName 校验服务器证书（错误 CA 或主机名不匹配会拒绝连接）。解绑/停止隧道时 CA 文件一并删除。未配置时行为与旧版完全一致。
 
 自测：`python -m unittest discover -s tools/agent-pairing -p "test_issue_invite.py"`（4 项）。
+
+## Agent 侧 frpc 安装/守护管理器（Windows 主机，R122）
+
+F300 端已内置并自愈 `frpc-arm`；主机侧代理可用 `agent_frpc_manager.ps1` 管理（固定 frpc 0.72.1 windows_amd64 的 SHA-256/大小/版本，拒绝被篡改或伪造的二进制）：
+
+```powershell
+# 1) 安装/校验二进制（来源可以是官方 zip 或已解压的 frpc.exe；默认目标 C:\workspace\software\frp\frpc.exe）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Install -SourcePath C:\path\to\frpc.exe
+# 2) 启动并等待登录 frps + 代理上线（日志/状态写到 ..\.cache\frp）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Start
+# 3) 查看状态 / 重启 / 停止
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Status
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Restart
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Stop
+# 4) 可选：生成/移除每用户登录自启 .cmd（仅显式调用；脚本不会自行注册计划任务/服务）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action InstallAutoStart
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action RemoveAutoStart
+```
+
+默认配置为 `..\.cache\frp\frpc-agent-dsh.toml`（由 `issue_invite.py` 生成的 Agent 侧 proxy 配置）；可用 `-FrpcPath/-ConfigPath/-LogDir/-StartupDir` 覆盖。退出码：0 正常/健康；1 Status 未运行；2 用法/配置/来源错误；3 二进制或压缩包校验失败。
+
+注意：Microsoft Defender 会把官方 frp 0.72.1 Windows zip 报为威胁（误报），正式分发需代码签名/白名单或改用自研隧道 SDK；详见 `docs/production-readiness-0.4.1.md` §4.1 产品化缺口。

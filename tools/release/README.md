@@ -589,6 +589,14 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 清理/最终态：还原 config 47B、清 updates 缓存 0、停服务器 pid 25088、移除 reverse、删临时密钥/文件；kill 全部旧进程（12609/12678 等）后单实例 main 13343+asr 13361+tts 13373+frpc 13404、resumed t216、LOCKED、`/health` ok/v1.2.0、LED pid357 绿色待机、审计 3056B+189B 链未动、config 原样、回复卡+REPLAY+空草稿、boot 221、auto_time=1、时钟 02:15:30；拉回 kiosk SHA-256 `2fae64a5…` 与 dist 一致。
 - 边界：真实 FAILED（status 7）已演练；PENDING/90s 超时/commit 前失败/断电/回滚仍未演练（PENDING/SUCCEEDED 仅 JVM 测试）；原始详情按 180 字符截断；未重跑声学 PTT。**干净克隆 HEAD `542b1f1`（mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43、compared=6 mismatches=0、elapsed 312.9s、exit 0；六项最终 APK 逐字节一致；克隆内 JVM 52/233 通过。证据 `round91-*`。
 
+### Round 122（goal round 113）：Agent 侧 frpc 管理器 + 产品化缺口评估（纯主机工具/文档，无 APK 改动，2026-12-23 17:20–18:10）
+
+- 事件与恢复：用户误删主机 `C:\workspace\software\frp`（含 Agent 侧 frpc.exe）→ F300 内置 frpc 完好但 UI「0 在线」。从回收站恢复 `frpc.exe`（17,434,624 B，`-v` 0.72.1，SHA-256 `2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c57094583`）到 `C:\workspace\software\frp\frpc.exe`，以 `.cache\frp\frpc-agent-dsh.toml` 重启主机代理（`f300-dsh-local` → 127.0.0.1:11435），日志 login/proxy success，隧道 `/health` HTTP 200，UI「1 个已绑定 Agent · 1 个在线 / 在线 · 隧道与 DSH 桥健康」。
+- 新工具 `tools/agent-pairing/agent_frpc_manager.ps1`：`Status/Install/Start/Stop/Restart/InstallAutoStart/RemoveAutoStart/Help`。`Install` 校验 exe/zip 固定哈希（exe `2963409d…` 17,434,624 B / 官方 zip `a84999c4…`，来源 upstream `frp_sha256_checksums.txt`）、大小与 `-v` 版本后才复制；`Start` 拒绝未验证二进制，经 WMI `Win32_Process.Create` + `cmd` 重定向分离启动（避免后台 frpc 继承调用方管道导致 PowerShell 管道挂起），等待 `login to server success` + `start proxy success` 后写 `.cache\frp\agent-frpc-state.json`；`Stop` 仅停受管实例；`InstallAutoStart` 仅在显式调用时写每用户 Startup 文件夹 `.cmd`（本脚本不注册计划任务/服务）。
+- 测试：Status 对原手工实例（pid 26576）exit 0；篡改 exe（同大小翻末字节 sha `985945ff…`）→ exit 3 不创建目标；16 B 假文件 → exit 3；沙箱安装 → OK，启动 pid 11472（3s 内 login+proxy success，管道正常返回），隧道 200，Stop 后 0 个 frpc；自启 `.cmd`（778 B）在沙箱 StartupDir 生成/删除，真实 Startup 未触碰；生产实例 Stop 手工 pid 26576 → Start pid 28096 → Restart pid 27708，Status exit 0（matchedBy=state），隧道 200 v1.2.0，UI 在线。
+- 产品化发现：DSH 插件/桥接不随附 frpc，主机侧需用户自行下载/启动/保活；**Microsoft Defender 将官方 `frp_0.72.1_windows_amd64.zip` 判为威胁**（17:26:09 threatId 2147939874；12-17 还检测过 Downloads 下 `frpc.exe` threatId 335323），对外分发需代码签名/AV 白名单或自研隧道 SDK；无默认托管 frps/租户/计费。`docs/production-readiness-0.4.1.md` 新增 **4.1 产品化缺口** 表（Agent 侧分发守护、默认 frps 托管/租户/计费、信任与合规、模型许可/签名），并将过时 R100 设备可用性 OPEN 行更新为 R105 已关闭。被 Defender 标记的测试 zip 已删除；测试私钥未归档。
+- 最终态：主机 frpc pid 27708 受管运行（state/log 见 `.cache\frp`）；F300 boot 225、frpc pid 15886、main 13934/asr 13955/tts 13968、MainActivity t90、LOCKED、无新崩溃；最终构建仍 `b3972946…`；R121 干净克隆 PASS（`2ccc6d4`）适用。证据 `round122-*`。
+
 ### Round 121（goal rounds 110–111）：FRP 隧道可选 TLS 证书固定；最终构建 `b3972946…`（2026-12-23 15:25–16:35）
 
 - 背景：生产就绪 P1「frpc `transport.tls.enable=true` 但未校验证书」；R121 在内置 frpc 0.72.1 上实测 legacy 配置会与私有测试 CA 签发的服务器证书成功握手（MITM 风险），并实现可选固定。
