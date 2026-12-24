@@ -5,7 +5,7 @@
 ## 1. 当前基线
 
 - 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `1ec61b2f21c200642dca582c9b249b2145e251d5dc69ccd5a23a1f78bb8de9c0`（R126 新最终构建，297,284,675 B；旧 R124 `bccfd8ce…`/R123 `a237bebf…` 等已被取代）
-- 设备当前安装：kiosk `1ec61b2f…`，`lastUpdateTime=2026-12-24 17:43:23`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=225`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 设备当前安装：kiosk `1ec61b2f…`，`lastUpdateTime=2026-12-24 17:43:23`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`（R127 18:07 有意重启 225→226），Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -29,6 +29,7 @@
 | ASR 长语音有界预览（R124 配对 A/B） | 同一组持久化 TTS clip（23.31 s 连读 / 32.30 s 停顿）分别跑 R123 基线与 R124：预览 `decodeMs` 最大 **8414/3888 ms → 1742/1959 ms**、完成间隔最大 **8430/3923 → 1767/1991 ms**、均值 3.06/2.02 s → **1.01 s**，23 s 连读整段 wall 47.0/28.5 s → 25.2/25.8 s；最终判分 连读 **27 vs 28**（差 1：该组 TTS「七」clip 仅 ~40 ms 有效能量）、暂停 **26 vs 26**、oneShot 均 **28/30**；回放验证 6 个提交边界全部落在 RMS<0.012 静音窗。JVM 57/278；离线 DP 评分器。结论：**不是新版本回归**；长按吐字不稳的根因（预览全尾重解）已由有界分段修复；单次连读 30 数仍受模型固有精度限制，建议 2–3 次按键、每 ~10 数停 0.5 s | `round124-bounded-preview.json`、`round124-probe/`、`tools/eval/score_counting_asr.py` |
 | 审计锚点真实公网 HTTPS（R125） | 设备 R124 `bccfd8ce…`：`https://echo.zuplo.io/post`（GTS R4→GlobalSign Root CA）→ 两次启动均无待发/无重试任务、锚点 exportedAt 更新 → 真实公网 HTTPS POST 2xx 成功；`https://ntfy.sh`、`https://httpbin.org/post`（LE YE1/YE2→Root YE→ISRG X2/X1）主机同请求 200，但设备 DNS 解析后 TLS 失败 → 待发 400 B + attempts=1 + 持久重试任务保留。设备 148 个系统根含 GlobalSign/DigiCert/USERTrust，**无 ISRG/GTS/Amazon 等新根**。生产管理端需用 Android 7.1 可验证的链或应用内 CA 固定；outbox 失败关闭行为符合设计 | `round125-real-https-audit.json`、`round125-https/` |
 | 审计锚点 CA 固定（R126） | `auditAnchorCaPem`（私有 config.json 可选 PEM CA；仅信任该 CA、保持主机名校验）；`AuditAnchorReporter` 用其建 SSLContext；`F300AuditAnchor` 成功/失败诊断日志（不含 token/正文/PEM）。JVM `AuditAnchorTlsPinnedTest` 5 项（真实 TLS：CA 固定成功、错误 CA/默认库拒绝、无效 CA 不连接）；总 58 suites/283 tests。真机 kiosk `1ec61b2f…`：本机 TLS 服务+测试 CA（SAN 127.0.0.1）下两次 POST 400 B 送达，`Authorization: Bearer r126-demo-token`、头/正文/exportedAt 全部正确、无待发/任务；去掉 CA 后 TLS 失败、服务器 0 新请求、待发 400 B+重试任务保留、logcat 明确 `Trust anchor for certification path not found`。结论：私有 CA/自签管理端可用固定 CA 接入；生产管理端可用受控 CA 或兼容公网链 | `round126-audit-ca-pinning.json`、`round126-tls/` |
+| 审计锚点待发跨真实重启补发（R127） | 端点不可达时启动 → 待发 400 B + PERSISTED 任务（min 5s/backoff 10s）→ `adb reboot`（boot 225→226，Kiosk 自动恢复）→ 重启后端点仍不可达：onResume 新锚点 exportedAt 1798106888357 覆盖待发，JobScheduler 于 18:08:16/18:08:26 自动重试 refused → 18:08:42 服务器+reverse 就绪 → 18:08:47 `post ok`、18:08:49 服务器收到 400 B `exportedAt=1798106888357`（与待发/本地一致）→ 待发清除、任务取消；无需用户操作。清理后 boot 226、kiosk 未变、无待发/任务、审计/config 未动。边界：送达的是重启后新锚点；Kiosk 自动启动重排任务，未隔离“未被重排的持久任务独立触发” | `round127-reboot-outbox.json`、`round127-outbox/` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -170,6 +171,16 @@
 
 **边界**：设备实测是本机 TLS 服务+私有测试 CA，不是公网管理端；固定的是信任锚（CA），不是叶证书，且无 CRL/OCSP/自定义 TLS 版本策略；CA/token 仅私有 config.json（无设置 UI/远程下发）；诊断仅 logcat；测试私钥只在测试资源。
 
+## 4.6 R127：审计锚点待发队列跨真实重启自动补发（验证，2026-12-24）
+
+**目的**：关闭 R119 遗留边界「跨重启的持久任务/待发补发未演练」。
+
+**过程（R126 kiosk `1ec61b2f…`，boot 225 起）**：临时 `auditAnchorUrl=http://127.0.0.1:18086/audit-anchor`，主机服务器与 adb reverse 均不可达时启动应用 → `audit-anchor-pending.json` 400 B（`exportedAt=1798106806375`）、`JOB #u0a92/1179856897 .AuditAnchorRetryJobService` PERSISTED、logcat 两次 `ConnectException: Connection refused`。**18:07:19 `adb reboot`** → 18:08:13 boot_completed，**boot_count 225→226**，应用/Kiosk 自动恢复（MainActivity t0、LOCKED、frpc 已起）。重启后端点仍不可达：onResume 生成新锚点 `exportedAt=1798106888357` 并覆盖待发；18:08:16、18:08:26 JobScheduler 自动重试均 `Connection refused`。18:08:42 启动主机回环服务器、18:08:43 设 adb reverse → **18:08:47 logcat `F300AuditAnchor: post ok host=127.0.0.1 http=200 attempt=1`；18:08:49 服务器收到 POST 200 / 400 B / `exportedAt=1798106888357`**（`X-F300-Audit-Anchor`、`Content-Type` 正确）→ 待发文件消失、任务不再调度；期间未打开应用操作。清理后设备 boot 226、kiosk `1ec61b2f…`、LOCKED、无待发/任务、审计 3056B+189B 链、config 47B、`/health` 200、LED 绿色、无新崩溃。
+
+**结论**：待发队列与自动重试链在真实重启后自动恢复，端点可达即送达并清空，无需用户干预；TLS 上报与 CA 固定已在 R125/R126 单独验证。
+
+**边界**：重启前待发的 `1798106806375` 版本被启动后新锚点覆盖，实际送达的是重启后的 `1798106888357`；Kiosk 自动启动并重新调度同一任务 ID，因此未隔离验证「未被应用重排的持久任务实例独立跨重启触发」；有意正常重启非断电；回环 HTTP。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -180,6 +191,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 122（R127）：审计锚点待发队列跨真实重启自动补发演练（纯验证；`adb reboot` 225→226；重启后端点不可达时新锚点 exportedAt 1798106888357 覆盖待发、JobScheduler 自动重试；服务器+reverse 就绪后 18:08:49 收到 400 B 同 exportedAt 锚点并清空待发/任务；清理后 boot 226、kiosk `1ec61b2f…` 未变、审计/config 未动）。
 - Round 121（R126）：审计锚点上报可选 CA 固定（`auditAnchorCaPem`）+ 失败诊断日志（产品改动；`AuditAnchorTlsPinnedTest` 5 项真实 TLS 单测；JVM 58/283；真机 kiosk `1ec61b2f…` 本机 TLS 服务下两次 POST 400 B 送达、Bearer/头/正文/exportedAt 核对、无待发；去 CA 后 TLS 失败 `Trust anchor…` 且待发+重试保留；新最终 kiosk `1ec61b2f…` 297,284,675 B 已安装；示例清单重签 canonical `3454bcdb…f9672059`；旧 `bccfd8ce…` 被取代）。
 - Round 120（R125）：审计锚点真实公网 HTTPS 上报验证（纯验证；`echo.zuplo.io/post` 经 GTS R4→GlobalSign Root CA 两次成功清空 outbox/取消任务；`ntfy.sh`、`httpbin.org/post` 为 LE 新链→Root YE→ISRG X2，设备 148 根无 ISRG/GTS 而 TLS 失败，待发 400 B + 重试任务保留；结论：生产管理端须用 Android 7.1 兼容链或应用 CA 固定；无 APK 改动，kiosk `bccfd8ce…` 未变）。
 - Round 118–119（R124）：长语音有界预览分段（`StreamingSegmentPolicy`：预览 >4.5 s 在真实停顿提交 ≤3.5 s 段，final 保持 10 s 规则；真机同音频配对 A/B：预览 decode 最高 8414/3888 ms → 1742/1959 ms、最大间隔 8430/3923 → 1767/1991 ms、均值约 1.0 s；最终判分 连读 27 vs 28（弱 TTS「七」clip）、暂停 26 vs 26、oneShot 均 28/30；提交边界全落静音窗；JVM 57/278；`tools/eval/score_counting_asr.py` DP 评分器 + 6 项测试；新最终 kiosk `bccfd8ce…` 297,284,675 B 已安装并核对 SHA；恢复脚本卸测试包清 benchmark；示例清单重签 canonical `c995e3e9…d677dae`）。
