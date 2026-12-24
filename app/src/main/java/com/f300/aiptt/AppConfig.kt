@@ -16,6 +16,12 @@ data class AppConfig(
     val auditAnchorUrl: String = "",
     /** Optional bearer token for auditAnchorUrl (kept only in private config.json; never logged or exported). */
     val auditAnchorToken: String = "",
+    /**
+     * Optional PEM CA bundle that pins the auditAnchorUrl server certificate (empty = Android system
+     * trust store). Needed when the management endpoint uses a private CA or a chain the old F300
+     * trust store does not include; kept only in private config.json and never logged/exported.
+     */
+    val auditAnchorCaPem: String = "",
     val kioskExitPin: String = "",
     val kioskExitPinHash: String = "",
     /** Optional operator switch for cached "thinking" filler phrases in long TTS replies (default on). */
@@ -98,6 +104,7 @@ data class AppConfig(
                     updateUrl = root.optString("updateUrl", "").trim(),
                     auditAnchorUrl = root.optString("auditAnchorUrl", "").trim(),
                     auditAnchorToken = root.optString("auditAnchorToken", "").trim(),
+                    auditAnchorCaPem = root.optString("auditAnchorCaPem", "").trim(),
                     kioskExitPin = pinValue,
                     kioskExitPinHash = pinHash,
                     fillerEnabled = root.optBoolean("fillerEnabled", true),

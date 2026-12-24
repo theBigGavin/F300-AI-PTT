@@ -133,10 +133,11 @@ class AuditAnchorRetryJobService : JobService() {
         }
         val config = AppConfig.load(this)
         val url = config.auditAnchorUrl
-        if (!AuditAnchorReporter.isEnabled(url)) return false
+        val caPem = config.auditAnchorCaPem
+        if (!AuditAnchorReporter.isActive(url, caPem)) return false
         val attempt = AuditAnchorOutbox.recordAttempt(this)
         worker = Thread({
-            val delivered = AuditAnchorReporter.post(url, pending, config.auditAnchorToken)
+            val delivered = AuditAnchorReporter.post(url, pending, config.auditAnchorToken, caPem)
             when {
                 delivered -> {
                     AuditAnchorOutbox.clear(this)

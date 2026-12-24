@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `bccfd8ce071c90626681a11f21817f79b8628701ccf9374edff2656cc1a581a9`（R124 新最终构建，297,284,675 B；旧 R123 `a237bebf…`/R122 `…`/R121 `b3972946…` 等已被取代）
-- 设备当前安装：kiosk `bccfd8ce…`，`lastUpdateTime=2026-12-24 16:32:27`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=225`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 已缷、`benchmark/` 探针文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `1ec61b2f21c200642dca582c9b249b2145e251d5dc69ccd5a23a1f78bb8de9c0`（R126 新最终构建，297,284,675 B；旧 R124 `bccfd8ce…`/R123 `a237bebf…` 等已被取代）
+- 设备当前安装：kiosk `1ec61b2f…`，`lastUpdateTime=2026-12-24 17:43:23`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=225`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -28,6 +28,7 @@
 | ASR 长语音吞吐/精度（R123 定量） | 30 个数 TTS 回环三探针（连读无停顿 / 每数停顿 350 ms / 单次全量解码），判分离线重算（可跳过 token 的最大按序匹配、忽略标点）：修复前 **22/30、23/30、22/30**；静音感知分段后 **28/30、26/30、27/30**；预览 `decodeMs` 线性升至 4.1–4.3 s、`previewDecodeTotalMs` 25–37 s、文本停更最长 6.6 s 且会回退改写；**单次全量解码不比流式好** → 丢字主因是「预览每次重解全部未提交尾音」的吞吐局限 + 模型对密集数字的固有精度，**不是分段问题、也不是新版本回归** | `round123-long-utterance-asr-analysis.json`、`round123-long-utterance-asr-silence-aware.json` |
 | ASR 长语音有界预览（R124 配对 A/B） | 同一组持久化 TTS clip（23.31 s 连读 / 32.30 s 停顿）分别跑 R123 基线与 R124：预览 `decodeMs` 最大 **8414/3888 ms → 1742/1959 ms**、完成间隔最大 **8430/3923 → 1767/1991 ms**、均值 3.06/2.02 s → **1.01 s**，23 s 连读整段 wall 47.0/28.5 s → 25.2/25.8 s；最终判分 连读 **27 vs 28**（差 1：该组 TTS「七」clip 仅 ~40 ms 有效能量）、暂停 **26 vs 26**、oneShot 均 **28/30**；回放验证 6 个提交边界全部落在 RMS<0.012 静音窗。JVM 57/278；离线 DP 评分器。结论：**不是新版本回归**；长按吐字不稳的根因（预览全尾重解）已由有界分段修复；单次连读 30 数仍受模型固有精度限制，建议 2–3 次按键、每 ~10 数停 0.5 s | `round124-bounded-preview.json`、`round124-probe/`、`tools/eval/score_counting_asr.py` |
 | 审计锚点真实公网 HTTPS（R125） | 设备 R124 `bccfd8ce…`：`https://echo.zuplo.io/post`（GTS R4→GlobalSign Root CA）→ 两次启动均无待发/无重试任务、锚点 exportedAt 更新 → 真实公网 HTTPS POST 2xx 成功；`https://ntfy.sh`、`https://httpbin.org/post`（LE YE1/YE2→Root YE→ISRG X2/X1）主机同请求 200，但设备 DNS 解析后 TLS 失败 → 待发 400 B + attempts=1 + 持久重试任务保留。设备 148 个系统根含 GlobalSign/DigiCert/USERTrust，**无 ISRG/GTS/Amazon 等新根**。生产管理端需用 Android 7.1 可验证的链或应用内 CA 固定；outbox 失败关闭行为符合设计 | `round125-real-https-audit.json`、`round125-https/` |
+| 审计锚点 CA 固定（R126） | `auditAnchorCaPem`（私有 config.json 可选 PEM CA；仅信任该 CA、保持主机名校验）；`AuditAnchorReporter` 用其建 SSLContext；`F300AuditAnchor` 成功/失败诊断日志（不含 token/正文/PEM）。JVM `AuditAnchorTlsPinnedTest` 5 项（真实 TLS：CA 固定成功、错误 CA/默认库拒绝、无效 CA 不连接）；总 58 suites/283 tests。真机 kiosk `1ec61b2f…`：本机 TLS 服务+测试 CA（SAN 127.0.0.1）下两次 POST 400 B 送达，`Authorization: Bearer r126-demo-token`、头/正文/exportedAt 全部正确、无待发/任务；去掉 CA 后 TLS 失败、服务器 0 新请求、待发 400 B+重试任务保留、logcat 明确 `Trust anchor for certification path not found`。结论：私有 CA/自签管理端可用固定 CA 接入；生产管理端可用受控 CA 或兼容公网链 | `round126-audit-ca-pinning.json`、`round126-tls/` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -150,6 +151,25 @@
 
 **边界**：真实 HTTPS 成功仅证明 2xx/TLS；精确 400 B 正文/头由 R113 回环服务器捕获，并以同正文 curl 验证 httpbin/ntfy 可接受；Bearer 令牌仅回环验证（R117）；失败根因由设备根库 + 主机同请求 200 + 设备失败/成功对照推断，未取到应用异常日志；仅一个成功端点（第三方 echo 服务，非生产管理端）；ntfy 测试主题含非敏感锚点哈希/计数与主机探针，无令牌/秘密；无产品/APK 改动，最终 kiosk `bccfd8ce…` 未变。
 
+## 4.5 R126：审计锚点上报可选 CA 固定与失败诊断（已实做，2026-12-24）
+
+**回应 R125 发现**：F300 Android 7.1 根库不含 ISRG/GTS 等新根，现代 Let's Encrypt 管理端会 TLS 失败；同时原上报静默失败无日志。R126 产品改动：
+
+- `config.json` 新增可选 `auditAnchorCaPem`（PEM CA 包，私有配置；空=系统信任库）。非空时 `AuditAnchorReporter` 构造只信任该 PEM 证书的 `SSLContext`（**不加入系统根**，仍强制主机名校验），用于私有 CA/自签或兼容管理端；无效 PEM 使上报视为关闭且不建连接/不排队；token 仍仅走 `Authorization` 头、绝不入正文/日志/PEM。
+- 新增 `F300AuditAnchor` 诊断日志：成功 `post ok host=… http=200 attempt=1 pinnedCa=true`；失败 `post failed … http=503 retryable=true` 或 `post error … SSLHandshakeException: … Trust anchor …`（host+异常类+截断详情，不含 token/正文/PEM）。
+- 新增 `AuditAnchorTlsPinnedTest` 5 项（真实 `SSLServerSocket` + 测试 PKI，测试资源 `app/src/test/resources/audit-tls/` 仅用于单测、不进 APK）；JVM **58 suites / 283 tests**、bridge 22/22、gate 43/43。
+
+**真机验证（kiosk `1ec61b2f…`，主机 Python HTTPS 服务 127.0.0.1:18443 + adb reverse，测试 CA 签发 server.pem，SAN `localhost,127.0.0.1`）**：
+
+| 场景 | 服务器侧捕获 | 设备侧 | logcat |
+|---|---|---|---|
+| 带 `auditAnchorCaPem=ca.pem` + `auditAnchorToken=r126-demo-token` | 2 次 POST（17:44:07/17:44:10），各 400 B；`Authorization: Bearer r126-demo-token`（tokenOk=true）；`X-F300-Audit-Anchor: f300-audit-anchor/1`；正文无 token；exportedAt 1798105444594/1798105448406 = 最新本地锚点 | 无待发文件、无重试任务 | `I F300AuditAnchor: post ok host=127.0.0.1 http=200 attempt=1 pinnedCa=true` |
+| 同 URL/token，去掉 CA | 请求数保持 2（无新请求） | `audit-anchor-pending.json` 400 B + attempts=1；`JOB #u0a92/1179856897` 待执行（fail-closed） | `W F300AuditAnchor: post error host=127.0.0.1 attempt=1/2 pinnedCa=false SSLHandshakeException: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.` |
+
+**结论**：私有 CA/自签或受控公网 CA 的管理端可通过 `auditAnchorCaPem` 与 F300 建立受信任 TLS 并完成锚点上报（头/正文/令牌全部服务器侧核实）；不带固定 CA 时旧系统库仍拒绝不可信链并按设计保留待发/重试；失败原因现在可在 logcat 直接看到。清理后设备恢复原 47 B config、boot 225、LOCKED、无待发/任务、审计/config 未动、隧道 `/health` 200。
+
+**边界**：设备实测是本机 TLS 服务+私有测试 CA，不是公网管理端；固定的是信任锚（CA），不是叶证书，且无 CRL/OCSP/自定义 TLS 版本策略；CA/token 仅私有 config.json（无设置 UI/远程下发）；诊断仅 logcat；测试私钥只在测试资源。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -160,6 +180,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 121（R126）：审计锚点上报可选 CA 固定（`auditAnchorCaPem`）+ 失败诊断日志（产品改动；`AuditAnchorTlsPinnedTest` 5 项真实 TLS 单测；JVM 58/283；真机 kiosk `1ec61b2f…` 本机 TLS 服务下两次 POST 400 B 送达、Bearer/头/正文/exportedAt 核对、无待发；去 CA 后 TLS 失败 `Trust anchor…` 且待发+重试保留；新最终 kiosk `1ec61b2f…` 297,284,675 B 已安装；示例清单重签 canonical `3454bcdb…f9672059`；旧 `bccfd8ce…` 被取代）。
 - Round 120（R125）：审计锚点真实公网 HTTPS 上报验证（纯验证；`echo.zuplo.io/post` 经 GTS R4→GlobalSign Root CA 两次成功清空 outbox/取消任务；`ntfy.sh`、`httpbin.org/post` 为 LE 新链→Root YE→ISRG X2，设备 148 根无 ISRG/GTS 而 TLS 失败，待发 400 B + 重试任务保留；结论：生产管理端须用 Android 7.1 兼容链或应用 CA 固定；无 APK 改动，kiosk `bccfd8ce…` 未变）。
 - Round 118–119（R124）：长语音有界预览分段（`StreamingSegmentPolicy`：预览 >4.5 s 在真实停顿提交 ≤3.5 s 段，final 保持 10 s 规则；真机同音频配对 A/B：预览 decode 最高 8414/3888 ms → 1742/1959 ms、最大间隔 8430/3923 → 1767/1991 ms、均值约 1.0 s；最终判分 连读 27 vs 28（弱 TTS「七」clip）、暂停 26 vs 26、oneShot 均 28/30；提交边界全落静音窗；JVM 57/278；`tools/eval/score_counting_asr.py` DP 评分器 + 6 项测试；新最终 kiosk `bccfd8ce…` 297,284,675 B 已安装并核对 SHA；恢复脚本卸测试包清 benchmark；示例清单重签 canonical `c995e3e9…d677dae`）。
 - Round 112–113（R122）：Agent 侧 frpc 管理器 + 产品化缺口评估（误删主机 frpc 后从回收站恢复并重启代理；新增 `agent_frpc_manager.ps1`：固定哈希安装/分离启动/Stop/Restart/Status/可选自启 .cmd；篡改/假二进制拒绝、沙箱与生产实例验证、隧道 200/UI 在线；**Defender 将官方 frp 0.72.1 Windows zip 判为威胁**；production-readiness 新增 §4.1 产品化缺口，R100 行更新为 R105 已关闭）；纯主机工具/文档，无 APK 改动；最终构建仍 `b3972946…`、R121 干净克隆 PASS（`2ccc6d4`）适用。

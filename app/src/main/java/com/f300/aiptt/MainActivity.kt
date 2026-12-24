@@ -240,14 +240,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             // Optional remote reporting to a management endpoint (HTTPS, or loopback HTTP for tests).
             // Best-effort on a short-lived daemon thread; never blocks the UI or the local export.
             val reportUrl = if (::config.isInitialized) config.auditAnchorUrl else ""
-            if (AuditAnchorReporter.isEnabled(reportUrl)) {
+            val reportCaPem = if (::config.isInitialized) config.auditAnchorCaPem else ""
+            if (AuditAnchorReporter.isActive(reportUrl, reportCaPem)) {
                 val json = KioskAuditAnchor.exportJson(result, exportedAt)
                 val reportToken = if (::config.isInitialized) config.auditAnchorToken else ""
                 val appContext = applicationContext
                 Thread({
                     // A fresh anchor supersedes any older pending one; attempt it now and, if it
                     // still fails, keep it in the durable outbox and let JobScheduler retry later.
-                    if (AuditAnchorReporter.post(reportUrl, json, reportToken)) {
+                    if (AuditAnchorReporter.post(reportUrl, json, reportToken, reportCaPem)) {
                         AuditAnchorOutbox.clear(appContext)
                         AuditAnchorOutbox.cancelRetry(appContext)
                     } else {
