@@ -34,7 +34,7 @@ class TeKeyGuideActivity : Activity() {
         val legends = listOf(
             Legend("1", palette.orange, TeTokens.INK, "PTT", "按住说话，松开写入草稿。", " 只在按住时采集；松开后仍可修改或撤销。"),
             Legend("2", palette.teal, TeTokens.INK, "B · 中键", "发送。", " 发送当前草稿；语音和识别结果永远不会自动触发。"),
-            Legend("3", palette.yellow, TeTokens.INK, "A · 下键", "删除。", " 有选区删除选中文字；无选区删除光标前一个字。"),
+            Legend("3", palette.yellow, TeTokens.INK, "A · 下键", "删除。", " 有选区删除选中文字；无选区删除光标前一个字。长按可连续删除，一次撤销恢复整段。"),
             Legend("4", 0xFFE6E2D8.toInt(), TeTokens.INK, "VOL ＋ / －", "音量。", " 播报时调节媒体音量；也可在设置里试听。"),
             Legend("5", palette.dock, palette.onDock, "POWER", "电源键。", " 短按锁屏 / 唤醒；长按由系统管理电源。"),
         )

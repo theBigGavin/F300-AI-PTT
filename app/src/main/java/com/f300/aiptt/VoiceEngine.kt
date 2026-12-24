@@ -14,6 +14,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
+import kotlin.math.sqrt
 
 class VoiceEngine(private val context: Context) {
     private var recognizer: OfflineRecognizer? = null
@@ -196,7 +197,12 @@ class VoiceEngine(private val context: Context) {
             val search = PttRecorder.SAMPLE_RATE * BOUNDARY_SEARCH_SECONDS
             while (size - committedUntil > maxSegment + search) {
                 val upper = committedUntil + maxSegment
-                val boundary = AudioSegmentBoundary.choose(audio, upper - search, upper)
+                val boundary = AudioSegmentBoundary.chooseSilenceAware(
+                    samples = audio,
+                    minEnd = committedUntil + PttRecorder.SAMPLE_RATE * MIN_SEGMENT_SECONDS,
+                    limit = upper,
+                    overflowSamples = search,
+                ) ?: AudioSegmentBoundary.choose(audio, upper - search, upper)
                 val part = decodeRange(committedUntil, boundary)
                 if (part.isNotEmpty()) {
                     val merged = join(committedText.toString(), part)
@@ -270,11 +276,16 @@ class VoiceEngine(private val context: Context) {
         private const val TTS_MAX_SENTENCES = 8
         const val MAX_SEGMENT_SECONDS = 10
         const val BOUNDARY_SEARCH_SECONDS = 1
+        const val MIN_SEGMENT_SECONDS = 4
     }
 }
 
 /** Chooses a low-energy frame boundary near a long-recording segment limit. */
 internal object AudioSegmentBoundary {
+    const val FRAME_SIZE = 320 // 20 ms at 16 kHz
+    const val SILENCE_RMS = 0.012f // the same speech gate the final-reuse check uses
+    const val MIN_SILENCE_MS = 120L
+
     fun choose(samples: FloatArray, searchStart: Int, upperExclusive: Int): Int {
         val frame = 320 // 20 ms at 16 kHz
         val start = searchStart.coerceAtLeast(0)
@@ -296,6 +307,74 @@ internal object AudioSegmentBoundary {
             index += frame
         }
         return best.coerceIn(start + 1, end)
+    }
+
+    /**
+     * Prefers a cut inside a real pause rather than inside a word.
+     *
+     * `choose` picks the quietest 20 ms frame in the last second before the segment cap, which on
+     * continuous speech (counting, dictation) is still inside a word: the committed part ends
+     * mid-syllable, the following segment starts mid-syllable and both decoders lose that
+     * character, permanently, because the committed text is never re-decoded. A pause of
+     * [MIN_SILENCE_MS] below [SILENCE_RMS] is safe instead. The pause closest to the cap wins, so
+     * segments stay as long as the cap allows; if none fits before the cap, a pause just after the
+     * cap is used ([overflowSamples] wide), and only if there is no such pause does the caller fall
+     * back to the quietest frame.
+     *
+     * @return the sample index to cut at, or null when no pause qualifies.
+     */
+    fun chooseSilenceAware(
+        samples: FloatArray,
+        minEnd: Int,
+        limit: Int,
+        overflowSamples: Int,
+    ): Int? {
+        val start = minEnd.coerceAtLeast(0)
+        val cap = limit.coerceAtMost(samples.size)
+        val windowEnd = (limit + overflowSamples).coerceAtMost(samples.size)
+        if (cap - start <= FRAME_SIZE) return null
+        var bestBefore: Int? = null
+        var bestAfter: Int? = null
+        var index = start
+        while (index + FRAME_SIZE <= windowEnd) {
+            if (frameRms(samples, index) < SILENCE_RMS) {
+                val runStart = index
+                var runEnd = index
+                while (runEnd + FRAME_SIZE <= windowEnd && frameRms(samples, runEnd) < SILENCE_RMS) {
+                    runEnd += FRAME_SIZE
+                }
+                if ((runEnd - runStart) * 1000L / PttRecorder.SAMPLE_RATE >= MIN_SILENCE_MS) {
+                    val candidate = silenceCut(runStart, runEnd, cap)
+                    if (candidate != null) {
+                        if (candidate <= cap) {
+                            if (candidate >= start) bestBefore = candidate
+                        } else if (bestAfter == null) {
+                            bestAfter = candidate
+                        }
+                    }
+                }
+                index = runEnd
+            } else {
+                index += FRAME_SIZE
+            }
+        }
+        return bestBefore ?: bestAfter
+    }
+
+    /** Cut in the middle of a pause, or exactly at the cap when the pause covers it. */
+    private fun silenceCut(runStart: Int, runEnd: Int, cap: Int): Int? {
+        if (runStart <= cap && cap < runEnd) return cap
+        val center = runStart + (runEnd - runStart) / 2
+        return if (center > runStart && center < runEnd) center else null
+    }
+
+    private fun frameRms(samples: FloatArray, start: Int): Float {
+        var sum = 0.0
+        for (offset in 0 until FRAME_SIZE) {
+            val value = samples[start + offset].toDouble()
+            sum += if (value.isFinite()) value * value else 0.0
+        }
+        return sqrt(sum / FRAME_SIZE).toFloat()
     }
 }
 

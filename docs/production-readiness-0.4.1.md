@@ -25,6 +25,8 @@
 | ASR 性能（应用层） | 首字 2.97s→约 0.66–1.44s；修订随解码即时刷新并同步暂定草稿；尾静音复用松手→草稿 0.25–1.45s；松手仍在说话时回退全量解码（约 2.5–4.7s） | `round79-*`、`round82-operator-profile-comparison.txt` |
 | ASR 原生算子 | ARMv7 NEON LayerNorm/RMSNorm（ORT 源码补丁，11 文件）；单线程微基准 4–5.8×；per-op 118.2→61.4 ms/run（−48%）；生产 sherpa A/B：1760 vs 1816.5 ms 中位（约 −3%）；文本不变 | `round82-armv7-neon-layernorm.json`、`round73-production-ab-layernorm.*` |
 | 原生调研 | 真机 per-op 画像：DQMM 1032 ms/run（42.9%）为最大热点；QGEMM 单线程基线 3.06–3.27 GFLOP/s；逐元素 NEON 快速路径阴性（已回退） | `round81-*`、`round83-*`、`tools/native/mlas/{qgemm_bench,layernorm_bench}.cpp` |
+| ASR 长语音吞吐/精度（R123 定量） | 30 个数 TTS 回环三探针（连读无停顿 / 每数停顿 350 ms / 单次全量解码），判分离线重算（可跳过 token 的最大按序匹配、忽略标点）：修复前 **22/30、23/30、22/30**；静音感知分段后 **28/30、26/30、27/30**；预览 `decodeMs` 线性升至 4.1–4.3 s、`previewDecodeTotalMs` 25–37 s、文本停更最长 6.6 s 且会回退改写；**单次全量解码不比流式好** → 丢字主因是「预览每次重解全部未提交尾音」的吞吐局限 + 模型对密集数字的固有精度，**不是分段问题、也不是新版本回归** | `round123-long-utterance-asr-analysis.json`、`round123-long-utterance-asr-silence-aware.json` |
+| 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
 | OTA | 清单 URL 校验、RSA 验签、版本/降级拒绝、SHA-256/大小校验、TLS/DNS/超时/HTTP 500 中文映射、下载失败原地重新检查；**真实 37→38 OTA 成功**：回环 HTTP+adb reverse，发现 v0.4.1/38→下载→静默会话 `id=166403558`（23:36:49 created→23:37:13 committed）→系统换包/自动拉起，82s 内 `versionCode=38/0.4.1`、`lastUpdateTime=23:37:24`、`firstInstallTime` 不变；会话/草稿/审计链/Keystore/DO/Kiosk 全部保留；真实公网 HTTPS 签名清单读取（httpbin.io/Amazon 证书） | `round85-ota-*`、`round85-settings-audit-38.*`、`round85-final-main.*`、`round73-*`、`round74-*`、`round75-*`、`round78-*`、Round58 记录 |
@@ -78,6 +80,36 @@
 | 其他商业化门槛 | 模型许可未通过（Piper lessac 等）；Windows 二进制/更新通道签名；托管控制面（OTA/审计锚点收集）与定价模型未定义。 | 法务复核或替换英文声音；代码签名证书与更新签名/回滚；云控制面与计费系统设计 |
 
 **建议路线**：近期把 Agent 侧 frpc 安装/自启纳入配对流程（`agent_frpc_manager.ps1` 可直接作为安装器内核）；中期上线默认 frps 托管 + 设备激活/订阅/配额 + 扫码即用配对，同时保留自带 frps；长期评估自研/内置隧道 SDK，降低对 frp 二进制的依赖与 AV 误报风险。
+
+## 4.2 R123 复核：长语音 ASR 归因、长按连删与本 ROM 的 instrumentation 限制（2026-12-24）
+
+**背景（使用者反馈）**：「F300 上跑的是新 ASR 优化版吗？连续 1→30 报数不稳、丢字多、草稿没救回——是方法问题还是新版本 bug？」
+
+**① 版本核对（是最新）**：设备 `com.f300.aiptt` = `versionCode 38 / 0.4.1`、kiosk base.apk SHA-256 `a237bebf…`（与 dist 逐字节一致）。ASR 相关改动全部是该构建的祖先提交：`bbdba00`（R79 预览需求驱动：300 ms 首解、解完有 180 ms 新音频即再解）、`efada73`（10 s 增量分段）。**没有未部署的 ASR 优化**，因此「不是新版本 bug、也不是漏了新版本」。
+
+**② 定量归因（不是方法单一因素，也不是回归）**：TTS 外放→麦克风回环，三探针各跑「1→30」，判分必须离线重算（探针自带 greedy 匹配会被 `二十` 吞掉 `二十一`，会误判）：
+
+| 探针 | 修复前 | 静音感知分段后 |
+|---|---|---|
+| A 连读无停顿（gap 40 ms，22.4 s） | 22/30 | 28/30 |
+| B 每数停 350 ms（31.7 s） | 23/30 | 26/30 |
+| C 单次全量解码（无分段、无流式） | 8219 ms → 22/30 | 8215 ms → 27/30 |
+
+关键量化：预览 `decodeMs` 随未提交音频线性增长（287→4122 ms，修复后 max 4310 ms）、`previewDecodeTotalMs` A 26.2 s / B 37.0 s；B 的音频已推进到 15,600 ms 而预览文本**停更 6.6 s**，且预览文本会回退改写；final 复用末次预览（`reusedPreview=true`、`decodeMs=0`）所以「松手后草稿没有救回更多」。**C（完全不分段）同样只有 22/30** → 分段不是丢字主因；结论是「一次长按连读 30 个数不停顿」的方法 + 既有预览全尾音重解的吞吐局限 + 模型对密集数字的固有精度三者叠加。静音感知分段（切点落到 ≥120 ms 静音、最小段长 4 s）在真机复跑**无回归**（cadence 仍线性、finalMs A 3559/B 4590 ms），精度改善属方向性。
+
+**③ 使用建议（可立即执行）**：1→30 分 2–3 次按键、每约 10 个数停 0.5 s 让预览追平；不要指望单次 45 s 长按一次报完。
+
+**④ 遗留改进（已登记，未实做）**：把预览改成**只解最后 N 秒尾窗**（而不是每次重解全部未提交音频），可把 `decodeMs` 从线性增长压成近似常数；见 `verification/audit-2026-12-21/REMEDIATION-STATUS.md`。
+
+**⑤ 长按连删已上线并真机验证**：见 §3 表与 `round123-delete-repeat-manual.json`。Android 7 的 `input keyevent` 只支持 `--longpress`，真机长按须 root `sendevent /dev/input/event0`（scan code 68 = A/删除）。
+
+**⑥ 本 ROM 的 UI instrumentation 不可用（新确认，影响回归策略）**：
+
+- 现象：任何启动 `MainActivity` 的 androidTest 在 `ActivityScenario.launch` 处 45 s 超时（含历史上通过的 `SendCancelInstrumentedTest`，今天同样失败于 line 86）；不启动 Activity 的 `ConversationVaultInstrumentedTest` 仍 `OK (1 test)`；force-stop 后重试无变化 → **环境问题**（Device Owner + lock-task + Kiosk guard 自动拉起主界面）。
+- 处置：`DeleteRepeatInstrumentedTest` 用 try/catch + `Assume.assumeNoException("MainActivity cannot be launched from instrumentation on this kiosk ROM; run on a device without lock-task.")` 降级为跳过，真机 `OK (2 tests)`（两项跳过，elapsed 103 s）；UI 类仪器测试在本设备只能当骨架，真跑需换无 lock-task 设备。
+- **坑（务必写入运维手册）**：instrumentation 会把 Kiosk 关掉（`ui.xml kiosk_enabled=false`、`mLockTaskModeState=NONE`），`tools/release/recover_after_instrumentation.ps1 -Apply` **不会自动重开**；须手工：设置入口 427,77 → 下滑 → 「开启 Kiosk」`[367,396][448,457]`（tap 407,426）→ 确认「Kiosk 正在运行 · 单应用锁定」且 `mLockTaskModeState=LOCKED` → 返回 50,45。`dpm list-owners` 在该 ROM 不是有效命令。
+- 观测噪声：instrumentation 会在 dropbox 产生 `system_server_wtf` 条目（非 crash）；dropbox 目录已达 1000 条轮换上限，因此历史 `system_server_crash` 计数会因轮转而下降（42→41），**不能据此判断「崩溃减少」**，应以 boot_id 未变 + 无新 crash 条目为准。
+- 访客 `/health` 真机核对已通（`adb forward tcp:19102 tcp:18102` → 200 / v1.2.0），**前置条件是主机侧 frpc 在跑**（本轮 pid 26772，`loginSuccess=True proxyStarted=True`）；frpc 不在跑时该项不是缺陷而是未满足前置。
 
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 

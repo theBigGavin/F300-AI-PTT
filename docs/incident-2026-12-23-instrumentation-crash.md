@@ -83,3 +83,16 @@
 - **验证 2**：运行 **当初 04:36:27 崩溃的同一测试 `TtsQualityInstrumentedTest`** → **`OK (1 test)`，57.774s，exit 0**；10s 后设备在线、`boot_count=224` 未变、dropbox 崩溃仍 **48** 条（无新增）；app 正常重启 main 3722/asr 3741/tts 3754/frpc 3783，MainActivity t53，Kiosk LOCKED；logcat 仅正常 `InstrumentationWorkaround: starting, instr not matched ...`，无 FATAL/InstrumentationWatcher 错误。
 - **清理**：10:27 再次 `recover_after_instrumentation.ps1 -Apply` 卸载测试包/删 WAV；审计/配置未动；`/health` ok/v1.2.0；模块保留安装。证据 `round105-rom-fix-verified.json`、`round105-*`。
 - **结论**：空值补丁对已复现的 `InstrumentationWorkaround` NPE 路径有效；设备未再失联。残留：仅验证两次 instrumentation；其他 ROM 稳定性/其他路径未穷尽；重刷 system 后需重装模块；如异常按 §6 回退。
+
+## 2026-12-24 复现与边界（R123，方案 C 已安装状态下）
+
+- **背景**：为长按 A 连续删除补写 `DeleteRepeatInstrumentedTest`（启动 `MainActivity` 的交互动画测试），在 release 重签的 `debug-androidTest` 上跑 `am instrument -w -e class com.f300.aiptt.DeleteRepeatInstrumentedTest`。
+- **结果 1（超时，非失联崩溃）**：`ActivityScenario.launch(MainActivity)` 必 **45 s 超时**（测试等待 Activity 进入 RESUMED 未果）。设备**没有**失联、`adb devices` 仍在线、`boot_id 32e08d44-aefa-498b-9480-d75682e866a3` 未变（boot_count 225）；logcat 无 `InstrumentationWatcher` NPE。失败原因是 Device Owner + lock-task + Kiosk guard 在被测环境里把主界面反复拉回自己任务，instrumentation 无法将 `MainActivity` 推入被测状态。
+- **对照实验**：
+  - 不启动 Activity 的 `ConversationVaultInstrumentedTest`：`OK (1 test)`（通过）。
+  - 历史上通过的 `SendCancelInstrumentedTest`（会 `ActivityScenario.launch`）：本次同样失败于 line 86 → **环境限制，不是本次改动引入**；force-stop 后重试无变化。
+  - 最小根因：任何启动 `MainActivity` 的 UI 类 androidTest 在该 ROM 均不可用；UI 仪器测试真跑需换无 lock-task 设备。
+- **处置**：`DeleteRepeatInstrumentedTest` 用 try/catch 包装 `launchMain()`，`Assume.assumeNoException("MainActivity cannot be launched from instrumentation on this kiosk ROM; run on a device without lock-task.")`，`runCatching { scenario.close() }`；真机执行 `OK (2 tests)`（两项按假设跳过，elapsed 103 s）。该测试保留为骨架（在普通设备上会真正执行），未删除。长按连续删除的行为验证改用真机手工硬件事件（root `sendevent`，见 `round123-delete-repeat-manual.json`）。
+- **副作用**：instrumentation 会把 Kiosk 关掉（`uiautomator dump` 观察到 `kiosk_enabled=false`，`dumpsys activity activities` 为 `mLockTaskModeState=NONE`）。`tools/release/recover_after_instrumentation.ps1 -Apply` 清理后**不会自动重开 Kiosk**，已手工：设置 427,77 → 下滑 → tap「开启 Kiosk」407,426 → 确认「Kiosk 正在运行 · 单应用锁定」+ `LOCKED` → 返回 50,45；最终复核 LOCKED。
+- **dropbox 观测**：最新条目为今日 `system_server_wtf`（`InstrumentationWatcher` 相关，由 instrumentation 触发），**无新增 `system_server_crash`**；`system_server_crash` 计数 42→41 是因为 dropbox 目录已达 1000 条轮换上限、旧条目轮转，不表示崩溃减少。`dpm list-owners` 在该 ROM 不是有效命令，勿据此判断 Device Owner。
+- **结论**：方案 C ROM 修复仍有效（未再出现 12-23 的失联型崩溃）；但在已装 ROM 修复且 Kiosk/DO 激活的设备上，**不要依赖 UI 类 instrumentation 做回归**。详见 `verification/audit-2026-12-21/round123-delete-repeat-manual.json` 与 `docs/production-readiness-0.4.1.md` §4.2。

@@ -92,6 +92,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var lastActionAt = 0L
     private var lastPttKeyAt = 0L
     private val undoStack = mutableListOf<ComposerState>()
+    /** Active auto-repeat while the physical A (delete) key is held; null when idle. */
+    private var deleteRepeatRunnable: Runnable? = null
+    private var deleteBurstUndoPushed = false
+    private var deleteBurstStep = 0
     @Volatile private var activeCapture: CaptureSession? = null
 
     private class CaptureSession(
@@ -261,6 +265,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) stopDeleteKeyRepeat()
         if (hasFocus && ::config.isInitialized) KioskController.applySystemUi(this, AppPreferences.kioskEnabled(this))
     }
 
@@ -672,10 +677,69 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val before = screen.composerSnapshot()
         if (screen.deleteBackward()) {
             undoStack.add(before)
-            notice = "已删除草稿中的一个字或选区，草稿仍未发送。"
+            notice = DeleteRepeatPolicy.NOTICE_FIRST
             setIdleStatus()
             render()
         }
+    }
+
+    /**
+     * Physical A key pressed: delete once immediately and, if the key stays held, keep deleting at
+     * [DeleteRepeatPolicy.INTERVAL_MS] after [DeleteRepeatPolicy.INITIAL_DELAY_MS]. The whole hold is
+     * one undo step. OS-generated repeat DOWN events are ignored because this timer owns the cadence.
+     */
+    private fun startDeleteKeyRepeat() {
+        stopDeleteKeyRepeat()
+        if (!DeleteRepeatPolicy.burstAllowed(recording, recognizing, sending, newChatConfirming)) {
+            if (sending) {
+                notice = "正在等待回复，暂时不能修改草稿；可按 B 或点「取消发送」，或等回复到达后继续编辑。"
+                render()
+            }
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActionAt < 350) return
+        lastActionAt = now
+        deleteBurstUndoPushed = false
+        deleteBurstStep = 0
+        if (!performDeleteRepeatStep()) return
+        val runnable = object : Runnable {
+            override fun run() {
+                if (deleteRepeatRunnable !== this) return
+                if (isDestroyed || !DeleteRepeatPolicy.burstAllowed(recording, recognizing, sending, newChatConfirming)) {
+                    deleteRepeatRunnable = null
+                    return
+                }
+                if (performDeleteRepeatStep()) {
+                    handler.postDelayed(this, DeleteRepeatPolicy.INTERVAL_MS)
+                } else {
+                    deleteRepeatRunnable = null
+                }
+            }
+        }
+        deleteRepeatRunnable = runnable
+        handler.postDelayed(runnable, DeleteRepeatPolicy.INITIAL_DELAY_MS)
+    }
+
+    /** One delete step of an A-key press/hold; returns false when the draft cannot be deleted further. */
+    private fun performDeleteRepeatStep(): Boolean {
+        val before = screen.composerSnapshot()
+        if (!screen.deleteBackward()) return false
+        if (DeleteRepeatPolicy.shouldPushUndo(deleteBurstUndoPushed)) {
+            undoStack.add(before)
+            deleteBurstUndoPushed = true
+        }
+        deleteBurstStep++
+        notice = DeleteRepeatPolicy.noticeAfter(deleteBurstStep)
+        setIdleStatus()
+        render()
+        return true
+    }
+
+    /** Stops the A-key auto-repeat (key released, focus lost, paused or destroyed). */
+    private fun stopDeleteKeyRepeat() {
+        deleteRepeatRunnable?.let { handler.removeCallbacks(it) }
+        deleteRepeatRunnable = null
     }
 
     override fun onSend() {
@@ -1032,7 +1096,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 return true
             }
             config.confirmKey -> {
-                if (event.action == KeyEvent.ACTION_UP) onDelete()
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) startDeleteKeyRepeat()
+                    KeyEvent.ACTION_UP -> stopDeleteKeyRepeat()
+                }
                 return true
             }
             config.editKey -> {
@@ -1059,12 +1126,14 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     override fun onPause() {
+        stopDeleteKeyRepeat()
         if (::screen.isInitialized) screen.stopClock()
         if (!waitingForUserUnlock && ::recordingOverlay.isInitialized) cancelActiveCapture()
         super.onPause()
     }
 
     override fun onDestroy() {
+        stopDeleteKeyRepeat()
         unlockReceiver?.let { unregisterReceiver(it) }
         unlockReceiver = null
         if (waitingForUserUnlock) {

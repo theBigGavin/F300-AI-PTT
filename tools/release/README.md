@@ -1,6 +1,8 @@
 # 发布更新清单签名工具
 
 > **⚠️ 设备操作警告（2026-12-23）**：**禁止在该 DOSMONO T2 设备上运行 app instrumentation（androidTest APK / `am instrument`）**。Round 100 运行已有 TTS 测试后触发 ROM InstrumentationWatcher/system_server 崩溃，设备从 ADB/USB 失联且未自动恢复；恢复后运行 `tools/release/recover_after_instrumentation.ps1 -Apply` 清理测试包/WAV 并核验。详见 `docs/incident-2026-12-23-instrumentation-crash.md`。
+>
+> **2026-12-24 复核补充**：① 需要启动 `MainActivity` 的 UI 类仪器测试在本 ROM 已整体不可用（`ActivityScenario.launch` 必 45 s 超时；曾通过的 `SendCancelInstrumentedTest` 今天同样失败于 line 86；不启动 Activity 的 `ConversationVaultInstrumentedTest` 仍 `OK (1 test)`；force-stop 后重试无变化）——`DeleteRepeatInstrumentedTest` 已改为 `Assume.assumeNoException` 跳过，真机 `OK (2 tests)`（两项跳过，elapsed 103 s）；UI 仪器测试真跑需换无 lock-task 设备。② **`recover_after_instrumentation.ps1 -Apply` 不会自动重开 Kiosk**：instrumentation 后实测 `kiosk_enabled=false`、`mLockTaskModeState=NONE`，须手工：设置入口 427,77 → 下滑 → 「开启 Kiosk」`[367,396][448,457]`（tap 407,426）→ 确认「Kiosk 正在运行 · 单应用锁定」且 `mLockTaskModeState=LOCKED` → 返回 50,45。③ `dpm list-owners` 在该 ROM 不是有效命令，勿据此判定 Device Owner。④ instrumentation 会在 dropbox 产生 `system_server_wtf`（非 crash）；因为 dropbox 已达 1000 条轮换上限，历史 `system_server_crash` 计数会随轮转下降（42→41），**不能据此判断崩溃减少**，应以 `boot_id` 未变 + 无新 crash 条目为准。⑤ release androidTest 没有 `:app:assembleReleaseAndroidTest` 任务，须先 `:app:assembleDebugAndroidTest`，再用发布密钥 `apksigner` 重签 debug androidTest APK（`build_release.ps1` line 31/50–60 即此逻辑）。
 
 
 `sign_update_manifest.py` 用离线发布私钥为声谈更新清单生成 `signature`；App 用内置的 **CN=F300 ShengTan Release** RSA-2048 公钥（`UpdateSigning.RELEASE_PUBLIC_KEY_PEM`，证书 SHA-256 `238906f6…c252ed`）验证。公钥不是秘密；**私钥必须离线保管，禁止提交、发聊天或上传构建机**。
@@ -54,11 +56,11 @@ openssl pkcs12 -in /secure/offline/f300-release.p12 -nocerts -nodes -out /secure
 python tools/release/sign_update_manifest.py \
   --manifest deploy/update/update-manifest-unsigned.json \
   --key /secure/offline/release-private.pem \
-  --public-key deploy/update/release-public.pem \
+  --public-key /secure/offline/release-public.pem \
   --out deploy/update/update-manifest.json
 ```
 
-`--public-key` 可选用发布公钥（`.cache/release-pub.pem` 或从证书导出）自校验签名。成功后把**已签名清单**与 APK 上传到 HTTPS 更新源，并在设备私有 `config.json` 填 `updateUrl`（首次可用外部 `config.json` 导入，导入后外部副本被删除）。
+`--public-key` 可选用发布公钥自校验签名。**仓库里没有** `deploy/update/release-public.pem`（公钥是内置在 App 的 `UpdateSigning.RELEASE_PUBLIC_KEY_PEM`）；需要公钥文件时从证书导出（不是从私钥推导）：`keytool -exportcert -alias f300 -keystore .keystore/f300-release.jks -file release-cert.der` → `openssl x509 -inform der -in release-cert.der -noout -pubkey -out release-public.pem`（R123 用 `keytool` + Git 自带 `C:\Program Files\Git\usr\bin\openssl.exe` 实际操作通过；导出物放在受控临时目录并在完成后删除，勿入库）。证书 SHA-256 应为 `238906f6…c252ed`（与 `UpdateSigning.RELEASE_PUBLIC_KEY_PEM` 一致）。成功后把**已签名清单**与 APK 上传到 HTTPS 更新源，并在设备私有 `config.json` 填 `updateUrl`（首次可用外部 `config.json` 导入，导入后外部副本被删除）。
 
 ## 已入库示例
 
@@ -765,3 +767,5 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - **R119 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `1ea465b0`（mainDirty=False）克隆构建 4m31s、bridge 22/22、gate 43/43、compared=6、elapsed 295.9s；仅 debug APK 主树增量输出 `2684a3e0…` 与克隆 `bfe866f7…` 不一致，其余 5 项一致；`:app:packageDebug --rerun-tasks`（39 tasks，43s）+ `build_release` 后 dist 六项与克隆全部一致。
 
 - **R121 干净克隆**：`verify_clean_clone.ps1` 对 HEAD `2ccc6d4`（mainDirty=False）克隆构建 6m36s、bridge 22/22、gate 43/43、compared=6、elapsed 427s；production 3 项一致；debug/debugTest/releaseTest 增量输出与克隆不一致，`:app:packageDebug :app:packageDebugAndroidTest --rerun-tasks`（67 tasks，1m31s）+ `build_release` 后六项与克隆全部一致。
+
+- **R123（2026-12-24）**：① 新最终产物 kiosk `a237bebf…`（297,268,291 B；设备已装并核对 SHA）、release `c5740812…`、standalone `f37b4bcd…`、debug `88de1b0f…`、debugTest `2337e1d5…`、releaseTest `bf0bf7d7…`；JVM **56 suites / 271 tests / 0 failures / 0 skipped**、bridge 22/22、gate PASS 43/43（.cache/r123-build-release-gate.json）。② `deploy/update/update-manifest-0.4.1.example.json` 按新 kiosk 重签：diff 仅 sha256/notes/signature 三行，canonical_payload_sha256 `80b254a4959c2ce3a7dc3f9a2cec794437274e4bec0f38efe150155f2031dc5a`、signature_base64_len 344、RSA-2048/SHA256withRSA 验签通过；临时签名私钥/导出公钥已删、仓库无密钥。③ `tools/release/recover_after_instrumentation.ps1 -Apply` 的已知边界：只清理测试包/残留并核验版本与 SHA，**不重开 Kiosk**（instrumentation 后 `kiosk_enabled=false`、`mLockTaskModeState=NONE`，须手工设置页开启并确认 LOCKED）；`DeleteRepeatInstrumentedTest` 在本机因 `MainActivity` 无法由 instrumentation 启动而 `Assume` 跳过（`OK (2 tests)`，见上方警告块）。④ 干净克隆校验结论见本轮末尾追加。
