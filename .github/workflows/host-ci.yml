@@ -8,6 +8,10 @@ name: host-ci
 # Device build/reproducibility remains the local clean-clone + release-gate pipeline
 # (tools/release/verify_clean_clone.ps1); this workflow broadens automated coverage of the
 # host-side tooling on every push/PR.
+#
+# Supply-chain note (R130): third-party actions are pinned to immutable commit SHAs
+# (the commit each major tag currently resolves to) and Dependabot (.github/dependabot.yml)
+# proposes updates. Do not replace pins with floating tags.
 
 on:
   push:
@@ -29,12 +33,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
+
+      - name: Python syntax compile (first-party tools)
+        run: python -m compileall -q tools/agent-pairing tools/eval tools/release
 
       - name: Python unit tests (invite generator)
         run: python -m unittest discover -s tools/agent-pairing -p 'test_issue_invite.py' -v
@@ -43,9 +52,14 @@ jobs:
         run: python -m unittest discover -s tools/eval -p 'test_score_counting_asr.py' -v
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+
+      - name: Node syntax check (bridge sources)
+        run: |
+          node --check tools/dsh-a2ui-bridge/index.js
+          node --check tools/dsh-a2ui-bridge/client.js
 
       - name: DSH A2UI bridge unit tests
         run: node tools/dsh-a2ui-bridge/scripts/bridge-unit.mjs
