@@ -1,0 +1,12 @@
+{
+  "versionCode": 39,
+  "versionName": "0.4.2-https-mirror",
+  "apkUrl": "https://cdn.jsdelivr.net/gh/theBigGavin/F300-AI-PTT@main/deploy/update/test-manifests/missing-primary.bin",
+  "mirrors": [
+    "https://mirrors.aliyun.com/ubuntu/dists/noble/Release"
+  ],
+  "sha256": "26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184",
+  "size": 254968,
+  "notes": "R129 公网 HTTPS 镜像回退自检（非生产更新）：主地址为 jsDelivr 上不存在的文件（预期 HTTP 404），mirrors 指向 mirrors.aliyun.com 公开文本文件，验证公网 HTTPS 下载→镜像回退→SHA-256→存档校验拒绝；不可安装。",
+  "signature": "QgLPPSnzuePDCWLRG5uVMn/dIdX6upJ9ZV4wPeeeDI1pJ0el94ZpsoOSXtkDpAUlgWAFbRF7f/kLYsG5W3LwRFx6tzgDJVzhupbAVouP/aekWdyuRppgzXmSOSjIxia6oZG/AN3FR08FuSpdgWX74cac62nRsWfksvw+2j7AcJJ6cGaakAsQiD8/LmidaFEVF5vQkcO9+WEPxXiyxjWwCK5Z3586IKv2UHGeuCj/E+H/Rd1OneeajL7YFi2RZ1NtHIi9dNXdLd5c+b8MZMbZKpUOaLSYa/QO2jkKrl1VbaXsKvceVf479SAeVsFxCXU0eaIPYYZXgnvgYcSc8clX9w=="
+}

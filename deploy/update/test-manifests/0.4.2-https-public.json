@@ -1,0 +1,9 @@
+{
+  "versionCode": 39,
+  "versionName": "0.4.2-https-public",
+  "apkUrl": "https://mirrors.aliyun.com/ubuntu/dists/noble/Release",
+  "sha256": "26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184",
+  "size": 254968,
+  "notes": "R129 公网 HTTPS 运输自检（非生产更新）：清单由 GitHub/jsDelivr 公网 HTTPS 提供，apkUrl 指向 mirrors.aliyun.com 的公开文本文件（254,968 B），用于验证真实公网 HTTPS 清单验签→下载→SHA-256→存档校验拒绝；不是声谈安装包，不可安装。",
+  "signature": "SIO3frrsHA65kTFs4MBGERda7bN9wO7u5r/abXwwoWL4msXymLETdU3g4m4E462zuXovfnuWQodk9yd1+nQwC7hglQ6UTJC5881PJmVpCOMdjYWOYaOu4ND7GuYVFa1jtECNhIgONIzg0C8MO2223inA0CMzJZU3tXQMVqUliisJbEzW6mRZZgk0s+csLJaqHWr5tmDXGy/N/nyyyyHrFaoge4BZLeyADZVENSyvMTeyDFVNTJMwNuFSTHmdKoMbpAnzWJ033YGaL2kOel93hJbQDEkaEmFVu05k6mKfbQuO9zVz/7eoqwfaVLPDookxmiN6JRhZXX1wv+RXhck2qg=="
+}
