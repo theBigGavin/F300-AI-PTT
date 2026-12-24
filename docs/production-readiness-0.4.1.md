@@ -208,6 +208,13 @@
 
 **边界**：清单为测试专用、目标为第三方公开文本而非 APK，未触发真实 37→39 安装/DO 会话（已由 R85/R91/R109 单独覆盖）；jsDelivr 是第三方 CDN（GitHub 源、@commit 固定），mirror 清单首次检查遇瞬时失败、重试成功，UI 仅通用连接错误；未验证生产托管源、密钥轮换、多 CDN 对比（`raw.githubusercontent.com` 为 Let's Encrypt YR2/ISRG X1，设备不信任）；测试清单保留在公开仓库（不可安装任何东西），不应配置为生产 `updateUrl`。
 
+## 4.9 R130：host-ci 供应链加固（SHA 固定 + 语法检查 + Dependabot 非主更新，2026-12-24）
+
+- `.github/workflows/host-ci.yml`（`c6df410`）：`actions/checkout@11d5960a…`（v4/4.4.0）、`actions/setup-python@a26af69b…`（v5/5.6.0）、`actions/setup-node@49933ea5…`（v4/4.4.0）改为不可变 commit SHA；checkout `persist-credentials: false`；新增 `python -m compileall -q tools/agent-pairing tools/eval tools/release` 与 `node --check index.js` / `node --check client.js` 步骤；原有 4+6+22 项测试保留。本地：YAML 解析 OK、compileall exit 0、node --check 0。
+- `.github/dependabot.yml`：github-actions 周检、limit 5、`ci` 前缀；`eb273e3` 追加 ignore semver-major。Dependabot 启用后立即开出 3 个主版本 PR（checkout 4.4.0→7.0.1、setup-python 5.6.0→7.1.0、setup-node 4.4.0→7.2.0），**均未合并**；其 PR 运行 completed/success，说明 PR CI 生效；主版本升级未评审验证，待仓库管理员处理/关闭。
+- 托管验证（API 本轮限流 → 公开 Actions HTML 内嵌数据 + badge）：badge `host-ci - passing`；加固提交 run **51569537501**、Dependabot 微调 run **51570543841** 均 `WORKFLOW_RUN_STATUS_COMPLETED / WORKFLOW_RUN_CONCLUSION_SUCCESS`；Dependabot PR 运行 51569896014、51570034375、51570043165 亦 completed/success。
+- 边界：未取 API job/step 明细；固定在较旧主版本线；branch protection 未配置；托管 CI 仍仅主机侧测试/语法检查。无产品/APK 改动。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -218,6 +225,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 125（R130）：host-ci 供应链加固（Actions 锁定 commit SHA、persist-credentials:false、Python compileall + Node --check 步骤、Dependabot 仅非主更新；commit c6df410/eb273e3；run 51569537501/51570543841 completed/success，badge passing；Dependabot 3 个主版本 PR 未合并；无产品/APK 改动）。
 - Round 124（R129）：公网 HTTPS 更新运输端到端自检（纯验证；发布密钥签名的非生产自检清单 `f196d95` 经 jsDelivr 公网 HTTPS 提供：直连 → `发现 v0.4.2-https-public` → `更新包不是声谈安装包`；镜像回退 → `发现 v0.4.2-https-mirror` → `更新包不是声谈安装包（已尝试 2 个更新源）`；两次 updates 空、版本 38/base SHA 不变；清理后 boot 226、kiosk 未变、LOCKED、无新崩溃；无产品/APK 改动）。
 - Round 123（R128）：托管 CI GitHub Actions `host-ci.yml` 上线并验证首次运行成功（commit `3ed90e4`，run 51564912233，completed/success，约 24s；Python invite 4 项 + scorer 6 项 + bridge 22/22）；无产品/APK 改动，kiosk `1ec61b2f…` 未变）。
 - Round 122（R127）：审计锚点待发队列跨真实重启自动补发演练（纯验证；`adb reboot` 225→226；重启后端点不可达时新锚点 exportedAt 1798106888357 覆盖待发、JobScheduler 自动重试；服务器+reverse 就绪后 18:08:49 收到 400 B 同 exportedAt 锚点并清空待发/任务；清理后 boot 226、kiosk `1ec61b2f…` 未变、审计/config 未动）。
