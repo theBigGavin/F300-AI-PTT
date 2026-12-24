@@ -1,0 +1,51 @@
+name: host-ci
+
+# Host-side verification that runs on GitHub-hosted runners without a physical F300:
+#  - Python unit tests for the Agent pairing invite generator (including optional FRP TLS pinning)
+#    and the counting-ASR DP scorer used for long-utterance evaluation
+#  - DSH A2UI bridge unit tests with an in-process mock DSH (no model calls, no profile mutation)
+#
+# Device build/reproducibility remains the local clean-clone + release-gate pipeline
+# (tools/release/verify_clean_clone.ps1); this workflow broadens automated coverage of the
+# host-side tooling on every push/PR.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host unit tests (Python + DSH bridge)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python unit tests (invite generator)
+        run: python -m unittest discover -s tools/agent-pairing -p 'test_issue_invite.py' -v
+
+      - name: Python unit tests (counting ASR scorer)
+        run: python -m unittest discover -s tools/eval -p 'test_score_counting_asr.py' -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: DSH A2UI bridge unit tests
+        run: node tools/dsh-a2ui-bridge/scripts/bridge-unit.mjs
