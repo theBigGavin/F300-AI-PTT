@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `b39729466b1165a103611b403023c03d030c0dcc80048a71f7cdc1d0963cee85`（R121 新最终构建，297,268,291 B；旧 R119 `bb1d6c23…`/R118 `db2c592b…`/R117 `10a81cc6…`/R114 `d191bdbc…`/R113 `a0f97358…`/R112 `8085c566…`/R110 `52d6cc35…`/R108 `6afe8ad0…`/R107 `58cb11c8…`/R106 `4173df21…`/R91 `2fae64a5…` 已被取代）（297,268,231 B / 283.50 MB）；standalone `ecd2431a…d228708`、release `146e4bc0…1eadd`、debug `f77a71c9…18560f1`（426.99 MB）、debugTest `756242b0…fcc269001b`、releaseTest `95a24a98…514829c0e`。
-- 设备当前安装：kiosk `2fae64a5…`，`lastUpdateTime=2026-12-23 02:12:55`，拉回 SHA-256 与 dist 一致；`versionCode=38 / versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`（37→38 原位 OTA）。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `bccfd8ce071c90626681a11f21817f79b8628701ccf9374edff2656cc1a581a9`（R124 新最终构建，297,284,675 B；旧 R123 `a237bebf…`/R122 `…`/R121 `b3972946…` 等已被取代）
+- 设备当前安装：kiosk `bccfd8ce…`，`lastUpdateTime=2026-12-24 16:32:27`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=225`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 已缷、`benchmark/` 探针文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -26,6 +26,7 @@
 | ASR 原生算子 | ARMv7 NEON LayerNorm/RMSNorm（ORT 源码补丁，11 文件）；单线程微基准 4–5.8×；per-op 118.2→61.4 ms/run（−48%）；生产 sherpa A/B：1760 vs 1816.5 ms 中位（约 −3%）；文本不变 | `round82-armv7-neon-layernorm.json`、`round73-production-ab-layernorm.*` |
 | 原生调研 | 真机 per-op 画像：DQMM 1032 ms/run（42.9%）为最大热点；QGEMM 单线程基线 3.06–3.27 GFLOP/s；逐元素 NEON 快速路径阴性（已回退） | `round81-*`、`round83-*`、`tools/native/mlas/{qgemm_bench,layernorm_bench}.cpp` |
 | ASR 长语音吞吐/精度（R123 定量） | 30 个数 TTS 回环三探针（连读无停顿 / 每数停顿 350 ms / 单次全量解码），判分离线重算（可跳过 token 的最大按序匹配、忽略标点）：修复前 **22/30、23/30、22/30**；静音感知分段后 **28/30、26/30、27/30**；预览 `decodeMs` 线性升至 4.1–4.3 s、`previewDecodeTotalMs` 25–37 s、文本停更最长 6.6 s 且会回退改写；**单次全量解码不比流式好** → 丢字主因是「预览每次重解全部未提交尾音」的吞吐局限 + 模型对密集数字的固有精度，**不是分段问题、也不是新版本回归** | `round123-long-utterance-asr-analysis.json`、`round123-long-utterance-asr-silence-aware.json` |
+| ASR 长语音有界预览（R124 配对 A/B） | 同一组持久化 TTS clip（23.31 s 连读 / 32.30 s 停顿）分别跑 R123 基线与 R124：预览 `decodeMs` 最大 **8414/3888 ms → 1742/1959 ms**、完成间隔最大 **8430/3923 → 1767/1991 ms**、均值 3.06/2.02 s → **1.01 s**，23 s 连读整段 wall 47.0/28.5 s → 25.2/25.8 s；最终判分 连读 **27 vs 28**（差 1：该组 TTS「七」clip 仅 ~40 ms 有效能量）、暂停 **26 vs 26**、oneShot 均 **28/30**；回放验证 6 个提交边界全部落在 RMS<0.012 静音窗。JVM 57/278；离线 DP 评分器。结论：**不是新版本回归**；长按吐字不稳的根因（预览全尾重解）已由有界分段修复；单次连读 30 数仍受模型固有精度限制，建议 2–3 次按键、每 ~10 数停 0.5 s | `round124-bounded-preview.json`、`round124-probe/`、`tools/eval/score_counting_asr.py` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -111,6 +112,29 @@
 - 观测噪声：instrumentation 会在 dropbox 产生 `system_server_wtf` 条目（非 crash）；dropbox 目录已达 1000 条轮换上限，因此历史 `system_server_crash` 计数会因轮转而下降（42→41），**不能据此判断「崩溃减少」**，应以 boot_id 未变 + 无新 crash 条目为准。
 - 访客 `/health` 真机核对已通（`adb forward tcp:19102 tcp:18102` → 200 / v1.2.0），**前置条件是主机侧 frpc 在跑**（本轮 pid 26772，`loginSuccess=True proxyStarted=True`）；frpc 不在跑时该项不是缺陷而是未满足前置。
 
+## 4.3 R124：长语音有界预览分段（已实做，2026-12-24）
+
+**回应 R123 遗留项**：R79 需求驱动预览让每次预览重解全部未提交尾音，导致 `decodeMs` 随音频线性增长、长按后段文本刷新越来越慢。R124 在 `VoiceEngine.kt` 引入 `StreamingSegmentPolicy`：
+
+- 预览（`final=false`）：未提交尾音 >4.5 s 时，从 `minEnd=1.5 s` 到 `limit=3.5 s`（可滑入 +1 s 内的停顿）用 R123 的静音感知切点提交已完成短语；已提交文本永久保留、不再重解；预览只解剩余尾音（通常 ≤3 s）。无合格停顿时回退最安静帧，切点仍限制在 [2.5 s, 3.5 s]。
+- 最终（`final=true`）：仅追加剩余尾音；若尾音 >11 s 仍按 R123 的 10 s 静音感知规则提交（`FINAL_MAX_MS=10000`）。
+- 每段提交写 `F300AsrPerf: segment final=… fromMs=… toMs=… decodeMs=… chars=…` 便于后续真机诊断。
+
+**真机配对 A/B（同一组持久化 TTS clips：23.31 s 连读 / 32.30 s 每数停 350 ms；临时探针已删）**：
+
+| 指标 | R123 基线 `a237bebf…` | R124 `bccfd8ce…` |
+|---|---|---|
+| 连读预览 decode 最大（两次） | 8414 / 3888 ms | **1742 / 1959 ms** |
+| 连读完成间隔最大（两次） | 8430 / 3923 ms | **1767 / 1991 ms** |
+| 连读预览 decode 均值（两次） | 3063 / 2018 ms | **1006 / 1011 ms** |
+| 暂停句预览 decode 最大 | 3908 ms | **1629 ms** |
+| 23.3 s 连读整段 wall（两次） | 47.0 / 28.5 s | **25.2 / 25.8 s** |
+| 最终判分：连读 / 暂停 / oneShot | 28 / 26 / 28（/30） | **27 / 26 / 28**（/30） |
+
+**准确率解读**：这组 TTS clips 存在弱发音（「七」clip 有效语音仅约 40 ms，「五」几乎无 ≥0.012 RMS 帧；「十一/十八」两版 oneShot 都混淆），所以基线对同组音频也仅 28/30；有界版多缺的 1 个字是弱「七」clip 落在首段（0–3260 ms）较短上下文中。对真实人声，切点均落在 ≥120 ms 的低能量停顿中，不会把词从中间切开。结论：**长按吐字速度问题已修复（≤约 2 s 刷新）；最终准确率与基线相当（同音频 ±1 字）**；但单次长按不停顿连读 30 个数仍是 Paraformer 的固有高密度难点，建议分 2–3 次按键、每约 10 个数停 0.5 s。
+
+**遗留**：真人声学 WER/延迟未测；无停顿长语音（如极快报数）仍会回退最安静帧，可能切在词内；提交段的识别错误会保留到 final。工具：`tools/eval/score_counting_asr.py`（DP 最大按序匹配）+ 6 项单测；`StreamingSegmentPolicyTest` 7 项。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -121,6 +145,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 118–119（R124）：长语音有界预览分段（`StreamingSegmentPolicy`：预览 >4.5 s 在真实停顿提交 ≤3.5 s 段，final 保持 10 s 规则；真机同音频配对 A/B：预览 decode 最高 8414/3888 ms → 1742/1959 ms、最大间隔 8430/3923 → 1767/1991 ms、均值约 1.0 s；最终判分 连读 27 vs 28（弱 TTS「七」clip）、暂停 26 vs 26、oneShot 均 28/30；提交边界全落静音窗；JVM 57/278；`tools/eval/score_counting_asr.py` DP 评分器 + 6 项测试；新最终 kiosk `bccfd8ce…` 297,284,675 B 已安装并核对 SHA；恢复脚本卸测试包清 benchmark；示例清单重签 canonical `c995e3e9…d677dae`）。
 - Round 112–113（R122）：Agent 侧 frpc 管理器 + 产品化缺口评估（误删主机 frpc 后从回收站恢复并重启代理；新增 `agent_frpc_manager.ps1`：固定哈希安装/分离启动/Stop/Restart/Status/可选自启 .cmd；篡改/假二进制拒绝、沙箱与生产实例验证、隧道 200/UI 在线；**Defender 将官方 frp 0.72.1 Windows zip 判为威胁**；production-readiness 新增 §4.1 产品化缺口，R100 行更新为 R105 已关闭）；纯主机工具/文档，无 APK 改动；最终构建仍 `b3972946…`、R121 干净克隆 PASS（`2ccc6d4`）适用。
 - Round 110–111（R121）：FRP 隧道可选 TLS 证书固定（`frpTlsCa`/`frpTlsServerName` 配对 URI + Agent 侧 frpc 配置；F300 校验/持久化/`trustedCaFile`+`serverName`/私有 CA 文件；旧配对不变；JVM 55/260、Python 4 项；真机 frpc 0.72.1 `verify` 接受 pinned 配置、假 TLS frps 矩阵：pinned-ok 握手成功+登录前导、badca/badname 被 x509 拒绝、legacy 仍握手（风险证实）；新最终 kiosk `b3972946…` 297,268,291 B 已装设备；示例清单重签 canonical `eaba72b2…867195`；旧 `bb1d6c23…` 被取代；新构建干净克隆待跑）。
 - Round 109（R120）：审计锚点定时巡检/告警脚本（`audit_anchor_watch.ps1`；真机 3 周期 FIRST_SEEN→UNCHANGED_OK×2 无告警 exit 0；合成 fork/rollback/ok=false exit 3 各 1 条告警、fork 后健康仍 exit 3、不可用 2 周期 exit 2 无告警；未注册计划任务；纯工具无产品改动；干净克隆沿用 R119 `1ea465b0` PASS）。

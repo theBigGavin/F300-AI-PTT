@@ -193,17 +193,18 @@ class VoiceEngine(private val context: Context) {
                 val needSpace = left.last().isAsciiWordChar() && right.first().isAsciiWordChar()
                 return if (needSpace) "$left $right" else left + right
             }
-            val maxSegment = PttRecorder.SAMPLE_RATE * MAX_SEGMENT_SECONDS
-            val search = PttRecorder.SAMPLE_RATE * BOUNDARY_SEARCH_SECONDS
-            while (size - committedUntil > maxSegment + search) {
-                val upper = committedUntil + maxSegment
-                val boundary = AudioSegmentBoundary.chooseSilenceAware(
-                    samples = audio,
-                    minEnd = committedUntil + PttRecorder.SAMPLE_RATE * MIN_SEGMENT_SECONDS,
-                    limit = upper,
-                    overflowSamples = search,
-                ) ?: AudioSegmentBoundary.choose(audio, upper - search, upper)
+            // Previews commit finished phrases at pauses once the uncommitted tail exceeds the
+            // preview limit (Round 124), so every preview only re-decodes a bounded tail instead of
+            // the whole recording; final keeps the validated 10 s segmentation for any remaining tail.
+            while (true) {
+                val boundary = StreamingSegmentPolicy.nextBoundary(audio, committedUntil, size, final) ?: break
+                val segmentStartedAt = SystemClock.elapsedRealtime()
                 val part = decodeRange(committedUntil, boundary)
+                Log.i(
+                    PERF_TAG,
+                    "segment final=$final fromMs=${committedUntil * 1000 / PttRecorder.SAMPLE_RATE} " +
+                        "toMs=${boundary * 1000 / PttRecorder.SAMPLE_RATE} decodeMs=${SystemClock.elapsedRealtime() - segmentStartedAt} chars=${part.length}",
+                )
                 if (part.isNotEmpty()) {
                     val merged = join(committedText.toString(), part)
                     committedText.setLength(0); committedText.append(merged)
@@ -277,6 +278,64 @@ class VoiceEngine(private val context: Context) {
         const val MAX_SEGMENT_SECONDS = 10
         const val BOUNDARY_SEARCH_SECONDS = 1
         const val MIN_SEGMENT_SECONDS = 4
+    }
+}
+
+/**
+ * Chooses how much audio each preview may decode at once.
+ *
+ * The R123 measurements showed preview decode cost growing ~linearly with the uncommitted tail
+ * (0.2 s → 4.2 s), so visible text updates slowed from ~0.3 s to 4-7 s during a long press. Preview
+ * decodes therefore commit a finished phrase at a real pause as soon as the uncommitted tail passes
+ * the preview limit: the next preview only re-decodes the remaining bounded tail. Committed text is
+ * never re-decoded (final appends only the remaining tail). Short utterances and the final decode
+ * of any remaining >10 s tail keep the validated R123 silence-aware 10 s segmentation.
+ */
+internal object StreamingSegmentPolicy {
+    data class Limits(val maxMs: Long, val minMs: Long, val overflowMs: Long)
+
+    /** Final decode: the validated R123 rule (10 s cap, ≥120 ms pause search window ±1 s). */
+    const val FINAL_MAX_MS = 10_000L
+    const val FINAL_MIN_MS = 4_000L
+    const val FINAL_OVERFLOW_MS = 1_000L
+
+    /** Preview decode: tail is committed at a pause once it exceeds 4.5 s, bounding each preview. */
+    const val PREVIEW_MAX_MS = 3_500L
+    const val PREVIEW_MIN_MS = 1_500L
+    const val PREVIEW_OVERFLOW_MS = 1_000L
+
+    fun limits(final: Boolean): Limits =
+        if (final) Limits(FINAL_MAX_MS, FINAL_MIN_MS, FINAL_OVERFLOW_MS)
+        else Limits(PREVIEW_MAX_MS, PREVIEW_MIN_MS, PREVIEW_OVERFLOW_MS)
+
+    fun shouldCommit(tailMs: Long, final: Boolean): Boolean {
+        val limits = limits(final)
+        return tailMs > limits.maxMs + limits.overflowMs
+    }
+
+    /**
+     * Next segment boundary for the uncommitted tail, or null while it is still within the limit.
+     * A silence-aware cut at a real pause is preferred; the old quietest-frame rule is the fallback.
+     */
+    fun nextBoundary(
+        samples: FloatArray,
+        committedUntil: Int,
+        size: Int,
+        final: Boolean,
+        sampleRate: Int = PttRecorder.SAMPLE_RATE,
+    ): Int? {
+        val limits = limits(final)
+        val maxSamples = (sampleRate * limits.maxMs / 1000L).toInt()
+        val minSamples = (sampleRate * limits.minMs / 1000L).toInt()
+        val overflowSamples = (sampleRate * limits.overflowMs / 1000L).toInt()
+        if (size - committedUntil <= maxSamples + overflowSamples) return null
+        val upper = committedUntil + maxSamples
+        return AudioSegmentBoundary.chooseSilenceAware(
+            samples = samples,
+            minEnd = committedUntil + minSamples,
+            limit = upper,
+            overflowSamples = overflowSamples,
+        ) ?: AudioSegmentBoundary.choose(samples, upper - overflowSamples, upper)
     }
 }
 
