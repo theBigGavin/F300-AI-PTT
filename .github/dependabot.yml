@@ -9,5 +9,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Only propose updates within the currently pinned major lines. Major action
+    # bumps can change runner requirements and must be reviewed manually
+    # (update the SHA pin + version comment in host-ci.yml together).
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
     commit-message:
       prefix: "ci"
