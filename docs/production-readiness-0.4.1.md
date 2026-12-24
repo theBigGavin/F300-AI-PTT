@@ -252,3 +252,5 @@
 - **R121 干净克隆**：HEAD `2ccc6d4`（mainDirty=False）BUILD SUCCESSFUL 6m36s、bridge 22/22、gate 43/43、compared=6、elapsed 427s；克隆输出 kiosk `b3972946…`、release `42968130…`、standalone `1ab8c543…`、debug `3294075e…`（447,745,929 B）、debugTest `91ec4cb7…`（820,291 B）、releaseTest `fb035875…`（826,819 B）；production 3 项首次一致，debug/test 经 `--rerun-tasks` 归一后六项与克隆全部一致。
 
 - **R124 干净克隆**：HEAD `83e8e62`（mainDirty=False）BUILD SUCCESSFUL 8m4s、bridge 22/22、gate 43/43、compared=6、elapsed 561.8s；克隆输出 kiosk `bccfd8ce…`、release `5df5d267…`、standalone `8fca5bf0…`、debug `dcc65694…`（447,745,929 B）、debugTest `9debcf43…`（823,855 B）、releaseTest `8c329c35…`（830,915 B）；production 3 项首次一致，debug/test 经 `--rerun-tasks` 归一后六项与克隆全部一致。
+
+- **R126 干净克隆**：HEAD `8086063`（mainDirty=False）BUILD SUCCESSFUL 5m44s、bridge 22/22、gate 43/43、compared=6、elapsed 371.9s；克隆输出 kiosk `1ec61b2f…`、release `1c6eb4ea…`、standalone `efd6ac9d…`、debug `1aefc4c8…`（447,762,313 B）、debugTest `8af23e54…`（823,847 B）、releaseTest `6b432e57…`（830,915 B）；production 3 项首次一致，debug/test 经 `--rerun-tasks` 归一后六项与克隆全部一致。
