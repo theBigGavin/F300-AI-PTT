@@ -21,6 +21,7 @@
 | 领域 | 已验证 | 关键证据 |
 |---|---|---|
 | 构建/发布工程 | 干净克隆逐字节一致（6 APK）、gate 43/43、bridge 22/22、JVM 52 suites/233 tests；debug 强制 `--rerun-tasks` 归一 | `round82-clean-clone-*`、`round82-build-release*.log`、`round82-repackage-debug.log` |
+| 托管 CI（R128） | `.github/workflows/host-ci.yml`：每次 push main/PR/手动触发在 GitHub-hosted ubuntu-latest 跑 Python invite 生成器 4 项 + counting-ASR 评分器 6 项 + DSH bridge 单元 22/22；首次运行 **run 51564912233** `completed/success`（约 24s），job 各步骤全部 success；本地等价输出 4 OK / 6 OK / 22/22。Android JVM/构建/干净克隆/真机仍走本地 gate（hosted runner 无 SDK/模型/F300） | `round128-hosted-ci.json`、`round128-host-ci-run-*.json`、`.github/workflows/host-ci.yml` |
 | 离线 ASR | 真实 PTT→麦克风→离线 Paraformer→草稿/发送；部分结果/修订/最终回写；声学回环（TTS 外放→麦克风）多次成功；F9/F10/F11 真实按键 | `round79-asr-streaming-latency-live-corrections.json`、`round76-*`、`round82-acoustic-*` |
 | ASR 性能（应用层） | 首字 2.97s→约 0.66–1.44s；修订随解码即时刷新并同步暂定草稿；尾静音复用松手→草稿 0.25–1.45s；松手仍在说话时回退全量解码（约 2.5–4.7s） | `round79-*`、`round82-operator-profile-comparison.txt` |
 | ASR 原生算子 | ARMv7 NEON LayerNorm/RMSNorm（ORT 源码补丁，11 文件）；单线程微基准 4–5.8×；per-op 118.2→61.4 ms/run（−48%）；生产 sherpa A/B：1760 vs 1816.5 ms 中位（约 −3%）；文本不变 | `round82-armv7-neon-layernorm.json`、`round73-production-ab-layernorm.*` |
@@ -70,7 +71,7 @@
 | **P2** | ASR 最坏松手延迟 / QGEMM | 松手时仍在说话最坏约 2.5–4.7s（在途预览不可取消 + 全量解码）；DQMM/ARMv7 QGEMM 占 42.9%，尚未有更快的自研内核 | 在 `qgemm_bench` 基础上实验自定义/特化内核或图融合；用生产 sherpa A/B 验证；评估双 recognizer/可取消推理 |
 | **P2** | A2UI 真实模型/发送/多轮 | 真实 DSH 会话与 A2UI 卡片已通，但真实大模型 DraftProposal/多轮边界/异常回复覆盖仍有限 | 补充真实模型长对话/异常/取消/重试回归 |
 | **P2** | 其他 | Kiosk 4 位 PIN 熵有限、无应用内改 PIN UI、无递增惩罚；内置 frpc 监督整进程被杀；TTS filler 对比；扫码确认三态/超时；旧 VoiceUi 等 | 按产品优先级排期 |
-| **P3** | 文档/证据本地化 | `verification/audit-2026-12-21/` 被 gitignore（仅本地）；干净克隆复用本机 `.toolchain`/密钥/Gradle 缓存，非托管 CI | 发布时归档证据包；逐步把关键证据/脚本纳入可复现流水线 |
+| **P3** | 文档/证据本地化 | `verification/audit-2026-12-21/` 被 gitignore（仅本地）；干净克隆复用本机 `.toolchain`/密钥/Gradle 缓存，主机侧 Python/bridge 已有托管 CI（R128 host-ci）；Android 构建/干净克隆仍为本地流水线（非托管 CI） | 发布时归档证据包；逐步把关键证据/脚本纳入可复现流水线 |
 
 ## 4.1 产品化缺口（对外销售前，R122 评估）
 
@@ -181,6 +182,18 @@
 
 **边界**：重启前待发的 `1798106806375` 版本被启动后新锚点覆盖，实际送达的是重启后的 `1798106888357`；Kiosk 自动启动并重新调度同一任务 ID，因此未隔离验证「未被应用重排的持久任务实例独立跨重启触发」；有意正常重启非断电；回环 HTTP。
 
+## 4.7 R128：托管 CI（GitHub Actions host-ci，已上线并验证首次成功）
+
+- 新增 `.github/workflows/host-ci.yml`：`push`（main）/`pull_request`/`workflow_dispatch`；`permissions: contents: read`；job `host-tests` on `ubuntu-latest`（timeout 10min）：
+  1. `actions/checkout@v4`；`actions/setup-python@v5`（3.12）；
+  2. `python -m unittest discover -s tools/agent-pairing -p 'test_issue_invite.py' -v`（4 项：邀请/FRP TLS pinning）；
+  3. `python -m unittest discover -s tools/eval -p 'test_score_counting_asr.py' -v`（6 项：DP 评分器）；
+  4. `actions/setup-node@v4`（22）；`node tools/dsh-a2ui-bridge/scripts/bridge-unit.mjs`（22/22）。
+- 本地等价复跑：4 tests OK（0.059s）、6 tests OK（0.003s）、bridge 22/22 passed。
+- 推送提交 `3ed90e4` 后自动触发 **run 51564912233**（host-ci #1，run_number 1，attempt 1，event push，head `3ed90e4…`）：`created 10:23:33Z → updated 10:23:57Z`，**status=completed, conclusion=success**；job 159368974569「Host unit tests (Python + DSH bridge）」runner GitHub Actions 1000007692，所有 step（checkout、Python setup、invite 测试、scorer 测试、Node setup、bridge 测试、post steps、Complete job）均 `success`。通过 GitHub REST API 公开端点核对（HTTP 200）。
+- 结论：主机侧工具链新增托管 CI 自动回归；与本地 `build_release.ps1`/`verify_clean_clone.ps1`/真机 gate 互补。
+- 边界：托管 CI 不含 Android 构建/JVM 单测/干净克隆/真机（hosted runner 无 Windows 工具链、Android SDK/NDK、模型资产、物理 F300）；runner 原始日志 ZIP 需仓库 admin（API 403），以公开 run/job/step 结论 + 本地等价输出为证；actions 按主版本 tag 引用未锁 SHA；未配置 branch protection/required check；无产品/APK 改动。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -191,6 +204,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 123（R128）：托管 CI GitHub Actions `host-ci.yml` 上线并验证首次运行成功（commit `3ed90e4`，run 51564912233，completed/success，约 24s；Python invite 4 项 + scorer 6 项 + bridge 22/22）；无产品/APK 改动，kiosk `1ec61b2f…` 未变）。
 - Round 122（R127）：审计锚点待发队列跨真实重启自动补发演练（纯验证；`adb reboot` 225→226；重启后端点不可达时新锚点 exportedAt 1798106888357 覆盖待发、JobScheduler 自动重试；服务器+reverse 就绪后 18:08:49 收到 400 B 同 exportedAt 锚点并清空待发/任务；清理后 boot 226、kiosk `1ec61b2f…` 未变、审计/config 未动）。
 - Round 121（R126）：审计锚点上报可选 CA 固定（`auditAnchorCaPem`）+ 失败诊断日志（产品改动；`AuditAnchorTlsPinnedTest` 5 项真实 TLS 单测；JVM 58/283；真机 kiosk `1ec61b2f…` 本机 TLS 服务下两次 POST 400 B 送达、Bearer/头/正文/exportedAt 核对、无待发；去 CA 后 TLS 失败 `Trust anchor…` 且待发+重试保留；新最终 kiosk `1ec61b2f…` 297,284,675 B 已安装；示例清单重签 canonical `3454bcdb…f9672059`；旧 `bccfd8ce…` 被取代）。
 - Round 120（R125）：审计锚点真实公网 HTTPS 上报验证（纯验证；`echo.zuplo.io/post` 经 GTS R4→GlobalSign Root CA 两次成功清空 outbox/取消任务；`ntfy.sh`、`httpbin.org/post` 为 LE 新链→Root YE→ISRG X2，设备 148 根无 ISRG/GTS 而 TLS 失败，待发 400 B + 重试任务保留；结论：生产管理端须用 Android 7.1 兼容链或应用 CA 固定；无 APK 改动，kiosk `bccfd8ce…` 未变）。
