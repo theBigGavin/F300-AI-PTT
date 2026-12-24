@@ -27,6 +27,7 @@
 | 原生调研 | 真机 per-op 画像：DQMM 1032 ms/run（42.9%）为最大热点；QGEMM 单线程基线 3.06–3.27 GFLOP/s；逐元素 NEON 快速路径阴性（已回退） | `round81-*`、`round83-*`、`tools/native/mlas/{qgemm_bench,layernorm_bench}.cpp` |
 | ASR 长语音吞吐/精度（R123 定量） | 30 个数 TTS 回环三探针（连读无停顿 / 每数停顿 350 ms / 单次全量解码），判分离线重算（可跳过 token 的最大按序匹配、忽略标点）：修复前 **22/30、23/30、22/30**；静音感知分段后 **28/30、26/30、27/30**；预览 `decodeMs` 线性升至 4.1–4.3 s、`previewDecodeTotalMs` 25–37 s、文本停更最长 6.6 s 且会回退改写；**单次全量解码不比流式好** → 丢字主因是「预览每次重解全部未提交尾音」的吞吐局限 + 模型对密集数字的固有精度，**不是分段问题、也不是新版本回归** | `round123-long-utterance-asr-analysis.json`、`round123-long-utterance-asr-silence-aware.json` |
 | ASR 长语音有界预览（R124 配对 A/B） | 同一组持久化 TTS clip（23.31 s 连读 / 32.30 s 停顿）分别跑 R123 基线与 R124：预览 `decodeMs` 最大 **8414/3888 ms → 1742/1959 ms**、完成间隔最大 **8430/3923 → 1767/1991 ms**、均值 3.06/2.02 s → **1.01 s**，23 s 连读整段 wall 47.0/28.5 s → 25.2/25.8 s；最终判分 连读 **27 vs 28**（差 1：该组 TTS「七」clip 仅 ~40 ms 有效能量）、暂停 **26 vs 26**、oneShot 均 **28/30**；回放验证 6 个提交边界全部落在 RMS<0.012 静音窗。JVM 57/278；离线 DP 评分器。结论：**不是新版本回归**；长按吐字不稳的根因（预览全尾重解）已由有界分段修复；单次连读 30 数仍受模型固有精度限制，建议 2–3 次按键、每 ~10 数停 0.5 s | `round124-bounded-preview.json`、`round124-probe/`、`tools/eval/score_counting_asr.py` |
+| 审计锚点真实公网 HTTPS（R125） | 设备 R124 `bccfd8ce…`：`https://echo.zuplo.io/post`（GTS R4→GlobalSign Root CA）→ 两次启动均无待发/无重试任务、锚点 exportedAt 更新 → 真实公网 HTTPS POST 2xx 成功；`https://ntfy.sh`、`https://httpbin.org/post`（LE YE1/YE2→Root YE→ISRG X2/X1）主机同请求 200，但设备 DNS 解析后 TLS 失败 → 待发 400 B + attempts=1 + 持久重试任务保留。设备 148 个系统根含 GlobalSign/DigiCert/USERTrust，**无 ISRG/GTS/Amazon 等新根**。生产管理端需用 Android 7.1 可验证的链或应用内 CA 固定；outbox 失败关闭行为符合设计 | `round125-real-https-audit.json`、`round125-https/` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -135,6 +136,20 @@
 
 **遗留**：真人声学 WER/延迟未测；无停顿长语音（如极快报数）仍会回退最安静帧，可能切在词内；提交段的识别错误会保留到 final。工具：`tools/eval/score_counting_asr.py`（DP 最大按序匹配）+ 6 项单测；`StreamingSegmentPolicyTest` 7 项。
 
+## 4.4 R125：审计锚点真实公网 HTTPS 上报验证（2026-12-24）
+
+**目的**：关闭 R113–R119 遗留边界「设备只测过回环 HTTP，真实公网 HTTPS 管理端未测」。在设备 R124 `bccfd8ce…` 上用临时 `auditAnchorUrl` 实测三类公网 HTTPS 端点，原 47 B config 事后恢复。
+
+| 端点 | 主机 curl（应用同款头/正文） | 设备结果 | 证书链 / 原因 |
+|---|---|---|---|
+| `https://echo.zuplo.io/post` | 200 | **成功**：两次启动后待发/重试任务均不存在，锚点 exportedAt 1798103522769、1798103606592 更新 | zuplo.io ← GTS WE1 ← GTS Root R4（由 **GlobalSign Root CA** 交叉签名，设备根库 `b0f3e76e.0` 存在） |
+| `https://httpbin.org/post` | 200，回显正文==锚点 JSON、`X-F300-Audit-Anchor` 正确 | **TLS 失败**：DNS 已解析（54.172.45.38/44.209.237.184）；待发 `audit-anchor-pending.json` 400 B 保留 + 持久任务待执行（重试 job 运行 attempts=1） | Let's Encrypt YE2 → Root YE → ISRG Root X2（X1 交叉签名）；设备 148 个根中 **无 ISRG/Let's Encrypt、无 GTS/Google Trust、无 Amazon/ZeroSSL/Sectigo** |
+| `https://ntfy.sh/<topic>` | 200，消息正常回显（id 57JuVrMgQvs3） | 同上失败；主机轮询主题仅见主机探针消息、无设备锚点，待发 attempts=1、任务保持 | Let's Encrypt YE1 → Root YE → ISRG Root X2；设备不信任 |
+
+**结论**：① F300 Android 7.1 的系统信任库较旧（148 根，含 GlobalSign/DigiCert/USERTrust 等，无 2021 后新根）；真实公网 HTTPS 上报只有在端点证书链可验证时才成功（zuplo 已验证两次，成功清空 outbox/取消任务）。② 使用 Let's Encrypt 新链的现代端点（ntfy/httpbin/postman-echo）在设备上 TLS 失败，**主机可访问不代表 F300 可访问**；失败时应用按设计保留待发锚点并由 JobScheduler 退避重试（fail-closed，非静默成功）。③ **产品要求**：生产审计管理端证书需锚定 Android 7.1 受信根（GlobalSign/DigiCert/USERTrust 等）或后续为 `AuditAnchorReporter` 增加可配置的 CA 固定；当前失败原因无日志（best-effort 静默），建议补失败日志/指标。
+
+**边界**：真实 HTTPS 成功仅证明 2xx/TLS；精确 400 B 正文/头由 R113 回环服务器捕获，并以同正文 curl 验证 httpbin/ntfy 可接受；Bearer 令牌仅回环验证（R117）；失败根因由设备根库 + 主机同请求 200 + 设备失败/成功对照推断，未取到应用异常日志；仅一个成功端点（第三方 echo 服务，非生产管理端）；ntfy 测试主题含非敏感锚点哈希/计数与主机探针，无令牌/秘密；无产品/APK 改动，最终 kiosk `bccfd8ce…` 未变。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -145,6 +160,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 120（R125）：审计锚点真实公网 HTTPS 上报验证（纯验证；`echo.zuplo.io/post` 经 GTS R4→GlobalSign Root CA 两次成功清空 outbox/取消任务；`ntfy.sh`、`httpbin.org/post` 为 LE 新链→Root YE→ISRG X2，设备 148 根无 ISRG/GTS 而 TLS 失败，待发 400 B + 重试任务保留；结论：生产管理端须用 Android 7.1 兼容链或应用 CA 固定；无 APK 改动，kiosk `bccfd8ce…` 未变）。
 - Round 118–119（R124）：长语音有界预览分段（`StreamingSegmentPolicy`：预览 >4.5 s 在真实停顿提交 ≤3.5 s 段，final 保持 10 s 规则；真机同音频配对 A/B：预览 decode 最高 8414/3888 ms → 1742/1959 ms、最大间隔 8430/3923 → 1767/1991 ms、均值约 1.0 s；最终判分 连读 27 vs 28（弱 TTS「七」clip）、暂停 26 vs 26、oneShot 均 28/30；提交边界全落静音窗；JVM 57/278；`tools/eval/score_counting_asr.py` DP 评分器 + 6 项测试；新最终 kiosk `bccfd8ce…` 297,284,675 B 已安装并核对 SHA；恢复脚本卸测试包清 benchmark；示例清单重签 canonical `c995e3e9…d677dae`）。
 - Round 112–113（R122）：Agent 侧 frpc 管理器 + 产品化缺口评估（误删主机 frpc 后从回收站恢复并重启代理；新增 `agent_frpc_manager.ps1`：固定哈希安装/分离启动/Stop/Restart/Status/可选自启 .cmd；篡改/假二进制拒绝、沙箱与生产实例验证、隧道 200/UI 在线；**Defender 将官方 frp 0.72.1 Windows zip 判为威胁**；production-readiness 新增 §4.1 产品化缺口，R100 行更新为 R105 已关闭）；纯主机工具/文档，无 APK 改动；最终构建仍 `b3972946…`、R121 干净克隆 PASS（`2ccc6d4`）适用。
 - Round 110–111（R121）：FRP 隧道可选 TLS 证书固定（`frpTlsCa`/`frpTlsServerName` 配对 URI + Agent 侧 frpc 配置；F300 校验/持久化/`trustedCaFile`+`serverName`/私有 CA 文件；旧配对不变；JVM 55/260、Python 4 项；真机 frpc 0.72.1 `verify` 接受 pinned 配置、假 TLS frps 矩阵：pinned-ok 握手成功+登录前导、badca/badname 被 x509 拒绝、legacy 仍握手（风险证实）；新最终 kiosk `b3972946…` 297,268,291 B 已装设备；示例清单重签 canonical `eaba72b2…867195`；旧 `bb1d6c23…` 被取代；新构建干净克隆待跑）。
