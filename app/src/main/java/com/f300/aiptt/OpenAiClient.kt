@@ -374,6 +374,68 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /** R160: read the live session's effective DSH permission preset and process catalog. */
+    internal fun fetchPermissionState(config: AppConfig, sessionId: String): DshPermissionState {
+        if (config.testMode) {
+            return DshPermissionState(ok = false, available = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取权限预设。")
+        }
+        if (sessionId.isBlank()) {
+            return DshPermissionState(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/permissions?sessionId=" + java.net.URLEncoder.encode(sessionId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshPermissionJson.parse(body)
+                } else {
+                    DshPermissionJson.errorResponse(body, "http_${response.code}", "无法读取 DSH 权限预设（HTTP ${response.code}）。")
+                }
+            }
+        } catch (_: Throwable) {
+            DshPermissionState(ok = false, available = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
+        }
+    }
+
+    /**
+     * R160: ask DSH to apply a preset to the exact live session. DSH updates the sandbox and
+     * approval knobs synchronously; the response is re-read from the host and may carry actual
+     * state even when the switch reported an error.
+     */
+    internal fun switchPermissionPreset(config: AppConfig, sessionId: String, preset: String): DshPermissionState {
+        if (config.testMode) {
+            return DshPermissionState(ok = false, available = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法切换权限预设。")
+        }
+        if (sessionId.isBlank()) {
+            return DshPermissionState(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        if (preset.isBlank()) {
+            return DshPermissionState(ok = false, errorCode = "invalid_preset", errorMessage = "请选择有效的权限预设。")
+        }
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim()).put("preset", preset.trim())
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/permission")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshPermissionJson.parse(body)
+                } else {
+                    DshPermissionJson.errorResponse(body, "http_${response.code}", "切换权限预设失败（HTTP ${response.code}）。")
+                }
+            }
+        } catch (_: Throwable) {
+            DshPermissionState(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，权限切换结果未确认；请稍后刷新权限状态。")
+        }
+    }
+
     /** R153: read-only host DSH attachment stats (GET /shengtan/storage); null when unavailable. */
     internal fun fetchHostStorage(config: AppConfig): JSONObject? {
         if (config.testMode) return null

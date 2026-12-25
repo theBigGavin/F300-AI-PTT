@@ -61,6 +61,9 @@ class TeSettingsActivity : Activity() {
     /** R159: live context usage display + manual compaction via ShengTan toast menu. */
     private lateinit var contextSub: TextView
     private lateinit var contextButton: TextView
+    /** R160: per-live-session DSH permission preset selection. */
+    private lateinit var permissionSub: TextView
+    private lateinit var permissionButton: TextView
     private lateinit var sessionStore: AgentSessionStore
     private lateinit var appUpdater: AppUpdater
     private val handler = Handler(Looper.getMainLooper())
@@ -85,6 +88,11 @@ class TeSettingsActivity : Activity() {
     private var contextError = ""
     private var contextStartedAt = 0L
     private var contextLoadTicket = 0
+    private var permissionState: DshPermissionState? = null
+    private var permissionLoading = false
+    private var permissionBusy = false
+    private var permissionError = ""
+    private var permissionLoadTicket = 0
     private val contextBusyTicker = object : Runnable {
         override fun run() {
             if (isDestroyed || !contextBusy || !::contextSub.isInitialized) return
@@ -201,6 +209,7 @@ class TeSettingsActivity : Activity() {
                 loadContextStatus()
             }
         }
+        if (::permissionSub.isInitialized && !permissionLoading && !permissionBusy) loadPermissionState()
         if (AppPreferences.kioskEnabled(this)) {
             KioskController.enter(this)
             scheduleKioskRefresh()
@@ -362,9 +371,9 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    // 02 DSH controls (R157 model switching; R158 team collaboration; future commands join here)
+    // 02 DSH controls (R157 model; R158 team; R159 context; R160 permissions; future commands join here)
     private fun buildDshSection(): LinearLayout =
-        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型、团队协作与上下文 · 点按操作，无需输入法").apply {
+        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型、团队、上下文与权限 · 点按操作，无需输入法").apply {
             val rows = LinearLayout(this@TeSettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, ui.dp(8), 0, 0)
@@ -381,6 +390,10 @@ class TeSettingsActivity : Activity() {
             contextSub = context.second
             contextButton = context.third
             rows.addView(context.first)
+            val permission = deviceRow("lock", "权限设置", "正在读取当前实时会话的权限预设…", "读取中…") { onPermissionMenu() }
+            permissionSub = permission.second
+            permissionButton = permission.third
+            rows.addView(permission.first)
             addView(rows)
         }
 
@@ -1030,6 +1043,227 @@ class TeSettingsActivity : Activity() {
                     contextError = response.errorMessage.ifBlank { "请稍后重试。" }
                     TeToast.show(this, "压缩上下文失败：$contextError", 5200L)
                     loadContextStatus()
+                }
+            }
+        }
+    }
+
+    // R160: per-live-session permission presets. The menu is app-drawn and every change requires
+    // an explicit ShengTan confirmation dialog; the high-risk preset uses the destructive style.
+    private fun setPermissionButton(label: String, enabled: Boolean) {
+        if (!::permissionButton.isInitialized) return
+        permissionButton.text = label
+        permissionButton.isEnabled = enabled
+        permissionButton.alpha = if (enabled) 1f else 0.5f
+        permissionButton.setTextColor(palette.onCard)
+    }
+
+    private fun loadPermissionState() {
+        if (permissionLoading || permissionBusy) return
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            permissionState = null
+            permissionError = ""
+            permissionLoading = false
+            renderPermissionState()
+            return
+        }
+        permissionLoading = true
+        permissionError = ""
+        val ticket = ++permissionLoadTicket
+        renderPermissionState()
+        dshExecutor.execute {
+            val response = aiClient.fetchPermissionState(cfg, sid)
+            handler.post {
+                if (isDestroyed || ticket != permissionLoadTicket) return@post
+                permissionLoading = false
+                if (response.ok) {
+                    permissionState = response
+                    permissionError = ""
+                } else {
+                    permissionState = null
+                    permissionError = response.errorMessage.ifBlank { "无法读取权限预设。" }
+                }
+                renderPermissionState()
+            }
+        }
+    }
+
+    private fun renderPermissionState() {
+        if (!::permissionSub.isInitialized) return
+        val state = permissionState
+        when {
+            permissionLoading -> {
+                permissionSub.text = "正在读取当前实时会话的权限预设…"
+                permissionSub.setTextColor(palette.muted)
+                permissionButton.contentDescription = "正在读取权限预设"
+                setPermissionButton("读取中…", false)
+            }
+            permissionBusy -> {
+                permissionSub.text = "正在切换权限预设…"
+                permissionSub.setTextColor(palette.muted)
+                permissionButton.contentDescription = "正在切换权限预设"
+                setPermissionButton("切换中…", false)
+            }
+            state == null -> {
+                val missingSession = runtime.current()?.let { sessionStore.sessionId(it.agentId) }.isNullOrBlank()
+                permissionSub.text = if (missingSession) "当前会话尚未建立 · 先完成一次语音对话" else "读取失败：$permissionError"
+                permissionSub.setTextColor(if (missingSession) palette.muted else palette.danger)
+                permissionButton.contentDescription = "重试读取权限预设"
+                setPermissionButton(if (missingSession) "不可用" else "重试", !missingSession)
+            }
+            !state.available || !state.live -> {
+                val row = DshPermissionFormat.rowLine(state)
+                permissionSub.text = row
+                permissionSub.setTextColor(palette.muted)
+                permissionButton.contentDescription = "权限设置不可用，当前会话未实时运行"
+                setPermissionButton("不可用", false)
+            }
+            state.options.isEmpty() || state.currentValue.isBlank() -> {
+                permissionSub.text = "当前 DSH 未返回可用的权限预设"
+                permissionSub.setTextColor(palette.danger)
+                permissionButton.contentDescription = "重试读取权限预设"
+                setPermissionButton("重试", true)
+            }
+            else -> {
+                val row = DshPermissionFormat.rowLine(state)
+                val risky = DshPermissionFormat.isHighRisk(state.currentValue)
+                permissionSub.text = row
+                permissionSub.setTextColor(if (risky) palette.danger else palette.muted)
+                permissionButton.contentDescription = "权限设置，${row.removePrefix("当前：")}，点按打开指令菜单"
+                setPermissionButton("调整", true)
+            }
+        }
+    }
+
+    private fun onPermissionMenu() {
+        if (permissionBusy) {
+            TeToast.show(this, "正在切换权限预设，请稍候…")
+            return
+        }
+        if (permissionLoading) {
+            TeToast.show(this, "正在读取权限预设，请稍候…")
+            return
+        }
+        val state = permissionState
+        if (state == null) {
+            TeToast.show(this, "正在重新读取权限预设…")
+            loadPermissionState()
+            return
+        }
+        if (!state.live) {
+            TeToast.show(this, "当前会话未在主机实时运行，先完成一次语音对话后再切换权限。", 3600L)
+            loadPermissionState()
+            return
+        }
+        if (state.options.isEmpty() || state.currentValue.isBlank()) {
+            TeToast.show(this, "当前 DSH 未返回可用的权限预设，正在重试…")
+            loadPermissionState()
+            return
+        }
+        val currentLabel = DshPermissionFormat.label(state.currentValue, state.currentOption)
+        val menu = TeMenu(
+            this,
+            "权限 · $currentLabel",
+            "仅当前实时会话 · ${DshPermissionFormat.policy(state.currentValue, state.currentOption)}",
+        )
+        for (option in state.options) {
+            val selected = option.value == state.currentValue
+            val hint = buildString {
+                append(DshPermissionFormat.menuHint(option))
+                if (selected) append(" · 当前")
+            }
+            menu.option(DshPermissionFormat.label(option.value, option), hint, primary = selected) {
+                menu.dismiss()
+                onPermissionChoice(state, option)
+            }
+        }
+        menu.option("刷新状态", "重新读取当前会话的权限预设") {
+            menu.dismiss()
+            loadPermissionState()
+        }
+        menu.option("关闭", "") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun onPermissionChoice(state: DshPermissionState, option: DshPermissionOption) {
+        if (option.value == state.currentValue) {
+            TeToast.show(this, "当前已是权限预设「${DshPermissionFormat.label(option.value, option)}」，无需切换。", 2800L)
+            return
+        }
+        val current = DshPermissionFormat.label(state.currentValue, state.currentOption)
+        val target = DshPermissionFormat.label(option.value, option)
+        val message = "当前：$current\n切换为：$target\n${DshPermissionFormat.menuHint(option)}\n\n" +
+            "仅对当前实时会话生效；切换会写入会话日志，并立即影响后续工具调用。"
+        TeDialogs.confirm(
+            activity = this,
+            title = "切换权限预设？",
+            message = message,
+            positive = "确认切换",
+            negative = "取消",
+            destructive = DshPermissionFormat.isHighRisk(option.value),
+            onPositive = { performPermissionSwitch(state, option) },
+        )
+    }
+
+    private fun performPermissionSwitch(state: DshPermissionState, option: DshPermissionOption) {
+        if (permissionBusy) {
+            TeToast.show(this, "正在切换权限预设，请稍候…")
+            return
+        }
+        if (permissionLoading) {
+            TeToast.show(this, "正在读取权限预设，请稍候…")
+            return
+        }
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            TeToast.show(this, "当前会话尚未建立，请先进行一次语音对话。", 3400L)
+            return
+        }
+        permissionBusy = true
+        renderPermissionState()
+        TeToast.show(this, "正在切换权限预设：${DshPermissionFormat.label(option.value, option)}…", 2400L)
+        dshExecutor.execute {
+            val response = aiClient.switchPermissionPreset(cfg, sid, option.value)
+            handler.post {
+                if (isDestroyed) return@post
+                permissionBusy = false
+                if (response.ok) {
+                    permissionState = response
+                    permissionError = ""
+                    renderPermissionState()
+                    TeToast.show(this, response.message.ifBlank { "权限预设已切换。" }, 3800L)
+                    return@post
+                }
+                permissionError = response.errorMessage.ifBlank { "请稍后重试。" }
+                val actual = response.currentValue
+                if (response.live && actual.isNotBlank()) {
+                    // DSH may have partially applied or fully applied a switch before reporting
+                    // an error. Display the host's re-read value, never the stale optimistic one.
+                    val base = state.options
+                    val options = response.options.ifEmpty { base }
+                    val actualOption = response.currentOption ?: options.firstOrNull { it.value == actual }
+                    permissionState = DshPermissionState(
+                        ok = true,
+                        live = true,
+                        available = true,
+                        currentValue = actual,
+                        currentOption = actualOption,
+                        options = options,
+                        defaultPreset = response.defaultPreset.ifBlank { state.defaultPreset },
+                    )
+                    renderPermissionState()
+                } else {
+                    permissionState = state
+                    renderPermissionState()
+                }
+                TeToast.show(this, "切换权限失败：$permissionError", 5200L)
+                if (response.errorCode == "network" || response.errorCode == "permission_state_unavailable" || response.errorCode == "bad_response") {
+                    loadPermissionState()
                 }
             }
         }
@@ -1788,6 +2022,7 @@ class TeSettingsActivity : Activity() {
         modelLoadTicket++
         teamLoadTicket++
         contextLoadTicket++
+        permissionLoadTicket++
         dshExecutor.shutdownNow()
         super.onDestroy()
     }

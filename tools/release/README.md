@@ -879,3 +879,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终产物：kiosk `51a1ca16…`（297,383,147 B，设备 installed 03:00:12、base SHA 一致）、release `69096ab5…`、standalone `18c1c6e7…`（297,383,127 B）、debug `dba95952…`（447,877,169 B，克隆归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
 - 清单：示例 canonical `6cbf3e1bf2069f46fe92b543b12bb8cf95ebc93b749253225687faff26e870e0`，演示 canonical `aba8394eb7b173d6587fe2470ec1fbb475b4628b033ac531040420a830e4ec1a`；本机源 HTTP 200、APK SHA 一致，F300 更新检查最新 38；临时签名密钥已删除。证据 `round159-context-compaction*`（ignored，本地归档）。干净克隆/归一已完成（见下）。
 - **R159 干净克隆与归一**：HEAD `999adac`（mainDirty=False）；克隆 Gradle `BUILD SUCCESSFUL in 4m 8s`、bridge **34/34**、gate PASS 43/43、compared=6、elapsed=274.2s；五项首次一致，仅 debug 主树增量 `3ca26243…` 与克隆 `dba95952…` 不一致，`:app:packageDebug --rerun-tasks`（`BUILD SUCCESSFUL in 47s`）归一为 `dba95952a201fcd1d6580f144d049b14eaf4572293012e72cdd73a003410c392`（447,877,169 B），随后 `build_release.ps1` 重验 bridge 34/34、gate PASS 43/43，六项全部匹配克隆；无停摆、clone 自动清理。证据 `round159-context-compaction/r159-clean-clone-first-pass.log`、`r159-normalize-debug.log`、`r159-build-release3.log`。
+
+## R160 DSH 权限预设（2026-12-26，goal round 3）
+
+- 产品：桥接 `GET /shengtan/permissions`、`POST /shengtan/permission`（官方 permissionPresets catalog/current/setPreset，读回确认、实际状态错误、无内部泄露）；App `DshPermissionControl.kt` + 测试 3 项，`OpenAiClient.fetchPermissionState/switchPermissionPreset`，设置 DSH 助手第四行高风险色彩状态 + 自绘选项菜单 + 自绘二次确认（目标完全访问危险样式）+ TeToast。
+- 验证：全量 JVM **68 suites/330 tests/0 failures**；bridge **36/36**；gate **43/43**；Gradle `BUILD SUCCESSFUL in 2m 14s`。F300 R160 真机：取消不写入；真实切到 read-only/ask，行/toast/桥接一致；再从菜单切回 danger-full-access/never，恢复原始状态。其它 DSH 控件回归正常；DSH 无新崩溃。
+- 产物：kiosk `cf4242e1…`（297,383,147 B，installed 03:26:13，base SHA 一致）、release `66772f79…`、standalone `0fb84af4…`（297,383,127 B）、debug `db6705a8…`（448,447,323 B，待归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
+- 清单：示例 canonical `cea7d402ca9e2af8b85cc40a1ab16b7313846de89dd9fab31f91e424814ac0bf`，演示 canonical `b6f6fc5d73e42a46d83da5030b8473a3c5a4b164b0fc011a1c167fb0582cfc6b`；回环源 HTTP 200、APK SHA 一致；F300 更新检查最新 38；临时签名密钥已删除。证据 `round160-permission-presets*`（ignored，本地归档）。干净克隆/归一见后续收尾提交。

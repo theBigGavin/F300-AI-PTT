@@ -37,7 +37,7 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null, tokenMeter = null, compaction = null, agentPresets = null }) {
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null, tokenMeter = null, compaction = null, agentPresets = null, permissionPresets = null }) {
   const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map(), savedSelections: [] };
   let currentSelection = { ...selection };
   const ctx = {
@@ -50,6 +50,7 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
       if (name === 'tokenMeter') return tokenMeter;
       if (name === 'compaction') return compaction;
       if (name === 'agentPresets') return agentPresets;
+      if (name === 'permissionPresets') return permissionPresets;
       return undefined;
     },
     logger: {
@@ -1825,6 +1826,185 @@ await test('context and compact endpoints report missing DSH services explicitly
     await noCompaction.stop();
   }
   return { missingMeterExplicit: true, missingCompactionExplicit: true };
+});
+
+await test('permission preset API reads catalog/current, switches only a live session, restores state, and maps partial failures honestly', async () => {
+  const token = 'p'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000666';
+  const otherId = 'session-00000000-0000-0000-0000-000000000777';
+  const liveSession = { id: agentId };
+  const liveAgent = { id: agentId, session: liveSession };
+  const catalog = {
+    options: [
+      { value: 'read-only', name: 'read-only' },
+      { value: 'workspace-write', name: 'workspace-write', description: 'Write inside workspace' },
+      { value: 'danger-full-access', name: 'danger-full-access' },
+    ],
+    defaultOptions: [{ value: 'workspace-write', name: 'workspace-write' }, { value: 'danger-full-access', name: 'danger-full-access' }],
+    defaultPreset: 'danger-full-access',
+  };
+  const specs = {
+    'read-only': { sandbox: 'read-only', approval: 'ask' },
+    'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+    'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+  };
+  let currentValue = 'workspace-write';
+  let behavior = 'ok';
+  const calls = [];
+  const permissionPresets = {
+    catalog() { return catalog; },
+    current(session) {
+      assert.equal(session, liveSession);
+      return currentValue;
+    },
+    optionOf(value) { return catalog.options.find((item) => item.value === value); },
+    resolve(value) { if (!Object.hasOwn(specs, value)) throw new Error('unknown preset'); return specs[value]; },
+    setPreset(request) {
+      calls.push({ ...request });
+      assert.equal(request.sessionId, agentId);
+      if (behavior === 'throw-before') {
+        const error = new Error('gateway secret detail must not leak');
+        error.code = 'gateway/bad-request';
+        throw error;
+      }
+      currentValue = request.preset;
+      if (behavior === 'throw-after') {
+        const error = new Error('gateway secret after apply');
+        error.code = 'gateway/internal';
+        throw error;
+      }
+      return { currentValue };
+    },
+  };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-permission-none.json') },
+    liveAgents: new Map([[agentId, liveAgent]]),
+    permissionPresets,
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  const getPermissions = (id) => fetch(`${bridge.url}/shengtan/permissions?sessionId=${encodeURIComponent(id)}`, { headers: auth });
+  const postPermission = (body, headers = auth) => fetch(`${bridge.url}/shengtan/permission`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/permissions?sessionId=${agentId}`)).status, 401);
+    assert.equal((await postPermission({ sessionId: agentId, preset: 'read-only' }, {})).status, 401);
+    const invalidId = await getPermissions('');
+    assert.equal(invalidId.status, 400);
+    assert.equal((await invalidId.json()).error.code, 'invalid_session');
+    const offline = await getPermissions(otherId);
+    assert.equal(offline.status, 200);
+    const offlineBody = await offline.json();
+    assert.equal(offlineBody.status, 'ok');
+    assert.equal(offlineBody.live, false);
+    assert.equal(offlineBody.available, true);
+    assert.equal(offlineBody.currentValue, null);
+    assert.equal(offlineBody.currentOption, null);
+    assert.equal(offlineBody.options.length, 3);
+    assert.match(offlineBody.message, /未在主机上实时运行/);
+
+    const listed = await getPermissions(agentId);
+    assert.equal(listed.status, 200);
+    const listedBody = await listed.json();
+    assert.equal(listedBody.live, true);
+    assert.equal(listedBody.currentValue, 'workspace-write');
+    assert.deepEqual(listedBody.currentOption, {
+      value: 'workspace-write', name: 'workspace-write', description: 'Write inside workspace', sandbox: 'workspace-write', approval: 'ask',
+    });
+    assert.deepEqual(listedBody.options, [
+      { value: 'read-only', name: 'read-only', sandbox: 'read-only', approval: 'ask' },
+      { value: 'workspace-write', name: 'workspace-write', description: 'Write inside workspace', sandbox: 'workspace-write', approval: 'ask' },
+      { value: 'danger-full-access', name: 'danger-full-access', sandbox: 'danger-full-access', approval: 'never' },
+    ]);
+    assert.equal(listedBody.defaultPreset, 'danger-full-access');
+    assert.equal(calls.length, 0);
+
+    const badType = await postPermission({ sessionId: agentId, preset: 7 });
+    assert.equal(badType.status, 400);
+    assert.equal((await badType.json()).error.code, 'invalid_preset');
+    const ghost = await postPermission({ sessionId: agentId, preset: 'ghost' });
+    assert.equal(ghost.status, 400);
+    assert.equal((await ghost.json()).error.code, 'invalid_preset');
+    const offlinePost = await postPermission({ sessionId: otherId, preset: 'read-only' });
+    assert.equal(offlinePost.status, 409);
+    assert.equal((await offlinePost.json()).error.code, 'agent_not_live');
+    assert.equal(calls.length, 0);
+
+    const same = await postPermission({ sessionId: agentId, preset: 'workspace-write' });
+    assert.equal(same.status, 200);
+    const sameBody = await same.json();
+    assert.equal(sameBody.currentValue, 'workspace-write');
+    assert.equal(sameBody.changed, false);
+    assert.match(sameBody.message, /未重复写入/);
+    assert.equal(calls.length, 0);
+
+    const restrict = await postPermission({ sessionId: agentId, preset: 'read-only' });
+    assert.equal(restrict.status, 200);
+    const restricted = await restrict.json();
+    assert.equal(restricted.currentValue, 'read-only');
+    assert.equal(restricted.changed, true);
+    assert.equal(restricted.currentOption.sandbox, 'read-only');
+    assert.match(restricted.message, /仅对当前实时会话生效/);
+    assert.deepEqual(calls, [{ sessionId: agentId, preset: 'read-only' }]);
+    assert.equal((await (await getPermissions(agentId)).json()).currentValue, 'read-only');
+
+    const restore = await postPermission({ sessionId: agentId, preset: 'workspace-write' });
+    assert.equal(restore.status, 200);
+    assert.equal((await restore.json()).currentValue, 'workspace-write');
+    assert.equal(calls.length, 2);
+
+    behavior = 'throw-before';
+    const failed = await postPermission({ sessionId: agentId, preset: 'read-only' });
+    assert.equal(failed.status, 409);
+    const failedBody = await failed.json();
+    assert.equal(failedBody.error.code, 'permission_switch_failed');
+    assert.equal(failedBody.currentValue, 'workspace-write');
+    assert.match(failedBody.error.message, /当前会话权限为「workspace-write」/);
+    assert.ok(!JSON.stringify(failedBody).includes('secret'));
+    assert.equal((await (await getPermissions(agentId)).json()).currentValue, 'workspace-write');
+
+    behavior = 'ok';
+    const wide = await postPermission({ sessionId: agentId, preset: 'danger-full-access' });
+    assert.equal(wide.status, 200);
+    assert.equal((await wide.json()).currentValue, 'danger-full-access');
+    behavior = 'throw-after';
+    const partial = await postPermission({ sessionId: agentId, preset: 'read-only' });
+    assert.equal(partial.status, 503);
+    const partialBody = await partial.json();
+    assert.equal(partialBody.error.code, 'permission_state_unconfirmed');
+    assert.equal(partialBody.currentValue, 'read-only');
+    assert.match(partialBody.error.message, /当前读取到权限为「read-only」/);
+    assert.ok(!JSON.stringify(partialBody).includes('secret'));
+    assert.equal((await (await getPermissions(agentId)).json()).currentValue, 'read-only');
+  } finally {
+    await bridge.stop();
+  }
+  return { catalogRead: true, sameNoop: true, restrictedAndRestored: true, beforeFailureKept: true, afterFailureReportedActual: true };
+});
+
+await test('permission endpoints report missing DSH service explicitly and reject unsupported methods', async () => {
+  const token = 'q'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000888';
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-permission-missing.json') },
+    liveAgents: new Map([[agentId, { id: agentId, session: { id: agentId } }]]),
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const get = await fetch(`${bridge.url}/shengtan/permissions?sessionId=${agentId}`, { headers: auth });
+    assert.equal(get.status, 503);
+    assert.equal((await get.json()).error.code, 'permissions_unavailable');
+    const post = await fetch(`${bridge.url}/shengtan/permission`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: agentId, preset: 'read-only' }),
+    });
+    assert.equal(post.status, 503);
+    assert.equal((await post.json()).error.code, 'permissions_unavailable');
+    const method = await fetch(`${bridge.url}/shengtan/permissions?sessionId=${agentId}`, { method: 'DELETE', headers: auth });
+    assert.equal(method.status, 405);
+  } finally {
+    await bridge.stop();
+  }
+  return { missingService503: true, method405: true };
 });
 
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {

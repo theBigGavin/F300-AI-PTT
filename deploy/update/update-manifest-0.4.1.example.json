@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "51a1ca16ee49fcb1e38060fb97e9d534d5b8335e0980469ebe5b6ae4e9c6a64c",
+  "sha256": "cf4242e1f7bf599ccbc270867f3d627d3a92e187944262f519df0fb4854a2129",
   "size": 297383147,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R159）：设置 → DSH 助手新增「上下文压缩」：显示 DSH 实时上下文占用（tokens/窗口/百分比/节点数），点按声谈自绘 toast 菜单可刷新占用或确认立即压缩较早历史为摘要（调用 DSH ManualCompaction，桥接 10 分钟上限，如实反馈等待/失败/压缩前后统计；不改写系统提示词，原始日志保留）。模型选择、团队协作开关同 R158。占位主机仅用于签名/备用源格式验证。",
-  "signature": "dezgYcnlpU7MoPQKBbFv4Cu4Rz9AXQ4d6BZkQU8KHQU+wi6plR41fTiUnovXaU+5M/N3nabCPHrWQfneUfqlTXxSCKOpP9d+vBKUxG2rud/Z0uqBnOl5PUWDDOOh4TNwaTPTlGb9DyGQ0sx2tfQmBWd05qZ3jei+LdoIj1Xy9VTbM1s1PkZkORaCSHN8k/Yf6Vp2qaS83yE9IwTu+r79F1pbFp1EFuI4ya+I45X4x+vXqmKHUMl19TOJnXMFuXuz2WjA1iSGJ1OiswR8tf+NNbB0ns73DQVjeT0XqjXy9VBRiubH2T1RTxbtEeW/2y/mXdqDRWMFnl5+okA7RTLDSQ=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R160）：设置 → DSH 助手新增「权限设置」：显示当前实时会话的 DSH 权限预设（沙箱 + 审批策略，中文标签，高风险红色提示），点按声谈自绘 toast 菜单选择；每次更改需声谈自绘确认框，切换到完全访问为危险样式；调用 DSH permissionPresets.setPreset 并读回实际状态，失败/部分生效如实显示。模型、团队、上下文压缩同 R159。占位主机仅用于签名/备用源格式验证。",
+  "signature": "jYx0Hqsus7cAgEMjYWijig4aUR/NsNjnRWiy6LNvV1d4v+hpYqKPR58IZU/AHvEGNb6Oz36X5KywOWzOB+d6rLgowsUqg7nnn5HkKBKyKOu5Y83N8sp8dKn0B/hzqsmMfGLlUWbe2DwFP+tKhX9vG/6pmBUSJlISM6aq3ipaf9VZRCmdzOP0paMKPqsXHf7KjKTs8X9Fk2VxvwqQPjUtkyM0VNUqGJuyzMFV/alQZq21Kia0oVyjJ1edhj5YvzMLrN8Rvci5aNDtNVFE36HIw4ye+wD3kIvEMmXT2MjAjIVhryYA0ZSd9DKuA5hyBoc2dfZ1kavdhFdQoF4WLUKI3w=="
 }

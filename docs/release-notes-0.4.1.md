@@ -195,3 +195,11 @@
 - **产物**：kiosk `51a1ca16ee49fcb1e38060fb97e9d534d5b8335e0980469ebe5b6ae4e9c6a64c`（297,383,147 B，设备已装、base SHA 一致）；release `69096ab5…`（297,383,127 B）；standalone `18c1c6e7…`（297,383,127 B）；debug `dba95952…`（447,877,169 B，克隆归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
 - **清单**：示例 canonical `6cbf3e1b…`、演示 canonical `aba8394e…` 指向最终 R159 kiosk；本机源 HTTP 200、APK SHA 一致，F300 检查更新显示最新 38。临时私钥已删除。R159 干净克隆/归一已完成（见下）。剩余权限/审批、附件下载/卡片、消息编辑/删除等仍未实现；R149 真实麦克风 PTT 仍待人工确认。
 - **R159 干净克隆与归一**：HEAD `999adac`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 8s`、bridge **34/34**、gate **43/43**、compared=6、elapsed=274.2s；五项首次一致，仅 debug 主树增量 `3ca26243…`（448,434,509 B）≠ 克隆 `dba95952…`（447,877,169 B），`:app:packageDebug --rerun-tasks`（47s）+ `build_release.ps1` 归一为 `dba95952a201fcd1d6580f144d049b14eaf4572293012e72cdd73a003410c392`（447,877,169 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round159-context-compaction/r159-*`。
+
+## R160 DSH 权限预设设置（2026-12-26，goal round 3）
+
+- **桥接**：`GET /shengtan/permissions` 读官方目录/当前预设并附 sandbox+approval；`POST /shengtan/permission` 对实时会话调用官方 `permissionPresets.setPreset`，每次尝试后重读 `current()`：成功才报成功，同预设不重复写入，失败/部分生效分别带实际状态报 `permission_switch_failed` / `permission_state_unconfirmed`。不改全局默认。`bridge-unit` **36/36**。
+- **F300**：设置 → DSH 助手第四行「权限设置」，当前高风险预设危险色提示；「调整」打开声谈 toast 菜单（只读模式/工作区可写/完全访问高风险，含中文策略小字），选择后声谈 `TeDialog` 二次确认；切到完全访问用危险样式；取消不写入。`DshPermissionControlTest` 3 项；全量 JVM **68 suites / 330 tests**；gate **43/43**；Gradle `BUILD SUCCESSFUL in 2m 14s`。
+- **真机往返**：原始 live 会话 danger-full-access/never → 先取消确认，宿主仍原值 → 再从 F300 切到 read-only/ask，行/TeToast/桥接读回一致 → 菜单当前标记移动 → 危险确认框切回 danger-full-access/never，行与桥接恢复原始值。DSH 稳定、无新崩溃；其余 DSH 功能回归正常。
+- **产物**：kiosk `cf4242e1f7bf599ccbc270867f3d627d3a92e187944262f519df0fb4854a2129`（297,383,147 B，设备已装、base SHA 一致）；release `66772f79…`（297,383,127 B）；standalone `0fb84af4…`（297,383,127 B）；debug 主树增量 `db6705a8…`（448,447,323 B，待归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
+- **清单**：示例 canonical `cea7d402…`、演示 canonical `b6f6fc5d…`；本机源 HTTP 200、APK SHA 一致，F300 检查更新最新 38；临时私钥已删除。R160 干净克隆/归一见后续收尾。仅权限预设，不含审批卡片/允许拒绝；R149 真麦克风 PTT、真实模型压缩仍待现场确认；附件下载/卡片、消息编辑/删除等仍未实现。

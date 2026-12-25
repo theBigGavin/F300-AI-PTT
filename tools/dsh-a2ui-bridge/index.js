@@ -1999,6 +1999,210 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // R160: per-live-session permission preset selection (read + switch).
+  // Uses DSH permissionPresets.catalog/current/setPreset. A switch appends
+  // permission/preset + changed sandbox/approval knob events to that Session;
+  // it is not a global default change and cannot target persisted-only sessions.
+  // -------------------------------------------------------------------------
+
+  function permissionService() {
+    const service = optionalHostService('permissionPresets');
+    if (!service
+      || typeof service.catalog !== 'function'
+      || typeof service.current !== 'function'
+      || typeof service.setPreset !== 'function'
+      || typeof service.optionOf !== 'function') return undefined;
+    return service;
+  }
+
+  function permissionError(res, status, code, message, extra = {}) {
+    sendJson(res, status, { status: 'error', error: { code, message }, ...extra }, { 'Cache-Control': 'no-store' });
+  }
+
+  function permissionOption(service, value) {
+    const key = boundedText(String(value ?? ''), 128);
+    if (key === '') return null;
+    let raw;
+    try { raw = service.optionOf(key); } catch { raw = null; }
+    const option = {
+      value: key,
+      name: boundedText(raw && raw.name, 120) || key,
+    };
+    const description = boundedText(raw && raw.description, 320);
+    if (description !== '') option.description = description;
+    try {
+      const spec = service.resolve(key);
+      const sandbox = boundedText(spec && spec.sandbox, 64);
+      const approval = boundedText(spec && spec.approval, 64);
+      if (sandbox !== '') option.sandbox = sandbox;
+      if (approval !== '') option.approval = approval;
+    } catch { /* derived custom/auto may not resolve to a configured bundle */ }
+    return option;
+  }
+
+  async function permissionCatalog(service) {
+    let raw;
+    try {
+      raw = await service.catalog();
+    } catch (error) {
+      logWarn(`permission catalog unavailable code=${safeErrorCode(error)}`);
+      throw new BridgeError(503, 'permissions_unavailable', 'DSH 权限预设目录暂时不可用，请稍后重试。', 'server_error');
+    }
+    const options = [];
+    const seen = new Set();
+    if (isRecord(raw) && Array.isArray(raw.options)) {
+      for (const item of raw.options) {
+        const value = isRecord(item) ? boundedText(String(item.value ?? ''), 128) : '';
+        if (value === '' || seen.has(value)) continue;
+        seen.add(value);
+        const option = permissionOption(service, value);
+        if (option) options.push(option);
+        if (options.length >= 32) break;
+      }
+    }
+    return { options, defaultPreset: isRecord(raw) ? boundedText(String(raw.defaultPreset ?? ''), 128) : '' };
+  }
+
+  function sendPermissionFailure(res, error) {
+    if (error instanceof BridgeError) {
+      permissionError(res, error.status, error.code, error.message);
+      return;
+    }
+    logWarn(`permission endpoint failed code=${safeErrorCode(error)}`);
+    permissionError(res, 500, 'permission_internal_error', '权限操作未能完成，请稍后重试。');
+  }
+
+  async function handlePermissionsRequest(req, res, url) {
+    requireBearer(req);
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET for /shengtan/permissions.' } }, { Allow: 'GET' });
+      return;
+    }
+    try {
+      const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '');
+      if (sessionId === '') { permissionError(res, 400, 'invalid_session', '缺少有效的 sessionId。'); return; }
+      const service = permissionService();
+      if (!service) { permissionError(res, 503, 'permissions_unavailable', '当前 DSH 未提供权限预设服务。'); return; }
+      const catalog = await permissionCatalog(service);
+      const agent = liveAgentFor(sessionId);
+      if (!agent) {
+        sendJson(res, 200, {
+          status: 'ok', live: false, available: true, currentValue: null, currentOption: null,
+          options: catalog.options, defaultPreset: catalog.defaultPreset,
+          message: '当前会话未在主机上实时运行，暂时无法读取或切换权限预设。',
+        }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+      let current;
+      try {
+        current = boundedText(String(service.current(agent.session) ?? ''), 128);
+      } catch (error) {
+        logWarn(`permission current read failed code=${safeErrorCode(error)}`);
+        permissionError(res, 503, 'permission_state_unavailable', '无法读取当前会话的权限预设，请稍后重试。');
+        return;
+      }
+      if (current === '') { permissionError(res, 503, 'permission_state_unavailable', 'DSH 未返回当前权限预设。'); return; }
+      sendJson(res, 200, {
+        status: 'ok', live: true, available: true, currentValue: current,
+        currentOption: permissionOption(service, current),
+        options: catalog.options, defaultPreset: catalog.defaultPreset,
+        message: `当前权限预设：${permissionOption(service, current)?.name || current}。`,
+      }, { 'Cache-Control': 'no-store' });
+    } catch (error) {
+      sendPermissionFailure(res, error);
+    }
+  }
+
+  async function handlePermissionRequest(req, res) {
+    requireBearer(req);
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use POST for /shengtan/permission.' } }, { Allow: 'POST' });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req, config.maxBodyBytes);
+    } catch (error) {
+      if (error instanceof BridgeError && error.status === 413) req.resume();
+      throw error;
+    }
+    try {
+      const sessionId = normalizeSessionId(isRecord(body) ? body.sessionId : '');
+      if (sessionId === '') { permissionError(res, 400, 'invalid_session', '缺少有效的 sessionId。'); return; }
+      if (!isRecord(body) || typeof body.preset !== 'string') {
+        permissionError(res, 400, 'invalid_preset', 'preset 必须是非空的权限预设名称。');
+        return;
+      }
+      const requested = boundedText(body.preset, 128);
+      if (requested === '') { permissionError(res, 400, 'invalid_preset', 'preset 必须是非空的权限预设名称。'); return; }
+      const service = permissionService();
+      if (!service) { permissionError(res, 503, 'permissions_unavailable', '当前 DSH 未提供权限预设服务。'); return; }
+      const agent = liveAgentFor(sessionId);
+      if (!agent) {
+        permissionError(res, 409, 'agent_not_live', '当前会话未在主机上实时运行，无法切换权限预设。请先在声谈完成一次语音对话建立实时会话后再试。');
+        return;
+      }
+      const catalog = await permissionCatalog(service);
+      const target = catalog.options.find((item) => item.value === requested);
+      if (!target) {
+        permissionError(res, 400, 'invalid_preset', '所选权限预设当前不可用，请刷新权限列表后重试。', { options: catalog.options });
+        return;
+      }
+      let before;
+      try {
+        before = boundedText(String(service.current(agent.session) ?? ''), 128);
+      } catch (error) {
+        logWarn(`permission current read failed code=${safeErrorCode(error)}`);
+        permissionError(res, 503, 'permission_state_unavailable', '无法读取当前会话的权限预设，请稍后重试。');
+        return;
+      }
+      const unchanged = before === requested;
+      let failure = null;
+      if (!unchanged) {
+        try {
+          await service.setPreset({ sessionId, preset: requested });
+        } catch (error) {
+          failure = error;
+        }
+      }
+      let actual;
+      try {
+        actual = boundedText(String(service.current(agent.session) ?? ''), 128);
+      } catch {
+        actual = '';
+      }
+      const actualOption = actual === '' ? null : permissionOption(service, actual);
+      const actualName = actualOption?.name || actual || '未知';
+      if (failure === null && actual === requested) {
+        sendJson(res, 200, {
+          status: 'ok', live: true, currentValue: actual, currentOption: actualOption,
+          options: catalog.options,
+          requested, changed: !unchanged,
+          message: unchanged
+            ? `当前已是权限预设「${actualName}」，未重复写入。`
+            : `权限预设已切换为「${actualName}」，仅对当前实时会话生效。`,
+        }, { 'Cache-Control': 'no-store' });
+        if (!unchanged) logInfo(`permission preset session=${sessionId} from=${before} to=${actual}`);
+        return;
+      }
+      const code = failure !== null && typeof failure === 'object' && typeof failure.code === 'string'
+        ? boundedText(failure.code, 80) : 'unknown';
+      logWarn(`permission switch failed session=${sessionId} requested=${requested} actual=${actual || 'unknown'} code=${code}`);
+      if (failure !== null && actual === requested) {
+        permissionError(res, 503, 'permission_state_unconfirmed',
+          `DSH 报告切换异常，但当前读取到权限为「${actualName}」，请刷新核对后重试。`,
+          { live: true, currentValue: actual || null, currentOption: actualOption, options: catalog.options, requested, before });
+      } else {
+        permissionError(res, 409, 'permission_switch_failed',
+          `切换权限预设失败；当前会话权限为「${actualName}」，请核对后重试。`,
+          { live: true, currentValue: actual || null, currentOption: actualOption, options: catalog.options, requested, before });
+      }
+    } catch (error) {
+      sendPermissionFailure(res, error);
+    }
+  }
+
   async function handleSessionsRequest(req, res, url) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
@@ -2944,6 +3148,14 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/compact') {
         await handleCompactRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/permissions') {
+        await handlePermissionsRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/permission') {
+        await handlePermissionRequest(req, res);
         return;
       }
       if (pathname === '/shengtan/storage' && req.method === 'GET') {

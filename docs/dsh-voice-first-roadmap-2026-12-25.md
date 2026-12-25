@@ -33,6 +33,13 @@
 - **可靠性加固**：真机 refresh 曾遇到陈旧控制连接 `unexpected end of stream`；短幂等 controlClient 开启连接失败重试，长压缩 POST 独立客户端不自动重试，网络文案去除内部 URL。最终构建连续两次刷新成功。
 - **验证边界**：真实只读占用、F300 菜单、两次刷新、恢复主界面已验证；**没有在用户活跃的 47.8 万 tokens 会话上实际执行模型压缩**。真实成功/前后缩减/错误恢复由 mock 覆盖，真实压缩待用户点按确认。最终 kiosk `51a1ca16…`（297,383,147 B，设备已装）。
 
+## R160 已落地：DSH 权限预设设置（2026-12-26，goal round 3）
+
+- **桥接**：`GET /shengtan/permissions?sessionId=…` 读 `permissionPresets.catalog/current` 并附每项 sandbox/approval；`POST /shengtan/permission {sessionId,preset}` 仅对实时会话调官方 `setPreset`，每次重读 `current()`：成功才报成功，同预设不重复写入，写入前失败与「异常但读回已生效」分别带实际状态报告。不改全局默认。`bridge-unit` 36/36。
+- **F300**：设置 → **DSH 助手 → 权限设置**显示当前预设与策略（`danger-full-access` 高风险用危险色）。「调整」→ 声谈自绘 toast 菜单（只读模式 / 工作区可写 / 完全访问高风险，带中文策略小字）→ 选择后声谈自绘 `TeDialog` 二次确认（旧→新、风险、仅当前实时会话生效；切到完全访问为危险色样式）→ TeToast + 行/宿主实际状态。取消不写入，无输入法/系统控件/语音指令。`DshPermissionControlTest` 3 项；全量 JVM 68 suites/330 tests；gate 43/43。
+- **真机真实往返**：原始绑定实时会话为 high-risk `danger-full-access / never`。F300 打开菜单选中只读 → 确认框取消 → 宿主仍原值；再确认 → 行「只读模式 · 敏感操作需审批」、toast、桥接读回 `read-only / read-only / ask` → 菜单当前标记移动 → 点回完全访问 → 危险确认框 → 行与桥接恢复原始 `danger-full-access / never`。其他 DSH 控件回归正常，DSH 稳定无新崩溃。最终 kiosk `cf4242e1…`（297,383,147 B，设备已装）。
+- **边界**：本轮完成权限预设选择；交互式工具审批卡片/允许-拒绝按钮仍未实现，F300 普通语音回合 `allowHostTools=false` 不触发主机工具调用。`auto/custom` 仅 JVM 展示测试，真实目录只有 3 项常规预设。
+
 ## 下一批：DSH 完整体验设计（语音优先）
 
 ### 1. 消息排队 / 编辑 / 删除 / 立即插话
@@ -45,7 +52,7 @@
 - bridge `GET /shengtan/models`（列出 `ctx.agentDefaultModel`/可用路由及当前选择）与 `POST /shengtan/model`（切换当前会话或默认模型，调用 `ctx.agentDefaultModel.saveSelection` 或 agent 选项）。
 - F300：主界面/设置内「模型」面板，显示当前 `provider/model`；语音「换模型，DeepSeek…」或大按钮列表；切换后语音确认并显示在目标条/状态区；不可用时明示原因。
 
-### 3. 权限设置与审批
+### 3. 权限设置与审批（权限预设选择已落地 R160；交互式审批卡片仍待实现，以下为原始设计保留追溯）
 - 桥接暴露 DSH permission/approval 预设（读取 `ctx.permission` 等服务的当前模式与可选项）；F300 用「权限」声音面板/设置页切换（如 只读/标准/自动），敏感操作仍需语音二次确认（「确认允许」）。
 - 工具审批请求若出现在 F300 回合，进度气泡显示「等待确认：…」+ 大按钮「允许 / 拒绝」；语音「允许」「拒绝」映射；超时拒绝。需确认 DSH approval service 接口与安全策略；默认沿用最小权限。
 
@@ -81,3 +88,4 @@
 - R157 模型切换作用于 DSH 全局默认模型（后续新建 Agent），不是会话级模型；当前真实目录的模型未声明推理强度选项，App 的强度子菜单由 JVM 测试覆盖，待主机提供可选强度时可在真机验证。
 - R158 团队协作开关仅对实时根会话有效；关闭后 DSH 保留既有任务与子代理，不会停止正在进行的成员工作。实际多代理任务运行与 F300 自建会话的 live 生命周期尚未覆盖。
 - R159 的上下文读取、菜单与刷新已真机验证；模型摘要压缩只在 mock 中验证成功/无历史/错误，不在用户活跃会话上自动触发。只有实时会话可压缩；F300 自建纯语音会话仍需 live handle 生命周期改造。
+- R160 权限预设只对实时会话生效，且只控制 DSH 的 sandbox/approval 预设；未实现工具审批请求的 F300 交互卡片。切换会立即影响该会话后续工具权限，真实危险预设切回使用危险色确认；本轮验证后已恢复原始预设。
