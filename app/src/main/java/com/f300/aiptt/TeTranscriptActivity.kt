@@ -28,6 +28,11 @@ class TeTranscriptActivity : Activity() {
     private val client = OpenAiClient()
     private var loading = false
     private var loadingOlder = false
+    private var autoLoadingOlder = false
+    private var olderProgressLoaded = 0
+    private var olderProgressTotal = 0
+    private var olderProgressRemaining = 0
+    private val olderControls = mutableListOf<TextView>()
     private var scrollToNewestOnRender = false
     private var roleFilter = ""
     private val filterButtons = mutableMapOf<String, TextView>()
@@ -131,6 +136,7 @@ class TeTranscriptActivity : Activity() {
 
     private fun render() {
         content.removeAllViews()
+        olderControls.clear()
         val busyAny = loading || loadingOlder
         syncFilterBar(busyAny)
         refreshButton.alpha = if (busyAny) 0.45f else 1f
@@ -205,13 +211,15 @@ class TeTranscriptActivity : Activity() {
         // Newest-first auto-scroll lands at the bottom; keep the older-page action reachable there too.
         if (state.hasOlder || state.start > 0) {
             content.addView(loadOlderControl(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
+            content.addView(loadAllOlderControl(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(6) })
         }
         if (scrollToNewest) scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun loadOlderControl(state: HostTranscript): TextView {
         val canLoadOlder = !loadingOlder && !loading
-        val olderLabel = if (loadingOlder) "正在加载更早消息…" else "加载更早消息（还有 ${state.start} 条）"
+        val progress = if (loadingOlder && olderProgressTotal > 0) " 已加载 ${olderProgressLoaded}/${olderProgressTotal}" else ""
+        val olderLabel = if (loadingOlder) "正在加载更早消息…$progress" else "加载更早消息（还有 ${state.start} 条）"
         return ui.txt(olderLabel, 13.5f, if (canLoadOlder) palette.orangeInk else palette.muted, true).apply {
             gravity = Gravity.CENTER
             minimumHeight = ui.dp(48)
@@ -223,6 +231,31 @@ class TeTranscriptActivity : Activity() {
             isClickable = canLoadOlder
             isFocusable = canLoadOlder
             alpha = if (canLoadOlder) 1f else 0.52f
+            olderControls.add(this)
+        }
+    }
+
+    /** R168: a second explicit tap action loads older pages back-to-back with live progress. */
+    private fun loadAllOlderControl(state: HostTranscript): TextView {
+        val canLoadOlder = !loadingOlder && !loading
+        val label = when {
+            autoLoadingOlder && olderProgressTotal > 0 -> "正在连续加载… $olderProgressLoaded/$olderProgressTotal"
+            autoLoadingOlder -> "正在连续加载更早消息…"
+            loadingOlder -> "正在加载更早消息…"
+            else -> "连续加载全部（还有 ${state.start} 条）"
+        }
+        return ui.txt(label, 13.5f, if (canLoadOlder) palette.tealInk else palette.muted, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(48)
+            setPadding(ui.dp(12), 0, ui.dp(12), 0)
+            background = ui.rounded(palette.card, TeTokens.R_KEY, palette.cardStroke)
+            contentDescription = if (canLoadOlder) "连续加载全部更早消息，还有 ${state.start} 条未加载" else "正在加载更早消息，暂不可重复操作"
+            setOnClickListener { if (canLoadOlder) loadOlder(auto = true) }
+            isEnabled = canLoadOlder
+            isClickable = canLoadOlder
+            isFocusable = canLoadOlder
+            alpha = if (canLoadOlder) 1f else 0.52f
+            olderControls.add(this)
         }
     }
 
@@ -292,8 +325,13 @@ class TeTranscriptActivity : Activity() {
         }.start()
     }
 
-    /** R166: fetch the next older page strictly before the current oldest index and prepend it. */
-    private fun loadOlder() {
+    /**
+     * R166/R168: fetch the next older page strictly before the current oldest index and prepend it.
+     * With [auto] true the same explicit action walks older pages back-to-back until exhausted,
+     * an invalid/mismatched page arrives, or the Activity is destroyed. Progress is shown on the
+     * existing app-drawn controls; only the final committed list is re-rendered once at the end.
+     */
+    private fun loadOlder(auto: Boolean = false) {
         if (loading || loadingOlder) return
         val current = transcript ?: return
         if (!current.ok || !current.hasOlder || current.start <= 0) return
@@ -308,39 +346,63 @@ class TeTranscriptActivity : Activity() {
         val oldY = scroll.scrollY
         val oldHeight = content.height
         loadingOlder = true
+        autoLoadingOlder = auto
+        olderProgressLoaded = 0
+        olderProgressTotal = 0
+        olderProgressRemaining = current.start
         render()
         Thread {
-            val result = client.fetchHostTranscript(cfg, sessionId, before = current.start, limit = 40, role = roleFilter)
+            var mergedState = current
+            var pages = 0
+            var failure = ""
+            while (mergedState.hasOlder && mergedState.start > 0 && pages < 32) {
+                val result = client.fetchHostTranscript(cfg, sessionId, before = mergedState.start, limit = 40, role = roleFilter)
+                if (isDestroyed || myTicket != ticket) break
+                val next = if (result.ok) HostTranscriptFormat.prependOlder(mergedState, result) else null
+                if (next == null) {
+                    failure = if (result.ok) "更早消息分页校验失败，已保留现有记录。" else result.errorMessage.ifBlank { "请稍后重试。" }
+                    break
+                }
+                mergedState = next
+                pages++
+                if (!auto) break
+                val loaded = mergedState.returned
+                val total = mergedState.total
+                val remaining = mergedState.start
+                handler.post {
+                    if (isDestroyed || myTicket != ticket || !loadingOlder) return@post
+                    olderProgressLoaded = loaded
+                    olderProgressTotal = total
+                    olderProgressRemaining = remaining
+                    for (button in olderControls) {
+                        button.text = "正在连续加载… $loaded/$total（更早 $remaining 条）"
+                        button.contentDescription = "正在连续加载更早消息，已加载 $loaded 共 $total 条，更早 $remaining 条未加载"
+                    }
+                }
+            }
             handler.post {
                 if (isDestroyed || myTicket != ticket) return@post
                 loadingOlder = false
-                val newest = transcript
-                if (result.ok && result.messages.isNotEmpty() && result.start < current.start && newest != null) {
-                    val merged = result.messages + newest.messages
-                    transcript = HostTranscript(
-                        ok = true,
-                        sessionId = newest.sessionId,
-                        title = newest.title.ifBlank { result.title },
-                        messages = merged,
-                        truncated = result.start > 0,
-                        total = result.total,
-                        returned = merged.size,
-                        start = result.start,
-                        end = newest.end.coerceAtLeast(result.end),
-                        hasOlder = result.start > 0,
-                        hasNewer = newest.hasNewer,
-                        filter = result.filter,
-                    )
+                autoLoadingOlder = false
+                if (pages > 0) {
+                    transcript = mergedState
                     render()
                     scroll.post {
                         if (!isDestroyed) scroll.scrollTo(0, (oldY + (content.height - oldHeight)).coerceAtLeast(0))
                     }
+                    val notice = when {
+                        failure.isNotBlank() -> "已加载到最近 ${mergedState.returned} 条；继续加载中断：$failure"
+                        !mergedState.hasOlder -> if (auto) "已加载全部 ${mergedState.returned} 条消息。" else ""
+                        auto -> "已连续加载 $pages 页，当前已加载最近 ${mergedState.returned} 条；更早 ${mergedState.start} 条未加载。"
+                        else -> ""
+                    }
+                    if (notice.isNotBlank()) TeToast.show(this, notice, 4200L)
                 } else {
                     render()
                     scroll.post { if (!isDestroyed) scroll.scrollTo(0, oldY) }
                     TeToast.show(
                         this@TeTranscriptActivity,
-                        if (result.ok) "没有更多可加载的更早消息。" else "加载更早消息失败：${result.errorMessage.ifBlank { "请稍后重试。" }}",
+                        if (failure.isNotBlank()) "加载更早消息失败：$failure" else "没有更多可加载的更早消息。",
                         3600L,
                     )
                 }

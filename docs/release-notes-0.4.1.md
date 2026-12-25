@@ -262,3 +262,9 @@
 - **真机**：最终kiosk`adb8db64…` installed06:42:41/base SHA一致。全部初始40/408尾正文3454；点只看DSH即时加载中全禁→7s后40/132 tail3454（assistant total172）；只看我→40/236 tail892（user total276）；只看我再加载更早→80/196 tail892锚定；回全部→40/408 tail3454。返回主界面t192/LOCKED/100%，health200，DSH稳定；更新检查38最新。
 - **产物/边界**：Gradle1m56s，bridge39/39，gate43/43。kiosk`adb8db64…`（297,432,339B）；release`b341e684…`、standalone`b62ff4ea…`（297,432,323B）；debug `39b1eb16…`（447,942,741B，克隆归一）。示例canonical`89a99376…`、演示`b13348a2…`；源200/APK SHA一致、临时私钥已删。只读角色筛选，无自由文本搜索/导出/Markdown/附件，仍无编辑删除撤回/审批；R167克隆/归一已完成（见下）；R149真PTT与真实压缩待现场确认。
 - **R167 干净克隆与归一**：HEAD `3be0af9`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 16s`、bridge **39/39**、gate **43/43**、compared=6、elapsed=281.8s；五项首次一致，仅 debug 主树增量 `d33b28a3…`（448,563,920 B）≠ 克隆 `39b1eb16…`（447,942,741 B），`:app:packageDebug --rerun-tasks`（50s）+ `build_release.ps1` 归一为 `39b1eb160334f42babcca8b0d4b30eda318023130b6f3936f8da2e58d498612f`（447,942,741 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round167-transcript-role-filter/r167-*`。
+
+## R168 主机会话记录一键连续加载全部（2026-12-26，goal round 11）
+
+- **实现**：HostTranscriptFormat.prependOlder严格相邻/计数/范围/总数校验后无重叠前置；HostTranscriptTest增第6项，合成448条以40/8页循环前置11次达到全部唯一有序并拒绝间隙重叠等。TeTranscriptActivity保留单页按钮，底部新增48dp连续动作，后台顺序取旧页实时更新「正在连续加载… X/总（更早N）」；完成才提交渲染并保持底部锚定，隐藏加载按钮，footer已加载全部并toast；中途失败保留连续前缀。全量JVM fresh72 suites/347 tests。
+- **真机全量完成**：最终kiosk`8dfbf5f4…` installed07:04:00 base SHA一致，t195。初始footer40/更早408，单页和连续按钮均屏内可点，尾正文3454。单击连续后真机进度80→120→160→200→240→280→320→360→400→440→448，约100秒完成全部旧页；最终footer「已加载全部448条消息。」，加载动作消失，仅返回/刷新/筛选可点，尾正文仍3454底部锚定。返回MainActivity t195/LOCKED/100%，health200，附件97对象，DSH稳定；更新最新38。
+- **产物/边界**：Gradle1m55s，bridge未改39/39，gate43/43。kiosk`8dfbf5f4…`297,432,339B；release`00dda527…`、standalone`1b7bcfef…`297,432,323B；debug主树增量`fd3b90c4…`448,566,231B待归一。示例canonical`7683fd7b…`、演示`980348af…`，源200/APK SHA一致，私钥已删除。只读纯文本无落盘/编辑删除/审批/搜索导出/Markdown/附件；真机全量仅默认全部范围，过滤范围连续与失败路径由模型/代码覆盖。R168克隆/归一待收尾；R149真PTT与真实压缩待现场确认。

@@ -129,4 +129,27 @@ internal object HostTranscriptFormat {
         } else {
             "已加载全部 ${transcript.returned} 条消息。"
         }
+
+    /**
+     * R168: prepend one older page only when it exactly meets the current oldest index.
+     * Returns null for malformed/out-of-order/non-OK pages so callers keep the existing list.
+     */
+    fun prependOlder(current: HostTranscript, older: HostTranscript): HostTranscript? {
+        if (!current.ok || !older.ok || older.messages.isEmpty()) return null
+        if (current.start <= 0 || older.start >= current.start || older.end != current.start) return null
+        if (older.messages.size != older.returned || older.returned != older.end - older.start) return null
+        if (older.total != current.total || current.sessionId != older.sessionId) return null
+        if (current.filter != older.filter) return null
+        val merged = older.messages + current.messages
+        return current.copy(
+            title = current.title.ifBlank { older.title },
+            messages = merged,
+            truncated = older.start > 0,
+            returned = merged.size,
+            start = older.start,
+            hasOlder = older.start > 0,
+            hasNewer = current.hasNewer,
+            end = current.end,
+        )
+    }
 }

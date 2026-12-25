@@ -98,6 +98,53 @@ class HostTranscriptTest {
     }
 
     @Test
+    fun repeatedOlderPagePrependsReachAllMessagesWithoutLossOrDuplicates() {
+        val total = 448
+        var current = HostTranscript(
+            ok = true, sessionId = "s", title = "长会话",
+            messages = (408 until total).map { HostTranscriptMessage("assistant", "消息$it", it.toLong()) },
+            truncated = true, total = total, returned = 40, start = 408, end = total,
+            hasOlder = true, hasNewer = false, filter = "all",
+        )
+        var pages = 0
+        while (current.hasOlder && pages < 20) {
+            val pageStart = (current.start - 40).coerceAtLeast(0)
+            val older = HostTranscript(
+                ok = true, sessionId = "s", title = "长会话",
+                messages = (pageStart until current.start).map { HostTranscriptMessage("user", "消息$it", it.toLong()) },
+                truncated = pageStart > 0, total = total, returned = current.start - pageStart,
+                start = pageStart, end = current.start, hasOlder = pageStart > 0, hasNewer = true, filter = "all",
+            )
+            val next = HostTranscriptFormat.prependOlder(current, older)
+            assertTrue("page $pages should validate", next != null)
+            current = next!!
+            pages++
+        }
+        assertEquals(11, pages)
+        assertFalse(current.hasOlder)
+        assertFalse(current.truncated)
+        assertEquals(0, current.start)
+        assertEquals(total, current.end)
+        assertEquals(total, current.returned)
+        assertEquals(total, current.messages.size)
+        assertEquals(total, current.messages.map { it.text }.toSet().size)
+        assertEquals("消息0", current.messages.first().text)
+        assertEquals("消息447", current.messages.last().text)
+        assertEquals("已加载全部 448 条消息。", HostTranscriptFormat.footer(current))
+        assertEquals("只读 · 共 448 条文字消息 · 已加载全部", HostTranscriptFormat.summary(current))
+
+        val good = HostTranscript(ok = true, sessionId = "s", messages = listOf(HostTranscriptMessage("user", "旧", 0)), total = total, returned = 1, start = 407, end = 408, hasOlder = true, hasNewer = true, filter = "all")
+        val base = HostTranscript(ok = true, sessionId = "s", messages = listOf(HostTranscriptMessage("assistant", "新", 1)), total = total, returned = 1, start = 408, end = 409, hasOlder = true, hasNewer = false, filter = "all")
+        assertTrue(HostTranscriptFormat.prependOlder(base, good) != null)
+        assertTrue("gap/overlap is refused", HostTranscriptFormat.prependOlder(base, good.copy(end = 407)) == null)
+        assertTrue("same-index page is refused", HostTranscriptFormat.prependOlder(base, good.copy(start = 408, end = 409)) == null)
+        assertTrue("different role scope is refused", HostTranscriptFormat.prependOlder(base, good.copy(filter = "user")) == null)
+        assertTrue("different totals are refused", HostTranscriptFormat.prependOlder(base, good.copy(total = 447)) == null)
+        assertTrue(HostTranscriptFormat.prependOlder(base, good.copy(messages = emptyList())) == null)
+        assertTrue(HostTranscriptFormat.prependOlder(base, good.copy(ok = false)) == null)
+    }
+
+    @Test
     fun parsesErrorsAndClientReadsOnlyTheBoundTranscriptWithBearer() {
         val failed = HostTranscriptJson.parse("""{"status":"error","error":{"code":"session_not_found","message":"会话记录不存在或无法读取。"}}""")
         assertFalse(failed.ok)
