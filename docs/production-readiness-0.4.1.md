@@ -556,6 +556,7 @@
 
 ## 4.25 R148：存储管理第一版（2026-12-26）
 
-- 最终 kiosk **`7da9a3aaaf0a0a70ca0db101af52f6f02f29ee9e1e16991a403da81ec052694b`**（297,350,379 B，installed 00:52:15）；StorageManagerTest 2/2、gate 43/43；debug `a619b297…`（448,339,172 B）。
+- 最终 kiosk **`7da9a3aaaf0a0a70ca0db101af52f6f02f29ee9e1e16991a403da81ec052694b`**（297,350,379 B，installed 00:52:15）；StorageManagerTest 2/2、gate 43/43；debug `684da394…`（447,844,401 B）。
 - 设置→存储管理→打开：声谈自绘总览/分类/清理确认/TeToast；真机 47.0 KB 总占用；推入 256 KB dummy 更新缓存→刷新→清理→0 B、文件删除、受保护分类不变。
 - 会话附件目录为未来 DSH 附件下载副本预留（当前 0 B）；主机 DSH 附件库不由 F300 删除；附件卡片/下载与其余 DSH 功能仍待实现。证据 `round148-storage-management*`。
+- **R148 干净克隆**：HEAD `4738c38`（mainDirty=False）；克隆 Gradle 4m9s、bridge 24/24、gate 43/43、elapsed 273.8s；五项首次一致，仅 debug 增量 `a619b297…`（448,339,172 B）经 `:app:packageDebug --rerun-tasks`（39 tasks，45s）+ `build_release` 归一为 `684da394…`（447,844,401 B），六项全部匹配；无停摆/人工干预；设备 kiosk 仍 `7da9a3aa…`。
