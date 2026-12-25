@@ -345,6 +345,17 @@
 
 **边界**：1 s 轮询仅在设置页 resumed 时运行；基础链文本仍是上次 render 的结果（不重复验链/不重写锚点）；状态文件被删则下一 tick 上报行消失；外部存储不可用无上报行；失败仍不改变审计行颜色；仅最近一次、无历史；真机为本机 TLS+测试 CA；真实安装/PENDING/90 秒/断电/生产密钥轮换仍开放。
 
+## 4.18 R139：真实 OTA 升级演练（keyId v2 清单 + release 签名 0.4.2/39 测试包 → 恢复官方 38，2026-12-25）
+
+**目的与结论**：关闭 R134「keyId v2 清单只验证了发现新版本」边界，端到端验证当前更新链路（发现→下载→校验→DO 静默安装→应用重启→数据保留），随后把设备恢复为官方 0.4.1/38。
+
+- **测试包**：HEAD `07c04b5` 的临时干净 worktree 仅改版本为 0.4.2/39，`:app:assembleKiosk`；release 证书 `238906f6…` 与官方一致，非 debuggable，297,284,675 B，SHA-256 `6eae9fdd…`；未发布、已删除。
+- **清单/源**：`--key-id release-2026` 的 v2 清单（canonical `74a8d3a8…`），`apkUrl=http://127.0.0.1:18080/…`；本机 HTTP 18080 + adb reverse；临时 `updateUrl`（原 47B 备份）。
+- **升级（12:10:20→12:12:02，约 79 s）**：设置页 `发现新版本 v0.4.2`（283.5 MB）→ GET APK → 安装完成 `versionCode=39/0.4.2`，`lastUpdateTime=12:12:02`，`UPDATE_INSTALL_RESULT` 广播；`boot_count` 仍 226（无整机重启，应用重启）；base SHA 与测试包一致；`firstInstallTime` 不变；Device Owner/Kiosk/MainActivity t90/进程套件保留；临时 config、审计 mtime 13:36、锚点 seq4/head 保留；`updates/update.apk` 297,284,675 B。
+- **恢复波折**：`adb install -r -d` 官方 38 被 Android 7 拒绝（`INSTALL_FAILED_VERSION_DOWNGRADE`；root `pm install -r -d`、现有包非 debuggable 时的 debuggable v38 bridge 也拒；logcat「Downgrade detected: Update version code 38 is older than current 39」）。→ 实验室恢复：release 签名 debuggable v39 等版本 `adb install -r` 成功（12:18:57）→ debuggable v38 bridge `-d` 成功（12:19:58）→ 官方 dist `0488ce34…` 等版本 `adb install -r` 成功（12:20:56，非 debuggable，base SHA 与 dist 一致）。
+- **最终恢复态**：`versionCode=38/0.4.1`、base SHA `0488ce34…`、boot 226、main 10265/asr 10286/tts 10299/frpc 10319、MainActivity t99、LOCKED、Device Owner 声谈、原 47B config、审计 log/chain SHA（`def85c96…`/`0d3cdf4f…`）升级前后一致、锚点 exportedAt 1798172457473（seq4/head 同前）、外部仅 `audit-anchor.json`+`updates/`（空）、无待发、`/health` 200、LED 绿色、无新崩溃；watchdog 26540/frpc 13556 存活 >79min；临时服务器/APK/worktree 已清理；dist/示例清单未变（R138）。
+- **边界**：测试包非正式发布；更新源为回环 HTTP（公网 HTTPS 分开验证）；仅现有 `release-2026` 钥；**生产回滚仍不支持/未演练——Android 7 降级保护使直接降级失败，本轮恢复是实验室 debuggable bridge 技巧，不是产品能力**；无整机重启/断电；未复检会话正文。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -355,6 +366,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 135（R139）：真实 OTA 升级演练（纯验证；临时 release 签名 0.4.2/39 测试包 + keyId v2 清单 + 本机 HTTP → 38→39 真实 DO 静默安装成功约 79 s、应用重启、boot 226 不变、DO/Kiosk/审计/锚点保留；恢复时 Android 7 拒绝直接降级，经实验室 debuggable v39/v38 bridge 后等版本装回官方 38 `0488ce34…`；dist/清单未变，临时包已删；生产回滚仍开放）。
 - Round 134（R138）：设置页审计上报行停留页面实时刷新（产品打磨；`TeSettingsActivity.reportStatusRefresh` 1 s 仅读状态文件更新上报行；JVM 60/300 不变；真机 R138 kiosk `0488ce34…`：同屏从 `失败 · ConnectException… · 待补发 · 后台重试 #2` 变为 `成功 · HTTP 200 · 固定 CA · 后台重试 #3`，Job 第 3 次重试 400 B 送达；示例清单 canonical `7ecd334e…2e7b9f`；旧 `a3c186cb…` 被取代；R138 干净克隆待跑）。
 - Round 133（R137）：设置页审计行显示最近一次审计上报（产品改动；`describe`+`store.read`+`renderAuditIntegrity`；`AuditAnchorReportStatusTest` 9 项、JVM 60/300；真机 R137 kiosk `a3c186cb…`：固定 CA 成功行、去 CA 失败+待补发+后台重试 #1、恢复后无上报行；示例清单 canonical `d73027e1…45d575f`；旧 `638e2e5a…` 被取代；R137 干净克隆待跑）。
 - Round 132（R136）：Agent 侧 frpc 守护 `-Action Watch/Unwatch` + `agent_frpc_watchdog.ps1`（主机工具；强杀受管 frpc 后 ~5 s 自动拉起、restarts=1、隧道 `/health` 恢复 200；`Unwatch` 只停 watchdog、`Stop` 在有 watchdog 时 `watchdogStopped=1` 同时停且无重新拉起；但 11:01 复核发现 watchdog 心跳停在 10:56:14Z、frpc 与其同时消失（err 日志 10:56:17 `^C`）、`/health` 失败 → 仅部分有效（强杀自愈），长期保活未解决；11:02:24 再次 Watch（26540/13556）`/health` 200，长期存活待观察；未注册自启；根因未定位；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
