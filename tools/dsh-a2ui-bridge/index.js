@@ -2246,6 +2246,25 @@ async function runCompletion(prompt, entry, res, options = {}) {
         }, { 'Cache-Control': 'no-store' });
         return;
       }
+      if (pathname === '/shengtan/model' && req.method === 'GET') {
+        requireBearer(req);
+        try {
+          const sel = ctx.agentDefaultModel && typeof ctx.agentDefaultModel.currentSelection === 'function' ? ctx.agentDefaultModel.currentSelection() : null;
+          if (!isRecord(sel)) {
+            sendJson(res, 503, { status: 'error', error: { code: 'model_unavailable', message: '当前 DSH 未提供模型选择服务。' } }, { 'Cache-Control': 'no-store' });
+            return;
+          }
+          sendJson(res, 200, {
+            status: 'ok',
+            selection: { provider: String(sel.provider ?? ''), model: String(sel.model ?? ''), reasoningEffort: sel.reasoningEffort ?? null },
+            readOnly: true,
+            note: '只读当前 DSH 默认模型选择；切换模型需另行接入。',
+          }, { 'Cache-Control': 'no-store' });
+        } catch {
+          sendJson(res, 503, { status: 'error', error: { code: 'model_unavailable', message: '无法读取当前模型选择。' } }, { 'Cache-Control': 'no-store' });
+        }
+        return;
+      }
       if (pathname === '/v1/chat/completions') {
         if (req.method !== 'POST') {
           sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use POST for /v1/chat/completions.', 'invalid_request_error')), { Allow: 'POST' });

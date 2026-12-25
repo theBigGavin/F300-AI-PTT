@@ -164,3 +164,4 @@
 ## R155 只读验证（2026-12-26，goal round 154/155/156）
 
 - R153 清单下 F300 检查更新：已是最新版本 v0.4.1（38），源 sha `db8b6a58…`；`demo_status.ps1` DEMO READY；goal active/armed 155/256 rev34；工作区干净。无产品代码改动；R149 队列/插话真实 PTT 与剩余 DSH 功能仍待完成。证据 `round155-readonly-verification.json`。
+- **R156（2026-12-26 02:05，桥接只读当前模型选择 API）**：为 F300 模型选择做桥接前置，新增 `GET /shengtan/model`（Bearer）：读取 `ctx.agentDefaultModel.currentSelection()` 返回 `{status:'ok',selection:{provider,model,reasoningEffort},readOnly:true}`；服务缺失/异常时 503 `model_unavailable`。`bridge-unit` 新增测试并通过 → **26/26**。热重载实测（`# reload-r32`，DSH 未重启）：`GET /shengtan/model` → 200 `{provider:'eyuai', model:'DeepSeek-V4.1-Flash-1214', reasoningEffort:null}`；`/shengtan/storage`、`/health` 200；隧道 `/health` 200；DSH pid 23292/356 稳定、无新崩溃。**未做**：模型切换（需 DSH 支持列出/保存选择 + F300 toast 菜单）；App/kiosk 未改，仍 R153 `db8b6a58…`，F300 尚不显示模型；R149 队列/插话真实 PTT 与其余 DSH 功能仍待完成。证据 `round156-model-summary-api*`。

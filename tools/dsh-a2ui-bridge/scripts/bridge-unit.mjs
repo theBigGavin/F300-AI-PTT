@@ -1253,6 +1253,25 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
   return { slowTurnCompleted: true, noForcedCancel: true };
 });
 
+await test('model summary returns current DSH default selection read-only with Bearer auth', async () => {
+  const token = 'm'.repeat(32);
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-model-none.json') } });
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/model`)).status, 401);
+    const response = await fetch(`${bridge.url}/shengtan/model`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.readOnly, true);
+    assert.equal(body.selection.provider, 'mock-provider');
+    assert.equal(body.selection.model, 'mock-model');
+    assert.equal(body.selection.reasoningEffort, 'high');
+  } finally {
+    await bridge.stop();
+  }
+  return { modelSummary: true, auth401: true };
+});
+
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {
   const token = 's'.repeat(32);
   const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-storage-none.json') } });
