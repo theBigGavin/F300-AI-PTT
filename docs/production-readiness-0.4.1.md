@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `0217cd98042049c5d873578227def3129f5aef12e42788ef4be4fcbcf400e644`（R142 新最终构建，297,317,559 B；旧 R140 `d6a1656e…`/R138 `0488ce34…` 等已被取代）
-- 设备当前安装：kiosk `0217cd98…`，`lastUpdateTime=2026-12-25 13:59:46 左右`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `07a6be3316fc8aaec4f30ceca896e1f9a55e0edb579b8946c1e7325d0782ba7d`（R143 新最终构建，297,317,559 B；旧 R142 `0217cd98…` 等已被取代）
+- 设备当前安装：kiosk `07a6be33…`，`lastUpdateTime=2026-12-25 14:21:51`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -38,6 +38,7 @@
 | 设置页审计上报行实时刷新（R138） | `TeSettingsActivity` 新增 `reportStatusRefresh`（1 s）仅在 resumed 时读取状态文件刷新 `auditSub` 上报行，不改基础链文本/不重验链/不重写锚点；onPause/onDestroy 取消。JVM 60 suites/300 tests 不变（生命周期由真机验证）。真机 R138 kiosk `0488ce34…`：固定 CA 配置但服务器未起 → 设置页 `审计上报：失败 · … ConnectException: Connection refused · 待补发 · 后台重试 #2`；**不离开页面**启动服务器+reverse → Job 第 3 次重试 11:52:12 送达 400 B → 11:52:16 同屏抓取 `审计上报：成功 · HTTP 200 · 12-25 11:52:12 · 固定 CA · 后台重试 #3`，状态 `ok=true,retryAttempt=3`，待发/任务清除。恢复原配置后无待发/任务、外部仅锚点+updates、审计/config 未动、`/health` 200 | `round138-report-live-refresh.json`、`round138-live-report-status/` |
 | 成功升级后残留 in-flight 标记误报（R140 修复） | R139 真实 38→39 成功后进程重启，`update_install_inflight` 标记（目标 39）残留；旧构建下次打开设置页显示假 `后台安装未完成/等待超时`。修复：`UpdateInstallInFlight.isAlreadyInstalled(marker>0 && current>=marker)`；`resumeSilentInstallIfAny` 命中则静默清标记返回；目标>当前仍走等待+90 s 超时。`UpdateInstallInFlightTest` 7 项（+2）；JVM 60 suites/302 tests。真机 R140 kiosk `d6a1656e…`：注入目标 38=当前 38 → 无等待/超时提示、正常 `检查更新`、标记清空；注入目标 39 已过 95 s → 仍显示超时+`再次尝试`、标记清空、重启正常 | `round140-inflight-fix/`、`round140-inflight-fix-rotation-lab.json` |
 | 内置 WiFi 连接页（R142） | 新增 `TeWifiActivity`：当前连接/已保存/扫描附近/密码框/手动 SSID+密码/返回声谈；`WifiManager` WPA/WPA2/开放网络；WPA3 专用/EAP 明确拒绝；Device Owner 自动授予定位用于扫描；`配置 WiFi` 不再启动系统 Settings（旧方案回退）。真机 R142 kiosk `0217cd98…`：页内显示当前 `OnePlus Open` 与已保存网络；扫描出附近网络；点按加密网络弹密码框；返回设置→主界面正常。未做：实际连新热点、忘记网络 UI | `round142-wifi-native-ux/` |
+| 实时进度：思考/工具/用时（R143） | 桥接 `GET /shengtan/progress?turnId=…`：带 `X-F300-Turn-Id` 的回合每 350 ms 折叠 DSH 事件（turn/start、step/start、job/registered、tool/call、tool/result、assistant reasoning/tool-call、turn/end）→ `steps[]/thinking/toolCalls/elapsedMs`；App `fetchProgress` + `progressTicker` 500 ms 更新等待气泡（`已等待 N 秒` + 步骤）；最终气泡 `用时 X 秒` + `过程` 摘要持久化到 `ChatMessage.meta`；`TurnProgressTest` 3 项、bridge-unit **23/23**、JVM 62 suites/310 tests、gate 43/43。**崩溃教训**：首版轮询器引用未定义 `closing` 致 14:26:13 DSH host 崩溃；已传 `() => closing` 并全 try/catch，520 ms 在途 mock 测试覆盖 tick；真实短回合实测运行中 `开始处理/思考中…`、完成 `elapsedMs=1378`、HTTP 200、无崩溃。边界：F300 桥默认 `allowHostTools=false`（正常回合无 shell 工具；tool 步骤由 mock 覆盖，启用后才显示）；真实回合未吐 reasoning 文本只显示占位；F300 真机 PTT 的步骤 UI 未实际观察 | `round143-live-progress.json`、`round143-progress-live/` |
 | 统一简单气泡 + Markdown + A2UI 徽标 + 用时（R142） | `VoiceReply` 与普通回复共用 `assistantBubble`（旧花哨麦克风/波形卡不再用于会话）；`MarkdownFormatter` 标题/粗斜/代码/列表/引用/链接/删除线 + `plainText`；`MarkdownFormatterTest` 5 项；JVM 61/307；实时回复带 `A2UI · VoiceReply · DSH · provider/model` 徽标与重播；历史 DSH transcript 为纯文本无 A2UI 徽标；`ChatMessage.meta` 存 durationMs；最终气泡 `用时 X 秒`；等待气泡 `已等待 N 秒`（`updatePendingProgress` 预留 steps）；真机历史气泡 Markdown 渲染核对。未完成：思考/工具调用/工具返回步骤（需桥接进度端点 + DSH 重载，演示后做）；实时新气泡/用时未真机 PTT 观察 | `round142-wifi-native-ux/`、`round142-wifi-native-ux.json` |
 | 轮换演练（R140 lab） | 临时 lab 构建加入一次性 `release-2027-lab` 公钥（lab 私钥用后删除）；`release-2027-lab` 私钥签清单 → `发现新版本 v0.4.2-nextkey-lab`；交叉错配两种 → `更新清单签名验证失败…`；旧钥 v1 → `发现新版本 v0.4.2-legacy-oldkey`；lab 构建已由官方 R140 覆盖，官方构建仍仅 `release-2026` | `round140-rotation-lab/`、`round140-inflight-fix-rotation-lab.json` |
 | 更新清单 keyId/v2 签名（R134） | `keyId` 绑定 `f300-update-v2` 载荷 + 内置 keyring（当前仅 `release-2026`→现有发布公钥）；`sign_update_manifest.py --key-id`；未知 id 明确拒绝并提示升级，无 v1↔v2 降级；旧 v1 仍接受。JVM `StatusAndUpdateTest` 10 项（+2）；总 60 suites/297 tests。真机 R134 kiosk `638e2e5a…`（测试清单 `ac71f7d` 经 jsDelivr）：`0.4.2-https-keyid` → `发现新版本 v0.4.2-https-keyid`；`0.4.2-https-badkeyid`（release-2099）→ `暂时无法检查更新` + 「当前版本尚未支持的签名密钥（keyId=release-2099）；请先升级…」；旧 `0.4.2-https-public` v1 仍 `发现新版本 v0.4.2-https-public`。Runbook：`docs/release-key-rotation-runbook.md`。**边界：当前仍只有一把生产钥，未生成/登记下一把私钥，轮换未实际执行** | `round134-keyid-rotation.json`、`round134-keyid/`、`docs/release-key-rotation-runbook.md` |
@@ -400,6 +401,22 @@
 - 用时/等待：`ChatMessage.meta` 持久化 `durationMs/a2ui`；最终助手气泡底部 `用时 X 秒`；等待气泡标题+详情，`sendTicker` 每秒 `updatePendingProgress(seconds)` 显示 `已等待 N 秒 · 可按 B 或点「取消发送」`；`updatePendingProgress(seconds, steps)` 已预留活动行。
 - **未完成（重要）**：**思考、工具调用/命令、工具返回过程尚不可见**。桥接 `/v1/chat/completions` 目前只返回最终回复；新增 `/shengtan/progress` 需修改 `tools/dsh-a2ui-bridge/index.js`，而该文件被运行中 DSH profile 以 junction 直接引用，生效需重载/重启 DSH 插件，会打断当前会话与演示，本轮未重启。演示后下一步：桥接轮询 `agent.session.readEvents()`（turn/start、assistant 的 reasoning/tool-call 块、tool/call、tool/result、turn/end），经进度端点供 App 的 `updatePendingProgress` 显示并在最终气泡保留过程摘要。另：实时 VoiceReply 新气泡/A2UI 徽标/用时/等待气泡未在真机经真实 PTT 发送观察（无法可靠合成麦克风输入），需现场一次语音确认；历史气泡/Markdown 已真机核对。
 
+## 4.22 R143：实时进度（思考/工具步骤/用时）与进度轮询器崩溃修复（2026-12-25）
+
+**背景**：R142 只做了「用时/等待秒数」；用户要求思考、执行命令、工具返回过程也能看到。R143 增加桥接进度端点 + App 轮询/步骤/过程摘要。
+
+**桥接**：`GET /shengtan/progress?turnId=…`（Bearer）；仅当聊天请求带 `X-F300-Turn-Id`（8–80 字符）时启动 350 ms 轮询器：读取 `agent.session.readEvents()` 按基线切片，`progressFromEvents` 折叠 `turn/start`、`step/start`、`job/registered`（toolCall 参数/命令摘要）、`tool/call`、`tool/result`、`assistant/message|attempt` 的 reasoning/tool-call 块、`turn/end`；返回 `{status,phase,thinking,toolCalls,steps[],startedAt,finishedAt,elapsedMs}`；完成/取消/错误后保留 5 分钟、最多 32 条。无 `X-F300-Turn-Id` 的旧调用零影响。
+
+**App**：`OpenAiClient` 发送 `X-F300-Turn-Id` 并 `fetchProgress`（旧桥 404 → null）；`TurnProgress` 纯解析/展示；`MainActivity` `progressExecutor` + `progressTicker`（500 ms 非重叠）更新等待气泡 `updatePendingProgress(秒, steps)`；完成时取最终进度，把最多 12 行摘要 + `durationMs` 存入 `ChatMessage.meta`；`assistantBubble` 在正文下方渲染 `过程` 小字块，历史可还原。JVM **62 suites / 310 tests**（新增 `TurnProgressTest` 3 项）、bridge-unit **23/23**（新增进度测试）、gate 43/43。
+
+**崩溃与恢复（重要）**：
+- 14:26:13 DSH host 崩溃根因是**本功能的轮询器 bug**：模块级 `startProgressPoller` 引用 `apply()` 闭包里的 `closing` → `ReferenceError: closing is not defined`（timer 回调未捕获）→ host fatal exit。修复：传入 `() => closing`，轮询回调与 `finish()` 全 try/catch/finally；`bridge-unit` 新增回合在途 520 ms 的测试确保 350 ms tick 真正执行（之前瞬间完成的 mock 没跑到 tick，故未发现）。
+- 14:23:28 崩溃为无关的 `ds-harness-remote` relay/heartbeat 失败；14:40:41 日志是重启脚本强制停 host（exit 4294967295），非新 bug。
+- 重启后桥未监听：DSH 崩溃恢复把 profile `package.json` 的 `dsh.profile.bundles` 重置为仅核心三项，第三方插件（桥/sidebar/remote/design-master）全停用；已恢复 bundles（备份 `r143-package.before-bundles-restore.json`），DSH 热重载后桥 14:54:52 恢复、progress 200、隧道 `/health` 200；预定的 30 s 重启在触发前已取消，DSH pid 23292/host 356 稳定。
+- **修复后真实回合实测**（本地桥、新会话、短请求「只回复 OK」、带 `X-F300-Turn-Id`）：运行中 t≈0.7 s 已有 `status 开始处理`、`thinking 思考中…`；t≈1.5 s `status=done, phase=done, elapsedMs=1378, toolCalls=0`；HTTP 200、session `session-c6ff6638…`、最终 a2ui `speak=OK`；4 次快照；DSH 未崩溃、无新 crash 日志。
+
+**边界**：F300 桥默认 `allowHostTools=false`（语音安全，Agent 在 F300 回合不执行 host shell 命令）；`tool_call/tool_result` 提取由 mock 事件覆盖，启用 host tools 或出现工具事件时才显示，本轮未改该安全策略。该快速真实回合未输出 reasoning 文本，故仅显示 `思考中…` 占位（reasoning 摘录提取已实现、mock 覆盖）。F300 真机真实 PTT 的等待步骤/过程摘要未直接观察（无法合成麦克风），以 `TurnProgressTest`、桥真实回合、接线为证。若 DSH 再崩溃且选择停用插件，bundles 可能需再次恢复。R143 干净克隆见后续记录。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -410,6 +427,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 140（R143）：实时进度（桥 `/shengtan/progress` + App 轮询/等待步骤/过程摘要/用时）；桥 `closing` 未定义致 14:26 DSH 崩溃已修复（传回调+try/catch+520 ms 在途测试）；恢复被崩溃恢复重置的 profile bundles；真实短回合实测 running 步骤与 done elapsedMs=1378、无崩溃；kiosk `07a6be33…`；F300 默认 allowHostTools=false（tool 步骤 mock 覆盖）；F300 真机 PTT 步骤 UI 未观察；R143 干净克隆待跑。
 - Round 139（R142）：内置 WiFi 连接页 `TeWifiActivity`（替代系统 WiFi 设置；扫描/已保存/密码框/手动连接/返回声谈；真机验证扫描与密码框，未实测连新热点）；统一简单助手气泡 + `MarkdownFormatter`（5 项测试；JVM 61/307）+ 实时 A2UI VoiceReply 徽标 + 用时/等待秒数；`ChatMessage.meta`；新 kiosk `0217cd98…`；思考/工具调用过程待桥接进度端点（需 DSH 重载，演示后做）；R142 干净克隆待跑。
 - Round 138（R141）：OTA 回滚/恢复 Runbook（roll-forward 为生产唯一恢复路径；Android 7 降级保护；台架 debuggable bridge 仅实验室）+ 只读自检 `demo_status.ps1`（13:07:34 实测 `DEMO READY: all checks passed.`，F300 已载入的 session c97d40ae 与活跃 DSH 会话一致）；记录会话列表「当前会话」/陈旧元数据 UX 待修问题；无产品/APK 改动，R140 基线 `d6a1656e…` 与干净克隆 PASS `faab551` 不变。
 - Round 136（R140）：修复成功升级后残留 in-flight 标记误报（`isAlreadyInstalled`；R140 kiosk `d6a1656e…`；`UpdateInstallInFlightTest` 7 项、JVM 60/302；故障注入 stale 38 静默清、future 39 超时保留）；一次性 lab `release-2027-lab` 密钥轮换演练（新钥接受、交叉错配拒绝、旧钥 v1 兼容；lab 私钥已删；官方仍只 release-2026）；示例清单 canonical `40c62356…62a5d3`；演示就绪核对（桥/隧道/工作区当前会话）；R140 干净克隆待跑。
