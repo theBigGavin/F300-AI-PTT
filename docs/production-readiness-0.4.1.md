@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `d663d050f6b691cd830b42f4441786ef99e49c6e4d8ff6710375147743931891`（R131 新最终构建，297,284,675 B；旧 R126 `1ec61b2f…`/R124 `bccfd8ce…` 等已被取代）
-- 设备当前安装：kiosk `d663d050…`，`lastUpdateTime=2026-12-24 19:06:27`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `36456f050f23d568387de0496ae3318651a8eaf985f577ec298e9dccae3cb037`（R133 新最终构建，297,284,675 B；旧 R131 `d663d050…`/R126 `1ec61b2f…` 等已被取代）
+- 设备当前安装：kiosk `36456f05…`，`lastUpdateTime=2026-12-25 10:08:25`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -33,6 +33,7 @@
 | 审计锚点 CA 固定（R126） | `auditAnchorCaPem`（私有 config.json 可选 PEM CA；仅信任该 CA、保持主机名校验）；`AuditAnchorReporter` 用其建 SSLContext；`F300AuditAnchor` 成功/失败诊断日志（不含 token/正文/PEM）。JVM `AuditAnchorTlsPinnedTest` 5 项（真实 TLS：CA 固定成功、错误 CA/默认库拒绝、无效 CA 不连接）；总 58 suites/283 tests。真机 kiosk `1ec61b2f…`：本机 TLS 服务+测试 CA（SAN 127.0.0.1）下两次 POST 400 B 送达，`Authorization: Bearer r126-demo-token`、头/正文/exportedAt 全部正确、无待发/任务；去掉 CA 后 TLS 失败、服务器 0 新请求、待发 400 B+重试任务保留、logcat 明确 `Trust anchor for certification path not found`。结论：私有 CA/自签管理端可用固定 CA 接入；生产管理端可用受控 CA 或兼容公网链 | `round126-audit-ca-pinning.json`、`round126-tls/` |
 | 审计锚点待发跨真实重启补发（R127） | 端点不可达时启动 → 待发 400 B + PERSISTED 任务（min 5s/backoff 10s）→ `adb reboot`（boot 225→226，Kiosk 自动恢复）→ 重启后端点仍不可达：onResume 新锚点 exportedAt 1798106888357 覆盖待发，JobScheduler 于 18:08:16/18:08:26 自动重试 refused → 18:08:42 服务器+reverse 就绪 → 18:08:47 `post ok`、18:08:49 服务器收到 400 B `exportedAt=1798106888357`（与待发/本地一致）→ 待发清除、任务取消；无需用户操作。清理后 boot 226、kiosk 未变、无待发/任务、审计/config 未动。边界：送达的是重启后新锚点；Kiosk 自动启动重排任务，未隔离“未被重排的持久任务独立触发” | `round127-reboot-outbox.json`、`round127-outbox/` |
 | 静默安装进行中状态/90 秒超时（R131） | 静默安装启动落盘私有标记（仅起始时间+目标版本），Settings 销毁/进程重启后再开可恢复等待并继续 90 s 墙钟超时；任何持久化结果优先并清 marker。JVM `UpdateInstallInFlightTest` 5 项（严格 >90 s 边界、倒计时钳制、文案、marker 内容）；总 59 suites/288 tests。真机故障注入（R131 kiosk `d663d050…`）：新 marker → `正在后台安装更新…` + `正在安装…` disabled；同一会话跨 90 s → `后台安装未完成 / 后台安装等待超时（90 秒）… / 再次尝试`、marker 清空；过期 marker 立即超时；PENDING 结果 → `需要确认安装` + 重查引导、清空；SUCCESS 结果 → 正常更新区、清空。**边界：故障注入非真实安装会话；真实 PENDING/90 s/断电仍未实触发** | `round131-silent-install-resume.json`、`round131-silent-install-resume/` |
+| 审计上报状态文件（R133） | 新增外部 `audit-anchor-report-status.json`（schema `f300-audit-report-status/1`：exportedAt/attemptedAt/ok/httpCode/errorClass/errorDetail/attempts/pinnedCa/pendingRetained/retryAttempt；无 token/PEM/URL/正文）；`postDetailed` 返回详细结果，MainActivity 成功/失败均写状态，Job 每次重试覆盖写；禁用上报时删除状态文件。JVM `AuditAnchorReportStatusTest` 6 + reporter 详细结果 1（总 60 suites/295 tests）。真机 R133 kiosk `36456f05…`：带 CA 的 TLS 成功 → `ok=true,httpCode=200,attempts=1,pinnedCa=true,pendingRetained=false,retryAttempt=0,exportedAt=1798164543911`；去 CA → `ok=false,errorClass=SSLHandshakeException,errorDetail=…Trust anchor…,attempts=2,pinnedCa=false,pendingRetained=true,retryAttempt=0,exportedAt=1798164573107`，后台重试后同文件 `retryAttempt=1`、待发 attempts=1、POST 数仍 2；恢复原配置重启后状态文件被删除、仅锚点+updates | `round133-audit-report-status.json`、`round133-report-status/` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -244,6 +245,23 @@
 - 产物不变：kiosk `d663d050…`（297,284,675 B）等六项哈希与 R131 归一后一致；示例清单 canonical `4a88d7b9…1a135321` 不变。托管 CI 对 `84c7e00` run 51704210901 success。
 - 边界：仅本机 Windows/PS5.1；杀进程过滤仅 java.exe+克隆路径；超时 1h；单次 PASS。
 
+## 4.12 R133：审计锚点上报状态文件与详细投递结果（产品改动，2026-12-25 10:00–10:30）
+
+**问题**：R125/R126 后失败原因只在 logcat；运维从外部只能看到 `audit-anchor.json` 与待发/任务状态，无法直接知道最近一次投递结果（HTTP 码/异常/是否固定 CA/第几次后台重试）。
+
+**实现**：新增 `AuditAnchorReportStatus.kt`（纯模型/JSON/清洗）与 `AuditAnchorReportStatusStore.kt`（原子写外部 files 目录 `audit-anchor-report-status.json`；禁用上报时删除）；`AuditAnchorReporter.postDetailed` 返回 `AuditAnchorReportOutcome`，`post` 为其 `.ok` 包装；`MainActivity` 成功/失败写状态，`AuditAnchorRetryJobService` 每次后台尝试写状态（`retryAttempt=1..5`、`pendingRetained=!delivered`、`exportedAt` 取自待发锚点）。状态字段：`schema`、`exportedAt`、`attemptedAt`、`ok`、`httpCode`、`errorClass`、`errorDetail`、`attempts`、`pinnedCa`、`pendingRetained`、`retryAttempt`；**不含 token、PEM、URL、锚点正文**；成功时错误字段为 null；详情换行归一且截断 160、类名 80。新增 `AuditAnchorReportStatusTest` 6 项 + `AuditAnchorReporterTest` 详细结果 1 项；JVM **60 suites / 295 tests**，bridge 22/22，gate 43/43。
+
+**真机（R133 kiosk `36456f05…`，boot 226；本机 TLS 服务 18443 + 测试 CA + token）**：
+
+| 场景 | 外部状态文件（`/sdcard/Android/data/com.f300.aiptt/files/audit-anchor-report-status.json`） | 其他 |
+|---|---|---|
+| 带 `auditAnchorCaPem`（固定 CA）成功 | `ok=true, httpCode=200, errorClass=null, errorDetail=null, attempts=1, pinnedCa=true, pendingRetained=false, retryAttempt=0, exportedAt=1798164543911`（273 B；与本地锚点/服务器收到的 400 B 一致） | 服务器 2 次 POST tokenOk=true；无待发/无任务 |
+| 同 URL/token 去掉 CA，失败立即态（~5 s） | `ok=false, httpCode=null, errorClass=SSLHandshakeException, errorDetail=「java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.」, attempts=2, pinnedCa=false, pendingRetained=true, retryAttempt=0, exportedAt=1798164573107` | 待发 400 B + attempts=0 + 任务 pending；服务器 POST 数保持 2 |
+| 同一失败约 14 s（后台重试后） | 同文件：`retryAttempt=1, attemptedAt=1798164579033`（exportedAt/错误不变） | attempts=1、任务仍排下一次；logcat immediate + background 两组错误 |
+| 恢复原 47 B config 并重启 | **状态文件被删除**；外部 files 仅 `audit-anchor.json`+`updates/`（空） | 无待发/无任务；锚点 exportedAt 1798164610656；boot 226、kiosk 未变、LOCKED、审计/config 未动、`/health` 200、LED 绿色、无新崩溃 |
+
+**边界**：状态文件与锚点同作用域（外存不可用则写静默跳过）；仅保留最近一次结果（无历史，后台重试覆盖同文件，以 `exportedAt` 关联锚点代次）；无 UI 显示、不上传管理端；错误文案随系统/提供方变化且截断；配置不可读（loadError）时旧状态可能残留；本轮为本机 TLS+测试 CA，真实 APK 安装/PENDING/90 秒/断电仍开放。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -254,6 +272,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 129（R133）：审计上报状态文件 `audit-anchor-report-status.json` + `postDetailed`（产品改动；新 `AuditAnchorReportStatus`/`AuditAnchorReportStatusStore`；JVM 60/295；真机 R133 kiosk `36456f05…`：固定 CA 成功状态 `ok=true,httpCode=200,attempts=1,pinnedCa=true`；去 CA 失败状态 `ok=false,SSLHandshakeException,attempts=2,pendingRetained=true`，后台重试后同文件 `retryAttempt=1`、POST 数仍 2；恢复原配置后状态文件清除；示例清单 canonical `d9e81db6…ee867762`；旧 `d663d050…` 被取代；R133 干净克隆待跑）。
 - Round 128（R132）：修复 verify_clean_clone 包装器停摆（`84c7e00`；Start-Process 文件重定向+轮询+Handle 缓存+仅停克隆 JVM）；HEAD `84c7e00` 干净克隆 **CLEAN-CLONE PASS 6/6，compared=6 mismatches=0，elapsed 548.9s（构建 8m36s）**，无人工干预；产物/清单不变（kiosk `d663d050…`）；托管 CI run 51704210901 success；无产品/APK 改动）。
 - Round 126（R131）：静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复（产品改动；`UpdateInstallInFlight`+`UpdateInstallInFlightStore`；`UpdateInstallInFlightTest` 5 项；JVM 59/288；真机故障注入：新 marker 恢复 `正在后台安装更新…`+disabled、同会话跨 90 s → `后台安装等待超时（90 秒）…`+`再次尝试` 且 marker 清空、过期 marker 立即超时、PENDING 结果 → `需要确认安装`+重查引导并清空、SUCCESS 结果 → 正常更新区并清空；新 kiosk `d663d050…` 297,284,675 B 已安装；示例清单重签 canonical `4a88d7b9…1a135321`；旧 `1ec61b2f…` 被取代；真实安装会话仍未触发）。
 - Round 125（R130）：host-ci 供应链加固（Actions 锁定 commit SHA、persist-credentials:false、Python compileall + Node --check 步骤、Dependabot 仅非主更新；commit c6df410/eb273e3；run 51569537501/51570543841 completed/success，badge passing；Dependabot 3 个主版本 PR 未合并；无产品/APK 改动）。
