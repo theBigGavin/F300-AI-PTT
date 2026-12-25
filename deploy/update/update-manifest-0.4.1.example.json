@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "fd62fd46246ccdcf0e9ff40ced1ab06b5d8fa4c5f641ec36b7cf3ebf51272ab1",
+  "sha256": "2434e6051f8a4fb3e60f646fc3f8c5dd49c0f1253d932397e4e8e44ae5cf6a72",
   "size": 297415915,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R163）：DSH 助手新增「当前会话模型」行/声谈自绘菜单，与全局默认模型选择分开；经 DSH agent.model.select/current 只影响当前实时会话后续步骤并读回确认，桥接校验实时模型目录/推理强度，不改全局默认。实测 F300 会话从 eyuai 切到 tokvault.stream，全局仍 eyuai，再恢复会话 eyuai。其余同 R162。占位主机仅用于签名格式验证。",
-  "signature": "b8F1ncpm/9ovq7m+IOcoqI6yFmCfOLl1w4fe2TiHCgV+VxOrvVVEDveiz68gQ1bOvUjHIXOG38QGY3qhRn4lYBTIo8no+CZkUhIscVj9oDu90VKW1qmC+KnQhwcWhcGqMw/ZB1Nq+x977Pp5HcAUudIS6btdiS1jYT+f1bDGMCiHmIKTI0AspZ/Bxha2e/4tWD6PXpSEhzPoZfANOK06NfHChJCAd1uv9AvsFAmb+oFXvEB73pZ0iHcvWxwfsksvmbx0TM81AfPtK2BriYWgzuRahUFFnBSsdQCUOUAajuZG1XVtRoKBjLdXzKgUmkcGCUT+aPNvr5UAqe1j/QMCpQ=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R164）：附件声谈内预览升级为可交互缩放/旋转图片视图，支持缩小/放大/旋转/还原四个按钮（1–6倍，90°步进）、单指拖动、双指缩放与双击切换；状态行实时显示缩放百分比与旋转角度，还原回原始100%/0°，仍为应用私有预览无外部分享/查看器。其余同 R163。占位主机仅用于签名格式验证。",
+  "signature": "Ki0Lca5H9ni15d5HtMNXa7YQJnq4etL746BkZWDwoIGPF7+wApjt6VS9arVOvBMZnJSTCDifwe/1QVn/Z4h0ajAfpVoXjjcDZudze0Kahy28/5u9Mq04UEiAjesqA7EnRYbkRWKCWOgb4fG+eYmH37qHeBK/WV1+Cyv9Mp7DVU6j40bky9sFm0nVeiBRsP/OcEOxvt9s7wOX7IpWwOvbKunTBvn+ggSHARKPpW/MJlKDmE+Lkb0QNssn9bAsuFC0G/hlQWEHWt5EsC1J2JwilyLyHguCRikKDT6PPMxZQg2dnOSxcTESz5GPbJdcWeDwl8uuOvB0CTf1JNw/IJwvtA=="
 }
