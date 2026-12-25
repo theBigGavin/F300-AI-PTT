@@ -73,6 +73,8 @@ class TeSettingsActivity : Activity() {
     private var persistedInstallNoticeShown = false
     private var silentInstallStartedWallMs = 0L
     private var silentInstallManifest: UpdateManifest? = null
+    private var auditBaseText = ""
+    private var auditBaseDescription = ""
     private val positiveTeal: Int
         get() = palette.tealInk
 
@@ -91,6 +93,16 @@ class TeSettingsActivity : Activity() {
             if (isDestroyed || !silentInstallInProgress) return
             pollSilentInstall()
             if (silentInstallInProgress && !isDestroyed) handler.postDelayed(this, 650)
+        }
+    }
+
+    // Live refresh of only the remote-reporting line while Settings stays open (R138). Reads the
+    // small status file; does not re-verify the audit chain or rewrite audit-anchor.json.
+    private val reportStatusRefresh = object : Runnable {
+        override fun run() {
+            if (isDestroyed || isFinishing) return
+            updateAuditReportLine()
+            handler.postDelayed(this, 1000L)
         }
     }
 
@@ -169,6 +181,8 @@ class TeSettingsActivity : Activity() {
                 handler.postDelayed(silentInstallPoll, 200)
             }
         }
+        handler.removeCallbacks(reportStatusRefresh)
+        handler.postDelayed(reportStatusRefresh, 1000L)
     }
 
     /**
@@ -752,18 +766,14 @@ class TeSettingsActivity : Activity() {
         val auditText = KioskAuditAnchor.statusLine(
             result.ok, result.reason, result.chainedLines, result.macProtectedLines, result.macVerified, result.head,
         )
-        // Latest remote-reporting outcome (R133 status file, R137 on-device display): shown only when
-        // reporting is active/has attempted, never includes token/PEM/URL/anchor body.
-        val reportLine = runCatching {
-            AuditAnchorReportStatusStore.read(this)?.let { AuditAnchorReportStatus.describe(it) }
-        }.getOrNull()
-        auditSub.text = if (reportLine != null) "$auditText\n$reportLine" else auditText
         // The short fingerprint on screen is for out-of-band recording; the full head + MAC start
         // sequence stay available to accessibility/exact comparison without exposing secrets.
         val auditDescription = KioskAuditAnchor.contentDescription(
             result.ok, result.reason, result.head, result.macFromSeq, result.chainedLines, result.macProtectedLines,
         )
-        auditSub.contentDescription = if (reportLine != null) "$auditDescription；$reportLine" else auditDescription
+        auditBaseText = auditText
+        auditBaseDescription = auditDescription
+        updateAuditReportLine()
         auditSub.setTextColor(if (result.ok) positiveTeal else palette.danger)
         // Machine-readable anchor for external custody/collection (MDM/adb pull/ticket). Best effort:
         // an unavailable external directory must never break the Settings screen.
@@ -771,6 +781,21 @@ class TeSettingsActivity : Activity() {
             val dir = getExternalFilesDir(null) ?: filesDir
             KioskAuditAnchor.writeExport(File(dir, KioskAuditAnchor.EXPORT_FILE_NAME), result, System.currentTimeMillis())
         }
+    }
+
+    /**
+     * Rebuilds the audit row from the last chain verification plus the latest R133 report status
+     * file. Called by [renderAuditIntegrity] and once per second while Settings is resumed, so a
+     * background JobScheduler retry updating audit-anchor-report-status.json is visible without
+     * leaving the page. Never includes token/PEM/URL/anchor body.
+     */
+    private fun updateAuditReportLine() {
+        if (!::auditSub.isInitialized || auditBaseText.isEmpty()) return
+        val reportLine = runCatching {
+            AuditAnchorReportStatusStore.read(this)?.let { AuditAnchorReportStatus.describe(it) }
+        }.getOrNull()
+        auditSub.text = if (reportLine != null) "$auditBaseText\n$reportLine" else auditBaseText
+        auditSub.contentDescription = if (reportLine != null) "$auditBaseDescription；$reportLine" else auditBaseDescription
     }
 
     private fun updateNetworkStatus() {
@@ -1061,6 +1086,11 @@ class TeSettingsActivity : Activity() {
     }
 
     private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1048576.0)
+
+    override fun onPause() {
+        handler.removeCallbacks(reportStatusRefresh)
+        super.onPause()
+    }
 
     override fun onDestroy() {
         previewGeneration++
