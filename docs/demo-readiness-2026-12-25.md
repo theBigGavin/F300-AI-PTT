@@ -38,6 +38,7 @@
 
 ## 4. 现场快速自检（可选）
 
+- 一键只读核对（推荐）：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\demo_status.ps1` → 全部正常时输出 `DEMO READY: all checks passed.`；会同时核对 F300 当前保存的 session id 是否等于 DSH 最近活跃的会话（避免载入旧卡）。只读，不启动/停止/安装任何东西，不打印 token。
 - 主机 PowerShell：
   - `powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Status` → 应见 `running pid=…`、`watchdog=running … restarts=0`。
   - `Invoke-RestMethod http://127.0.0.1:11435/health` → `status: ok`。

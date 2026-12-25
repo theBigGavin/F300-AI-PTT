@@ -377,6 +377,13 @@
 
 **边界**：修复用故障注入验证（未再真实升级 39 一次）；手动降级到低于残留标记目标的 lab 场景仍按未来标记超时；轮换仅一次性 lab 钥的发现/验签演练，官方构建仍只含 `release-2026`，生产下一把密钥生成/登记/保管未执行；R140 干净克隆见后续记录。
 
+## 4.20 R141：OTA 回滚/恢复 Runbook + 只读演示自检工具（2026-12-25）
+
+- **回滚 Runbook**（`docs/ota-rollback-and-recovery-runbook.md`）：依据 R139 实测，Android 7 拒绝非 debuggable 包降级（`INSTALL_FAILED_VERSION_DOWNGRADE`，`-d`/root `pm` 均无效）；**生产唯一受支持的恢复路径是 roll-forward**：撤回更新源清单止血 → 从上一良好源码/坏版本+最小修复构建**更高 versionCode** 的修复包 → gate/干净克隆/v2 keyId 签名 → 台架真实旧→新升级核对 → 灰度/放量。文档含 T0 事故流程、发布前回滚演练清单、实验室台架 debuggable bridge 应急恢复（R139 步骤；**非生产能力**）及未关闭 P0（生产回滚未实现、坏版本无法启动无现场恢复、RTO/SLA 未定、尚未真实 N+1 修复包演练）。
+- **只读演示/值班自检** `tools/agent-pairing/demo_status.ps1`：检查 watchdog/frpc 心跳、DSH 桥 11435 `/health`、隧道 `/health`、F300 主界面/Kiosk LOCKED/电量/boot，并把 F300 保存的 session id 与 DSH 工作区最近写入的会话文件对比；不启动/停止/安装、不打印 token。13:07:34 实测退出 0、`DEMO READY: all checks passed.`：watchdog 26540/frpc 13556、桥 200、隧道 200、F300 MainActivity/boot 226/100%/LOCKED、活跃会话 `session-c97d40ae…`（13:07:32 更新）与 F300 存储 session 一致。
+- **会话列表 UX 坑（待修产品问题）**：活跃会话 `session-c97d40ae…` 在 F300 列表显示旧标题「项目生产就绪度深度分析」与陈旧日期 `12-21 15:03`（第二张卡）；第一张「生产就绪度分析继续开发」是旧会话 `ff41bd68…`，仅因 F300 本地先前选择被标「当前会话」。演示已通过预载入正确会话规避；修复（以 DSH 活跃会话/最近写入时间为准的排序与「当前会话」标记）列入待办。因桥接 `index.js` 被运行中的 DSH profile 以 junction 直接引用，演示期间未改桥/应用代码。
+- 无产品/APK 改动：官方基线仍 R140 kiosk `d6a1656e…`，设备状态未动；R140 干净克隆 PASS（`faab551`）继续适用于未变产品源码；本轮 docs/tools-only 无需新干净克隆。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -387,6 +394,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 138（R141）：OTA 回滚/恢复 Runbook（roll-forward 为生产唯一恢复路径；Android 7 降级保护；台架 debuggable bridge 仅实验室）+ 只读自检 `demo_status.ps1`（13:07:34 实测 `DEMO READY: all checks passed.`，F300 已载入的 session c97d40ae 与活跃 DSH 会话一致）；记录会话列表「当前会话」/陈旧元数据 UX 待修问题；无产品/APK 改动，R140 基线 `d6a1656e…` 与干净克隆 PASS `faab551` 不变。
 - Round 136（R140）：修复成功升级后残留 in-flight 标记误报（`isAlreadyInstalled`；R140 kiosk `d6a1656e…`；`UpdateInstallInFlightTest` 7 项、JVM 60/302；故障注入 stale 38 静默清、future 39 超时保留）；一次性 lab `release-2027-lab` 密钥轮换演练（新钥接受、交叉错配拒绝、旧钥 v1 兼容；lab 私钥已删；官方仍只 release-2026）；示例清单 canonical `40c62356…62a5d3`；演示就绪核对（桥/隧道/工作区当前会话）；R140 干净克隆待跑。
 - Round 135（R139）：真实 OTA 升级演练（纯验证；临时 release 签名 0.4.2/39 测试包 + keyId v2 清单 + 本机 HTTP → 38→39 真实 DO 静默安装成功约 79 s、应用重启、boot 226 不变、DO/Kiosk/审计/锚点保留；恢复时 Android 7 拒绝直接降级，经实验室 debuggable v39/v38 bridge 后等版本装回官方 38 `0488ce34…`；dist/清单未变，临时包已删；生产回滚仍开放）。
 - Round 134（R138）：设置页审计上报行停留页面实时刷新（产品打磨；`TeSettingsActivity.reportStatusRefresh` 1 s 仅读状态文件更新上报行；JVM 60/300 不变；真机 R138 kiosk `0488ce34…`：同屏从 `失败 · ConnectException… · 待补发 · 后台重试 #2` 变为 `成功 · HTTP 200 · 固定 CA · 后台重试 #3`，Job 第 3 次重试 400 B 送达；示例清单 canonical `7ecd334e…2e7b9f`；旧 `a3c186cb…` 被取代；R138 干净克隆待跑）。

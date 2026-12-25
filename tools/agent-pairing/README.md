@@ -107,3 +107,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_fr
 **R136 长期观察更正（11:01 复核）**：上述「再次 `Watch` 恢复」只证明 watchdog 存活期间的进程强杀可自愈。将受监督实例持续观察 7 分钟后发现：10:56:14 watchdog 心跳停止、10:56:17 受管 frpc 也消失且 `agent-dsh-20261225-105226.err.log` 记录 `^C`，两者同时被 console Ctrl+C/关闭类信号终止，期间 watchdog 来不及重启、`/health` 在 11:01 失败；历史 err 日志（12-24 15:28、12-23 18:10）也有 `^C`。**结论：`Watch` 不是完整的长期保活方案**；需改为无 console/服务/登录自启的启动方式并定位 Ctrl+C 来源，且未注册自启。11:02:24 已再次 `Watch`（watchdog 26540 / frpc 13556），11:02:31 `/health` 200；长期存活尚未证明。详见 `verification/audit-2026-12-21/round136-frpc-watchdog/postcheck-1101-observation.txt`。
 
 注意：Microsoft Defender 会把官方 frp 0.72.1 Windows zip 报为威胁（误报），正式分发需代码签名/白名单或改用自研隧道 SDK；详见 `docs/production-readiness-0.4.1.md` §4.1 产品化缺口。
+
+## 演示/值班只读自检 `demo_status.ps1`（R141，2026-12-25）
+
+给现场演示或值班用的一键只读核对：不启动/停止/安装任何东西，不打印 token/密钥。检查主机 frpc + watchdog 心跳、DSH 桥 `127.0.0.1:11435/health`、经主机 frpc 的隧道 `/health`（临时 `adb forward tcp:19102`，用后移除该条映射）、F300 是否主界面/Kiosk LOCKED/电量/boot_count，并把 F300 `agent_session.xml` 中保存的 session id 与 DSH 工作区最近写入的 `session.v4.jsonl.zstd` 对比。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\demo_status.ps1
+# 只看主机侧（不连 F300）：
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\demo_status.ps1 -SkipDevice
+```
+
+全部通过时输出 `DEMO READY: all checks passed.` 并退出 0；有失败项退出 1 并给出 `[FAIL]` 行。若 `[WARN] F300 stored session differs from the most recently active DSH session`，说明 F300 当前载入的不是正在跑的会话——不要相信工作区列表上的「当前会话」标签，进入「工作区与会话」载入与实时 id 对应的会话（R137/R141 实测：活跃会话可能以旧标题/旧日期显示在第二张卡，第一张标「当前会话」的可能是旧会话）。`-SessionDir` 可覆盖默认的 F300 工作区会话目录；`-AdbPath` 可覆盖 adb 路径。
