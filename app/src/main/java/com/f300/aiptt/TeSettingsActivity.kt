@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
@@ -51,8 +52,18 @@ class TeSettingsActivity : Activity() {
     private lateinit var updateSub: TextView
     private lateinit var updateButton: TextView
     private lateinit var updateDetail: TextView
+    /** R157: DSH model selection row (toast menu driven, no IME). */
+    private lateinit var modelSub: TextView
+    private lateinit var modelButton: TextView
     private lateinit var appUpdater: AppUpdater
     private val handler = Handler(Looper.getMainLooper())
+    private val dshExecutor = VoiceThreads.single("f300-dsh-model", Process.THREAD_PRIORITY_BACKGROUND)
+    private val aiClient = OpenAiClient()
+    private var modelCatalog: DshModelCatalog? = null
+    private var modelLoading = false
+    private var modelBusy = false
+    private var modelError = ""
+    private var modelLoadTicket = 0
     private val previewPlayer = SpeechPlayer()
     private lateinit var previewTtsClient: TtsClient
     private lateinit var ttsLed: TtsLedController
@@ -132,6 +143,7 @@ class TeSettingsActivity : Activity() {
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         content.addView(buildThemeSection(), moduleParams())
+        content.addView(buildDshSection(), moduleParams())
         content.addView(buildAgentSection(), moduleParams())
         content.addView(buildSpeechSection(), moduleParams())
         content.addView(buildSystemSection(), moduleParams())
@@ -149,6 +161,7 @@ class TeSettingsActivity : Activity() {
         updateNetworkStatus()
         renderKioskState()
         renderAgentSummary()
+        if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
         if (AppPreferences.kioskEnabled(this)) {
             KioskController.enter(this)
             scheduleKioskRefresh()
@@ -310,7 +323,21 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    // 02 agents entry
+    // 02 DSH controls (R157: model switching via ShengTan toast menu; future commands join here)
+    private fun buildDshSection(): LinearLayout =
+        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型与指令 · 点按切换，下一次语音对话生效").apply {
+            val rows = LinearLayout(this@TeSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, ui.dp(8), 0, 0)
+            }
+            val model = deviceRow("agent", "模型选择", "正在读取 DSH 模型目录…", "读取中…") { onModelRowClick() }
+            modelSub = model.second
+            modelButton = model.third
+            rows.addView(model.first)
+            addView(rows)
+        }
+
+    // 03 agents entry
     private fun buildAgentSection(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         background = ui.pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke)
@@ -325,7 +352,7 @@ class TeSettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(this@TeSettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(ui.mono("02", 9, palette.inkOnSignal, true).apply { gravity = Gravity.CENTER; background = ui.rounded(palette.teal, 4) }, LinearLayout.LayoutParams(ui.dp(25), ui.dp(22)).apply { marginEnd = ui.dp(8) })
+                addView(ui.mono("03", 9, palette.inkOnSignal, true).apply { gravity = Gravity.CENTER; background = ui.rounded(palette.teal, 4) }, LinearLayout.LayoutParams(ui.dp(25), ui.dp(22)).apply { marginEnd = ui.dp(8) })
                 addView(ui.txt("Agent 连接", 18.5f, palette.onCard, true))
             })
             agentSummary = ui.txt("", 11.5f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(6), 0, 0); maxLines = 2 }
@@ -346,8 +373,260 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    // 03 offline speech
-    private fun buildSpeechSection(): LinearLayout = moduleCard("settings-voice", "03", palette.yellow, "离线播报", "Matcha 中文 · Piper 英文 · 固定自然音色").apply {
+    // R157: DSH default-model selection (all tap-driven; no IME, no system dialog).
+    private fun currentDshConfig(): AppConfig? {
+        val agent = runtime.current() ?: return null
+        return AppConfig.load(this).forDshAgent(agent)
+    }
+
+    private fun setModelButton(label: String, enabled: Boolean) {
+        if (!::modelButton.isInitialized) return
+        modelButton.text = label
+        modelButton.isEnabled = enabled
+        modelButton.alpha = if (enabled) 1f else 0.5f
+        modelButton.setTextColor(palette.onCard)
+    }
+
+    private fun loadModelCatalog() {
+        if (modelLoading || modelBusy) return
+        val cfg = currentDshConfig()
+        if (cfg == null) {
+            modelCatalog = null
+            modelError = "尚未绑定 DSH Agent，绑定后再选择模型。"
+            renderModelState()
+            return
+        }
+        modelLoading = true
+        modelError = ""
+        val ticket = ++modelLoadTicket
+        renderModelState()
+        dshExecutor.execute {
+            val response = aiClient.fetchModelCatalog(cfg)
+            handler.post {
+                if (isDestroyed || ticket != modelLoadTicket) return@post
+                modelLoading = false
+                if (response.ok && response.catalog != null) {
+                    modelCatalog = response.catalog
+                    modelError = ""
+                } else {
+                    modelCatalog = null
+                    modelError = response.errorMessage.ifBlank { "无法读取 DSH 模型目录。" }
+                }
+                renderModelState()
+            }
+        }
+    }
+
+    private fun renderModelState() {
+        if (!::modelSub.isInitialized) return
+        val catalog = modelCatalog
+        when {
+            modelLoading -> {
+                modelSub.text = "正在读取 DSH 模型目录…"
+                modelSub.setTextColor(palette.muted)
+                modelButton.contentDescription = "正在读取 DSH 模型目录"
+                setModelButton("读取中…", false)
+            }
+            modelBusy -> {
+                modelSub.text = catalog?.let { "正在切换模型 · ${it.describe()}" } ?: "正在切换模型…"
+                modelSub.setTextColor(palette.muted)
+                modelButton.contentDescription = "正在切换 DSH 模型"
+                setModelButton("切换中…", false)
+            }
+            catalog != null -> {
+                val canSwitch = catalog.writable && catalog.choices.isNotEmpty()
+                modelSub.text = when {
+                    catalog.pinned -> "当前 ${catalog.describe(catalog.effective)} · 桥接已固定路由，仅可查看"
+                    !catalog.writable -> "当前 ${catalog.describe(catalog.effective)} · 当前 DSH 不可写默认模型，仅可查看"
+                    catalog.choices.isEmpty() -> "当前 ${catalog.describe(catalog.effective)} · 主机暂无可选模型"
+                    else -> "当前 ${catalog.describe(catalog.selection)} · 点按切换，无需输入法"
+                }
+                modelSub.setTextColor(palette.muted)
+                modelButton.contentDescription = "DSH 模型，当前 ${catalog.describe(catalog.effective)}，点按${if (canSwitch) "切换" else "查看"}"
+                setModelButton(if (canSwitch) "切换" else "查看", true)
+            }
+            else -> {
+                modelSub.text = "读取失败：$modelError"
+                modelSub.setTextColor(palette.danger)
+                modelButton.contentDescription = "重试读取 DSH 模型目录"
+                setModelButton("重试", true)
+            }
+        }
+    }
+
+    private fun onModelRowClick() {
+        if (modelBusy) {
+            TeToast.show(this, "正在切换模型，请稍候…")
+            return
+        }
+        if (modelLoading) {
+            TeToast.show(this, "正在读取 DSH 模型目录，请稍候…")
+            return
+        }
+        val catalog = modelCatalog
+        if (catalog == null) {
+            TeToast.show(this, "正在重新读取 DSH 模型目录…")
+            loadModelCatalog()
+            return
+        }
+        if (catalog.choices.isEmpty()) {
+            val detail = catalog.failures.joinToString("；") { "${it.name}：${it.message.take(48)}" }
+                .ifBlank { "主机当前没有可路由的模型。" }
+            TeToast.show(this, "暂无可选模型：$detail", 4200L)
+            if (catalog.writable) {
+                modelCatalog = null
+                loadModelCatalog()
+            }
+            return
+        }
+        val subtitle = buildString {
+            append("当前：").append(catalog.describe(catalog.effective))
+            if (!catalog.writable) append(" · 不可切换")
+        }
+        val menu = TeMenu(this, "选择模型 · ${catalog.choices.size} 个可用", subtitle)
+        for (choice in catalog.choices) {
+            val current = catalog.isCurrent(choice)
+            val hint = buildString {
+                append(choice.providerName)
+                if (current) {
+                    append(" · 当前使用")
+                    val effort = choice.effort(catalog.selection?.reasoningEffort.orEmpty())
+                    if (effort != null) append("（${effort.label}）")
+                } else if (choice.supportsEffort) {
+                    append(" · 可选推理强度")
+                }
+                if (!catalog.writable) append(" · 不可切换")
+            }
+            menu.option(choice.label, hint, primary = current) {
+                menu.dismiss()
+                onModelChoice(catalog, choice)
+            }
+        }
+        if (catalog.failures.isNotEmpty()) {
+            menu.option("部分提供方暂不可用", catalog.failures.joinToString("、") { it.name }) {
+                menu.dismiss()
+                val detail = catalog.failures.joinToString("\n") { "${it.name}：${it.message.take(160)}" }
+                TeDialogs.alert(this, "部分模型提供方暂不可用", detail)
+            }
+        }
+        menu.option("关闭", "") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun onModelChoice(catalog: DshModelCatalog, choice: DshModelChoice) {
+        if (modelBusy) {
+            TeToast.show(this, "正在切换模型，请稍候…")
+            return
+        }
+        if (!catalog.writable) {
+            TeToast.show(this, if (catalog.pinned) "桥接已固定模型路由，无法从声谈切换。" else "当前 DSH 运行环境不可写默认模型。", 3400L)
+            return
+        }
+        if (choice.supportsEffort && (choice.efforts.size > 1 || catalog.isCurrent(choice))) {
+            showModelEffortMenu(catalog, choice)
+            return
+        }
+        val effort = if (choice.supportsEffort) {
+            choice.defaultEffort.ifBlank { choice.efforts.first().id }
+        } else {
+            ""
+        }
+        if (catalog.isCurrent(choice) && (!choice.supportsEffort || catalog.selection?.reasoningEffort == effort)) {
+            TeToast.show(this, "当前已在使用：${choice.label}", 2400L)
+            return
+        }
+        performModelSwitch(choice, effort)
+    }
+
+    private fun showModelEffortMenu(catalog: DshModelCatalog, choice: DshModelChoice) {
+        val currentHere = catalog.isCurrent(choice)
+        val currentEffort = catalog.selection?.reasoningEffort.orEmpty()
+        val menu = TeMenu(this, "推理强度 · ${choice.label}", "提供方：${choice.providerName}${if (!catalog.writable) " · 不可切换" else ""}")
+        for (effort in choice.efforts) {
+            val selected = currentHere && currentEffort == effort.id
+            val hintParts = mutableListOf<String>()
+            if (effort.id == choice.defaultEffort) hintParts.add("模型默认")
+            if (effort.description.isNotBlank()) hintParts.add(effort.description.take(32))
+            if (selected) hintParts.add("当前使用")
+            if (!catalog.writable) hintParts.add("不可切换")
+            menu.option(effort.label, hintParts.joinToString(" · ").ifBlank { effort.id }, primary = selected) {
+                menu.dismiss()
+                if (!catalog.writable) {
+                    TeToast.show(this, if (catalog.pinned) "桥接已固定模型路由，无法从声谈切换。" else "当前 DSH 运行环境不可写默认模型。", 3400L)
+                } else if (selected) {
+                    TeToast.show(this, "当前已在使用：${choice.label} · 推理 ${effort.label}", 2400L)
+                } else {
+                    performModelSwitch(choice, effort.id)
+                }
+            }
+        }
+        menu.option("返回模型列表", "") {
+            menu.dismiss()
+            onModelRowClick()
+        }
+        menu.show()
+    }
+
+    private fun performModelSwitch(choice: DshModelChoice, effortId: String) {
+        if (modelBusy) {
+            TeToast.show(this, "正在切换模型，请稍候…")
+            return
+        }
+        if (modelLoading) {
+            TeToast.show(this, "正在读取 DSH 模型目录，请稍候…")
+            return
+        }
+        val cfg = currentDshConfig()
+        if (cfg == null) {
+            TeToast.show(this, "尚未绑定 DSH Agent，无法切换模型。")
+            return
+        }
+        val effort = if (choice.supportsEffort) choice.effort(effortId) else null
+        if (choice.supportsEffort && effort == null) {
+            TeToast.show(this, "所选推理强度无效，请重新选择。")
+            return
+        }
+        modelBusy = true
+        renderModelState()
+        TeToast.show(this, "正在切换模型：${choice.label}${effort?.let { "（${it.label}）" }.orEmpty()}…", 2200L)
+        dshExecutor.execute {
+            val response = aiClient.switchModel(cfg, choice.providerId, choice.id, effort?.id.orEmpty())
+            handler.post {
+                if (isDestroyed) return@post
+                modelBusy = false
+                val selection = response.selection
+                if (response.ok && selection != null) {
+                    val previous = modelCatalog
+                    modelCatalog = previous?.withSelection(selection) ?: DshModelCatalog(
+                        selection = selection,
+                        effective = response.effective ?: selection,
+                        writable = response.writable,
+                        pinned = response.pinned,
+                        readOnly = response.readOnly,
+                        groups = listOf(listOf(choice)),
+                    )
+                    modelError = ""
+                    renderModelState()
+                    TeToast.show(
+                        this,
+                        response.message.ifBlank { "已切换模型：${choice.label}。下一次语音对话生效。" },
+                        3900L,
+                    )
+                } else {
+                    modelError = response.errorMessage.ifBlank { "请稍后重试。" }
+                    renderModelState()
+                    TeToast.show(this, "切换模型失败：$modelError", 4400L)
+                    if (response.errorCode == "model_not_available" || response.errorCode == "model_save_unconfirmed") {
+                        modelCatalog = null
+                        loadModelCatalog()
+                    }
+                }
+            }
+        }
+    }
+
+    // 04 offline speech
+    private fun buildSpeechSection(): LinearLayout = moduleCard("settings-voice", "04", palette.yellow, "离线播报", "Matcha 中文 · Piper 英文 · 固定自然音色").apply {
         previewLabel = ui.txt("试听中英混读", 15, palette.inkOnSignal, true)
         previewButton = LinearLayout(this@TeSettingsActivity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
@@ -437,7 +716,7 @@ class TeSettingsActivity : Activity() {
     }
 
     // 04 device/system + 05 font
-    private fun buildSystemSection(): LinearLayout = moduleCard("settings-system", "04", palette.orange, "设备与系统", "网络、Kiosk 锁定与软件更新").apply {
+    private fun buildSystemSection(): LinearLayout = moduleCard("settings-system", "05", palette.orange, "设备与系统", "网络、Kiosk 锁定与软件更新").apply {
         val rows = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, ui.dp(8), 0, 0) }
         val network = deviceRow("wifi", "网络连接", "正在检查网络", "配置 WiFi") { openWifiSettings() }
         networkSub = network.second
@@ -488,7 +767,7 @@ class TeSettingsActivity : Activity() {
         return Triple(row, sub, button)
     }
 
-    private fun buildFontSection(): LinearLayout = moduleCard("settings-font", "05", palette.teal, "字体大小", "立即预览，返回对话后继续生效").apply {
+    private fun buildFontSection(): LinearLayout = moduleCard("settings-font", "06", palette.teal, "字体大小", "立即预览，返回对话后继续生效").apply {
         fontRow = LinearLayout(this@TeSettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
         addView(fontRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
         renderFont()
@@ -1095,6 +1374,8 @@ class TeSettingsActivity : Activity() {
         previewPlayer.release()
         previewTtsClient.close()
         handler.removeCallbacksAndMessages(null)
+        modelLoadTicket++
+        dshExecutor.shutdownNow()
         super.onDestroy()
     }
 }

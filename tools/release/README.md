@@ -855,3 +855,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 ## R155 只读验证（2026-12-26，goal round 154/155/156）
 
 - R153 清单下 F300 检查更新：已是最新版本 v0.4.1（38），源 sha `db8b6a58…`；`demo_status.ps1` DEMO READY；goal active/armed 155/256 rev34；工作区干净。无产品代码改动；R149 队列/插话真实 PTT 与剩余 DSH 功能仍待完成。证据 `round155-readonly-verification.json`。
+
+## R157 模型选择（2026-12-26）
+
+- 产品代码：桥接 `GET /shengtan/models` + `POST /shengtan/model`（Bearer；目录校验、固定路由拒绝、`saveSelection` 后读回确认）；App 设置 → DSH 助手 → 模型选择（声谈自绘可滚动 toast 菜单、推理强度子菜单、TeToast 反馈）。新增 `DshModelControl.kt` / `DshModelControlTest` 4 项；`bridge-unit.mjs` 覆盖可写摘要、目录与切换校验/默认强度/省略非推理强度、pinned 拒绝、保存失败与目录缺失，共 **29/29**。
+- 验证：全量 JVM **65 suites / 320 tests / 0 failures**；release gate **43/43**；Gradle `BUILD SUCCESSFUL in 2m 21s`。真实主机切到 tokvault 后新回合真实返回 tokvault 元数据 `OK` 并恢复 eyuai；F300 R157 kiosk 菜单点 tokvault/eyuai 两次往返、toast 与桥接读回一致。
+- 产物：kiosk `8294894f…`（297,366,763 B）、release `11d505db…`、standalone `4591ae01…`（297,366,743 B）、debug `2673bf7b…`（448,380,781 B）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
+- 清单：`deploy/update/update-manifest-0.4.1.example.json` 换签 R157 kiosk，canonical `8cd34290f4332c4818c32454a4ee488b2be8dfd2c141fdb1c6ef06b4fc5d14d6`；演示回环清单 canonical `7c655c85814da89b3faa01f67c114d100b1100281ab4162f1f0ae54d55f4721f`，本机源 HTTP 200 且 APK SHA 一致；F300 检查更新显示最新 38。签名临时密钥已删除。证据 `round157-model-selection*`（ignored，本地归档）。干净克隆/归一见后续收尾提交。

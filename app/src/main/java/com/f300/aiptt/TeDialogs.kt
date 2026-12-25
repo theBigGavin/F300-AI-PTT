@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.os.Handler
@@ -318,6 +319,22 @@ internal class TeMenu(private val activity: Activity, private val heading: Strin
     private val ui: TeUiKit = TeUiKit(activity, TePalettes.of(activity))
     private val palette: TePalette = ui.palette
     private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    // R157: command menus can grow with the DSH model catalog (and later context/team commands).
+    // Keep the card under the header region and let the option rows scroll instead of clipping
+    // below the 480×800 screen. Short goal/queue menus keep their previous height.
+    private val rowsScroll = object : ScrollView(activity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val metrics = resources.displayMetrics
+            val screenDp = (metrics.heightPixels / metrics.density).toInt()
+            val maxHeight = ui.dp((screenDp - 310).coerceIn(120, 360))
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
+        }
+    }.apply {
+        isFillViewport = false
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
 
     init {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -339,7 +356,7 @@ internal class TeMenu(private val activity: Activity, private val heading: Strin
                 setPadding(0, ui.dp(3), 0, ui.dp(4)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             })
         }
-        card.addView(rows, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        card.addView(rowsScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         val root = FrameLayout(activity).apply {
             setPadding(ui.dp(52), ui.dp(176), ui.dp(12), ui.dp(12))
             addView(card, FrameLayout.LayoutParams(ui.dp(300), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))

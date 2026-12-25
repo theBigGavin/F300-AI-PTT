@@ -11,6 +11,9 @@
 | `GET /health` | `{status:"ok", protocol:"a2ui/1", plugin, version, model:{id, provider, model, reasoningEffort?, source}}`，不含凭据或提示词数据。 |
 | `GET /v1/models` | OpenAI 模型列表，包含 `dsh-a2ui`；当前实际模型 ID 不同时也会列出。 |
 | `POST /v1/chat/completions` | 标准非流式 `chat.completion` JSON。`choices[0].message.content` 是紧凑 JSON 字符串，即包含一个 `VoiceReply` surface 的 `a2ui/1` 信封。 |
+| `GET /shengtan/models` | Bearer。DSH 默认模型状态与实时可路由目录：`{status:"ok", selection, effective, pinned, writable, readOnly, catalog:{groups:[{id,name,models:[{id,name,description?,reasoning?}]}],failures:[...]}}`。可选 DSH 服务缺失时 503 `models_unavailable` / `model_unavailable`。 |
+| `POST /shengtan/model` | Bearer。请求体 `{provider, model, reasoningEffort?}`；按实时目录校验模型，按该模型的声明校验推理强度（非推理模型带强度会被拒绝）。调用 `ctx.agentDefaultModel.saveSelection()` 后重读 `currentSelection()` 确认。桥接 `config.provider/model` 固定路由时拒绝切换；失败/未确认返回 `model_save_failed` / `model_save_unconfirmed`，不会报成功。只影响之后新建的 Agent，已有会话保持已捕获路由。 |
+| `GET /shengtan/model` | Bearer。保留 R156 摘要：当前保存选择、实际生效路由、`writable`、`readOnly`、`pinned`。 |
 
 ### 示例
 

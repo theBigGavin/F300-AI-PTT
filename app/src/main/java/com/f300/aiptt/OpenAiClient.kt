@@ -29,6 +29,11 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
+    /** Bounded control-plane client for short DSH HTTP calls (catalog, model switch, …). */
+    private val controlClient = client.newBuilder()
+        .readTimeout(CONTROL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(CONTROL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     fun cancel() {
         val call = activeCall
@@ -177,6 +182,67 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /**
+     * R157: read DSH's currently routable model catalog and saved default selection through the
+     * bound bridge. Unlike chat, this control call is bounded by [controlClient] so the settings
+     * row never stays on "读取中" indefinitely. Expected failures come back as data.
+     */
+    internal fun fetchModelCatalog(config: AppConfig): DshModelResponse {
+        if (config.testMode) {
+            return DshModelResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法切换模型。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/models")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshModelJson.parseCatalogResponse(body)
+                } else {
+                    DshModelJson.errorResponse(body, "http_${response.code}", "无法读取 DSH 模型目录（HTTP ${response.code}）。")
+                }
+            }
+        } catch (error: Throwable) {
+            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * R157: ask DSH to save a different default model selection. Only provider/model ids from the
+     * returned catalog and an optional advertised reasoning effort id are sent; the bridge checks
+     * catalog membership, writability and persistence before reporting success.
+     */
+    internal fun switchModel(config: AppConfig, provider: String, model: String, reasoningEffort: String = ""): DshModelResponse {
+        if (config.testMode) {
+            return DshModelResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法切换模型。")
+        }
+        if (provider.isBlank() || model.isBlank()) {
+            return DshModelResponse(ok = false, errorCode = "invalid_model", errorMessage = "请选择有效的模型。")
+        }
+        return try {
+            val payload = JSONObject().put("provider", provider.trim()).put("model", model.trim())
+            if (reasoningEffort.isNotBlank()) payload.put("reasoningEffort", reasoningEffort.trim())
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/model")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshModelJson.parseSwitchResponse(body)
+                } else {
+                    DshModelJson.errorResponse(body, "http_${response.code}", "切换模型失败（HTTP ${response.code}）。")
+                }
+            }
+        } catch (error: Throwable) {
+            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
     /** R153: read-only host DSH attachment stats (GET /shengtan/storage); null when unavailable. */
     internal fun fetchHostStorage(config: AppConfig): JSONObject? {
         if (config.testMode) return null
@@ -213,6 +279,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     companion object {
         /** 0 = no forced client-side read timeout; explicit user cancel or network failure ends the wait. */
         const val DEFAULT_READ_TIMEOUT_MS = 0
+        private const val CONTROL_TIMEOUT_SECONDS = 20L
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         @JvmStatic

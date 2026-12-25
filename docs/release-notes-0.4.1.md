@@ -165,3 +165,12 @@
 
 - R153 清单下 F300 检查更新：已是最新版本 v0.4.1（38），源 sha `db8b6a58…`；`demo_status.ps1` DEMO READY；goal active/armed 155/256 rev34；工作区干净。无产品代码改动；R149 队列/插话真实 PTT 与剩余 DSH 功能仍待完成。证据 `round155-readonly-verification.json`。
 - **R156（2026-12-26 02:05，桥接只读当前模型选择 API）**：为 F300 模型选择做桥接前置，新增 `GET /shengtan/model`（Bearer）：读取 `ctx.agentDefaultModel.currentSelection()` 返回 `{status:'ok',selection:{provider,model,reasoningEffort},readOnly:true}`；服务缺失/异常时 503 `model_unavailable`。`bridge-unit` 新增测试并通过 → **26/26**。热重载实测（`# reload-r32`，DSH 未重启）：`GET /shengtan/model` → 200 `{provider:'eyuai', model:'DeepSeek-V4.1-Flash-1214', reasoningEffort:null}`；`/shengtan/storage`、`/health` 200；隧道 `/health` 200；DSH pid 23292/356 稳定、无新崩溃。**未做**：模型切换（需 DSH 支持列出/保存选择 + F300 toast 菜单）；App/kiosk 未改，仍 R153 `db8b6a58…`，F300 尚不显示模型；R149 队列/插话真实 PTT 与其余 DSH 功能仍待完成。证据 `round156-model-summary-api*`。
+
+## R157 声谈 × DSH 模型选择（2026-12-26）
+
+- **桥接**：`GET /shengtan/models`（Bearer）返回当前默认选择、实际生效选择、`writable/pinned/readOnly` 与 DSH 实时模型目录（提供方分组、模型名、可选推理强度、失败提供方）；`POST /shengtan/model`（Bearer）校验目录成员/推理强度后调用 DSH `agentDefaultModel.saveSelection()`，再读回确认。固定路由拒绝切换；保存失败/未确认明确报错。修复热重载桥接调用 config-editor 时继承 HMR AsyncLocalStorage 导致 `HMR transactions cannot be nested` 的真实问题（仅在保存调用处 `hmr.executing.exit`）。`bridge-unit` **29/29**。
+- **F300**：设置新增 **02 DSH 助手 → 模型选择**，实时显示当前默认模型，点按打开声谈自绘 toast 菜单选模型/推理强度，`TeToast` 反馈；无输入法、无系统对话框。`TeMenu` 选项区可滚动以容纳增长的命令列表；既有目标/队列菜单回归可见。`DshModelControlTest` 4 项；全量 JVM **65 suites / 320 tests**；gate **43/43**。
+- **真实验证**：主机目录 3 模型；桥接切 `tokvault/DeepSeek-V4.1-Flash-1214` 后真实新回合返回 tokvault `OK`，随后恢复 `eyuai/DeepSeek-V4.1-Flash-1214`；F300 真机从菜单点 tokvault → 行更新 + toast + 桥接读回 → 菜单当前标记移动 → 点回 eyuai 恢复。DSH/AI 进程稳定、无新崩溃。
+- **最终产物（0.4.1 / BUILD 38）**：kiosk `8294894fb08e0515d263534aa60e1b8c05f5fe1e7b0c3e1b8fd64da13172b4fd`（297,366,763 B，设备 installed 02:01:29，实拉 base.apk SHA 一致）；release `11d505dbf92121a7f6618c83a0e8a8610d7eb1b983e4a8afbff4a7eb60fd1e49`；standalone `4591ae01fab268b218f8d1008608ccd98acbbae7e27494b417f09586d897bac8`（297,366,743 B）；debug `2673bf7b5977a75d5367064e42880fee3e0719fe44025745fe5cd347186c9143`（448,380,781 B）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。Gradle `BUILD SUCCESSFUL in 2m 21s`、bridge 29/29、gate PASS 43/43。
+- **更新源**：示例清单 canonical `8cd34290…`，演示清单 canonical `7c655c85…`，均指向 R157 kiosk；本机回环源 HTTP 200、APK SHA 一致；F300 检查更新显示已是最新 v0.4.1（38）。回环源依赖 USB `adb reverse` + 主机 Python 服务，不是生产 HTTPS 源。
+- **待办**：上下文压缩、权限/审批、团队协作开关、附件下载/卡片、历史消息编辑/删除；R149 队列/插话真实麦克风 PTT 仍待人工确认；按会话模型选择未做（当前是 DSH 全局默认）。证据 `round157-model-selection*`（本地 ignored）。R157 干净克隆结果见后续收尾提交。

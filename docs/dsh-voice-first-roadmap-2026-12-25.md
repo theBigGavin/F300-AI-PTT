@@ -12,6 +12,13 @@
 | 声谈自绘 UI | 切换/新建/解绑/退出 Kiosk 等确认与选项、轻提示、输入框全部改为声谈纸卡风格（`声谈 // DSH` 眉题、48dp 大按钮、内联错误）；仅 WiFi 密码保留系统对话框 | `TeDialog`/`TeDialogs`/`TeToast`/`TeUiKit.input`；真机验证切换会话弹窗所有节点 `package=aiptt`；`Toast.makeText` 清零，`AlertDialog` 仅剩 WiFi 密码处 |
 | 更新检查 | 设置 → 软件更新 → 检查更新 | 设备 `config.json` 增加 `updateUrl`；本机签名更新源（回环 HTTP + `adb reverse tcp:18080 tcp:18080` + host `r146-update-www`）；真机显示「已是最新版本 v0.4.1（当前构建 38 已是更新源最新 v0.4.1/38）」；生产需 HTTPS 源 |
 
+## R157 已落地：模型选择（2026-12-26）
+
+- **桥接**：`GET /shengtan/models`（Bearer）读取 DSH 默认选择与 `modelController.catalog()`；`POST /shengtan/model`（Bearer）校验目录成员与推理强度后调用 `agentDefaultModel.saveSelection()` 并读回确认。固定 config 路由拒绝切换；保存失败/未确认绝不报成功。`bridge-unit` 29/29。
+- **F300**：设置 → **DSH 助手 → 模型选择**（48dp 点按行，实时显示当前模型）→ 声谈自绘 `TeMenu`（列出提供方/模型，当前项橙色；有推理强度时进入自绘强度子菜单）→ `TeToast` 结果。无输入法、无系统对话框、无新增主界面占用行。`TeMenu` 选项区有滚动上限，短菜单样式不变。
+- **真实验证**：主机实时目录 3 个模型；桥接切到 tokvault 后真实新回合返回 tokvault 元数据 `OK` 并恢复 eyuai；F300 真机从设置菜单点 tokvault.stream 与 eyuai 往返，行文案、toast 与桥接读回一致。最终 kiosk `8294894f…`（297,366,763 B，设备已装），JVM 65 suites/320 tests，gate 43/43。
+- **边界**：只改 DSH 全局默认模型，对之后新建 Agent 生效；已有会话保持捕获的路由。按会话模型切换、推理强度上屏以外的模型管理（如自定义模型）不在本轮。
+
 ## 下一批：DSH 完整体验设计（语音优先）
 
 ### 1. 消息排队 / 编辑 / 删除 / 立即插话
@@ -20,7 +27,7 @@
 - **编辑/删除**：DSH session log append-only；对最后一条用户消息提供「修改上一条」「删除上一条」语音/tap 操作。实现优先用 DSH 的会话命令/重写 API（需查 `commands`/session service；不可直接改 zstd 文件）。安全做法：编辑=撤回最后一条用户消息并以其新文本重新发送（bridge 验证 target turn）；删除=本地隐藏并从上下文剔除需 DSH 支持；若 DSH 不提供删除，则至少提供「撤销上一条并重发」并明确说明。历史消息长按给「复制/朗读/删除本地显示」。
 - 验收：排队、插话、编辑、删除各一条 bridge 单测 + F300 真机按钮/语音路径。
 
-### 2. 模型选择
+### 2. 模型选择（已落地 R157，以下为原始设计，保留追溯）
 - bridge `GET /shengtan/models`（列出 `ctx.agentDefaultModel`/可用路由及当前选择）与 `POST /shengtan/model`（切换当前会话或默认模型，调用 `ctx.agentDefaultModel.saveSelection` 或 agent 选项）。
 - F300：主界面/设置内「模型」面板，显示当前 `provider/model`；语音「换模型，DeepSeek…」或大按钮列表；切换后语音确认并显示在目标条/状态区；不可用时明示原因。
 
@@ -57,3 +64,4 @@
 - `allowHostTools=false` 下 F300 语音回合没有 host shell 工具；工具步骤只会在工具事件存在时出现。
 - 本机更新源为回环 HTTP + `adb reverse`，依赖 F300 USB 连接与主机 HTTP 服务；拔线后「检查更新」会报无法连接。生产应部署 HTTPS 更新源（签名清单 + 备用 mirrors 已支持）。
 - 其他系统级界面（运行时权限、键盘、系统安装器/文件选择器）无法由 App 完全替代；本轮替换的是 App 可自绘的对话框/Toast/输入框。
+- R157 模型切换作用于 DSH 全局默认模型（后续新建 Agent），不是会话级模型；当前真实目录的模型未声明推理强度选项，App 的强度子菜单由 JVM 测试覆盖，待主机提供可选强度时可在真机验证。

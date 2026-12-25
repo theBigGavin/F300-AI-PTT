@@ -859,6 +859,95 @@ function modelInfo(selection, source) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// R157: DSH model catalog and default-selection switching (F300 toast menu)
+// ---------------------------------------------------------------------------
+
+const MODEL_TEXT_MAX = 180;
+
+function boundedText(value, max = MODEL_TEXT_MAX) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
+
+/** Detached DSH ModelSelection; optional reasoningEffort is omitted when absent/blank. */
+function normalizeModelSelection(raw) {
+  if (!isRecord(raw)) return null;
+  const provider = boundedText(raw.provider);
+  const model = boundedText(raw.model);
+  if (provider === '' || model === '') return null;
+  const effort = boundedText(raw.reasoningEffort, 80);
+  return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) };
+}
+
+/**
+ * Whitelist-projects the live DSH ModelCatalog into the small, serializable shape the F300
+ * needs. Provider/model ids stay exact (after trimming outer whitespace); arbitrary catalog
+ * fields never cross the loopback bridge.
+ */
+function modelCatalogView(raw) {
+  if (!isRecord(raw)) return { default: null, routableProviders: [], groups: [], failures: [] };
+  const groups = [];
+  if (Array.isArray(raw.groups)) {
+    for (const group of raw.groups) {
+      if (!isRecord(group)) continue;
+      const groupId = boundedText(group.id);
+      if (groupId === '' || !Array.isArray(group.models)) continue;
+      const models = [];
+      for (const entry of group.models) {
+        if (!isRecord(entry)) continue;
+        const id = boundedText(entry.id);
+        if (id === '') continue;
+        const name = boundedText(entry.name) || id;
+        const model = { id, name };
+        const description = boundedText(entry.description, 320);
+        if (description !== '') model.description = description;
+        if (isRecord(entry.reasoning) && Array.isArray(entry.reasoning.efforts)) {
+          const efforts = [];
+          for (const effort of entry.reasoning.efforts) {
+            if (!isRecord(effort)) continue;
+            const effortId = boundedText(effort.id, 80);
+            if (effortId === '') continue;
+            const item = { id: effortId, name: boundedText(effort.name, 80) || effortId };
+            const effortDescription = boundedText(effort.description, 240);
+            if (effortDescription !== '') item.description = effortDescription;
+            efforts.push(item);
+          }
+          if (efforts.length > 0) {
+            model.reasoning = { efforts };
+            const defaultEffort = boundedText(entry.reasoning.defaultEffort, 80);
+            if (defaultEffort !== '' && efforts.some((item) => item.id === defaultEffort)) {
+              model.reasoning.defaultEffort = defaultEffort;
+            }
+          }
+        }
+        models.push(model);
+      }
+      if (models.length > 0) groups.push({ id: groupId, name: boundedText(group.name) || groupId, models });
+    }
+  }
+  const failures = [];
+  if (Array.isArray(raw.failures)) {
+    for (const failure of raw.failures) {
+      if (!isRecord(failure)) continue;
+      const id = boundedText(failure.id, 80);
+      if (id === '') continue;
+      failures.push({
+        id,
+        name: boundedText(failure.name, 80) || id,
+        message: boundedText(failure.message, 240) || '模型提供方暂时不可用',
+      });
+    }
+  }
+  return {
+    default: normalizeModelSelection(raw.default),
+    routableProviders: groups.map((group) => group.id),
+    groups,
+    failures,
+  };
+}
+
 function abortKindToError(kind) {
   if (kind === 'timeout') {
     return new BridgeError(504, 'upstream_timeout', 'The DSH model request timed out.', 'upstream_error');
@@ -1300,6 +1389,246 @@ export async function apply(ctx, rawConfig) {
       const message = error instanceof Error && error.message ? error.message : '目标控制失败，请稍后重试。';
       logWarn(`goal ${action} failed session=${sessionId} code=${safeErrorCode(error)}`);
       goalError(res, 409, code, message);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // R157: DSH model catalog + default-model switching for the F300 toast menu.
+  // Changes only DSH's supported agentDefaultModel; existing sessions keep their
+  // captured route, while agents created for later voice turns use the new default.
+  // -------------------------------------------------------------------------
+
+  function optionalHostService(name) {
+    try {
+      const viaGet = typeof ctx.get === 'function' ? ctx.get(name) : undefined;
+      if (viaGet) return viaGet;
+    } catch { /* optional service lookup */ }
+    try {
+      return ctx[name];
+    } catch {
+      return undefined;
+    }
+  }
+
+  function modelError(res, status, code, message) {
+    sendJson(res, status, { status: 'error', error: { code, message } }, { 'Cache-Control': 'no-store' });
+  }
+
+  /**
+   * DSH's config editor serializes writes through HMR's AsyncLocalStorage transaction guard.
+   * A bridge that was hot-reloaded created its HTTP server inside that transaction, so incoming
+   * requests inherit the store and saveSelection() would otherwise fail with "HMR transactions
+   * cannot be nested". Leave the inherited store for this one write; DSH's own HMR does the same
+   * around watcher-owned work. This is a no-op on a bridge started without the HMR service.
+   */
+  function saveDefaultSelection(service, next) {
+    const write = () => service.saveSelection(next);
+    let hmr;
+    try {
+      hmr = optionalHostService('hmr');
+    } catch { /* HMR is optional */ }
+    try {
+      if (hmr && hmr.executing && typeof hmr.executing.exit === 'function') return hmr.executing.exit(write);
+    } catch { /* fall back to a normal call */ }
+    return write();
+  }
+
+  function currentModelState() {
+    const service = optionalHostService('agentDefaultModel');
+    if (!service || typeof service.currentSelection !== 'function') {
+      throw new BridgeError(503, 'model_unavailable', '当前 DSH 未提供模型选择服务。', 'server_error');
+    }
+    let saved;
+    try {
+      saved = normalizeModelSelection(service.currentSelection());
+    } catch (error) {
+      logWarn(`model selection read failed code=${safeErrorCode(error)}`);
+      throw new BridgeError(503, 'model_unavailable', '无法读取当前模型选择。', 'server_error');
+    }
+    if (saved === null) {
+      throw new BridgeError(503, 'model_not_configured', 'DSH 默认模型尚未配置。', 'server_error');
+    }
+    const pinnedSelection = normalizeModelSelection(config.routeOverride);
+    const pinned = pinnedSelection !== null;
+    const writable = !pinned && typeof service.saveSelection === 'function';
+    return {
+      service,
+      saved,
+      pinned,
+      writable,
+      effective: pinned ? pinnedSelection : saved,
+    };
+  }
+
+  async function readModelCatalog() {
+    const controller = optionalHostService('modelController');
+    if (!controller || typeof controller.catalog !== 'function') {
+      throw new BridgeError(503, 'models_unavailable', 'DSH 模型目录服务不可用，无法列出可选模型。', 'server_error');
+    }
+    try {
+      return modelCatalogView(await controller.catalog());
+    } catch (error) {
+      logWarn(`model catalog unavailable code=${safeErrorCode(error)}`);
+      throw new BridgeError(503, 'models_unavailable', 'DSH 暂时无法读取模型目录，请稍后重试。', 'server_error');
+    }
+  }
+
+  function modelStatePayload(state, catalog) {
+    return {
+      status: 'ok',
+      selection: state.saved,
+      effective: state.effective,
+      pinned: state.pinned,
+      writable: state.writable,
+      readOnly: !state.writable,
+      ...(catalog === undefined ? {} : { catalog }),
+      note: state.pinned
+        ? '桥接固定了模型路由，声谈无法切换 DSH 默认模型。'
+        : state.writable
+          ? '切换会保存为 DSH 默认模型，对之后新建的 Agent 生效；已有会话保持原模型。'
+          : '当前 DSH 运行环境不可写默认模型。',
+    };
+  }
+
+  function sendModelFailure(res, error) {
+    if (error instanceof BridgeError) {
+      modelError(res, error.status, error.code, error.message);
+      return;
+    }
+    logWarn(`model endpoint failed code=${safeErrorCode(error)}`);
+    modelError(res, 500, 'model_internal_error', '模型操作未能完成，请稍后重试。');
+  }
+
+  async function handleModelsRequest(req, res) {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET for /shengtan/models.' } }, { Allow: 'GET' });
+      return;
+    }
+    try {
+      const state = currentModelState();
+      const catalog = await readModelCatalog();
+      sendJson(res, 200, modelStatePayload(state, catalog), { 'Cache-Control': 'no-store' });
+    } catch (error) {
+      sendModelFailure(res, error);
+    }
+  }
+
+  async function handleModelRequest(req, res) {
+    requireBearer(req);
+    if (req.method === 'GET') {
+      try {
+        sendJson(res, 200, modelStatePayload(currentModelState()), { 'Cache-Control': 'no-store' });
+      } catch (error) {
+        sendModelFailure(res, error);
+      }
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET or POST for /shengtan/model.' } }, { Allow: 'GET, POST' });
+      return;
+    }
+    try {
+      let state;
+      try {
+        state = currentModelState();
+      } catch (error) {
+        sendModelFailure(res, error);
+        return;
+      }
+      if (state.pinned) {
+        modelError(res, 409, 'model_route_pinned', '桥接已固定模型路由（config.provider/model），无法从声谈切换默认模型。');
+        return;
+      }
+      if (typeof state.service.saveSelection !== 'function') {
+        modelError(res, 503, 'model_switch_unavailable', '当前 DSH 运行环境不支持保存默认模型选择。');
+        return;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req, config.maxBodyBytes);
+      } catch (error) {
+        if (error instanceof BridgeError && error.status === 413) req.resume();
+        throw error;
+      }
+      if (!isRecord(body)) {
+        modelError(res, 400, 'invalid_model', '请求体必须是包含 provider 和 model 的 JSON 对象。');
+        return;
+      }
+      if (typeof body.provider !== 'string' || typeof body.model !== 'string') {
+        modelError(res, 400, 'invalid_model', '请选择有效的模型提供方和模型。');
+        return;
+      }
+      const provider = boundedText(body.provider);
+      const modelId = boundedText(body.model);
+      if (provider === '' || modelId === '' || provider.length > 160 || modelId.length > 160) {
+        modelError(res, 400, 'invalid_model', '请选择有效的模型提供方和模型。');
+        return;
+      }
+      let requestedEffort = '';
+      if (body.reasoningEffort !== undefined && body.reasoningEffort !== null) {
+        if (typeof body.reasoningEffort !== 'string') {
+          modelError(res, 400, 'invalid_reasoning_effort', '推理强度必须是字符串。');
+          return;
+        }
+        requestedEffort = body.reasoningEffort.trim();
+        if (requestedEffort.length > 80) {
+          modelError(res, 400, 'invalid_reasoning_effort', '推理强度参数过长。');
+          return;
+        }
+      }
+      const catalog = await readModelCatalog();
+      const group = catalog.groups.find((item) => item.id === provider);
+      const model = group?.models.find((item) => item.id === modelId);
+      if (!group || !model) {
+        modelError(res, 409, 'model_not_available', '所选模型当前不可用，请重新打开模型列表后选择。');
+        return;
+      }
+      const efforts = model.reasoning?.efforts ?? [];
+      let effort = '';
+      if (efforts.length > 0) {
+        if (requestedEffort !== '') {
+          if (!efforts.some((item) => item.id === requestedEffort)) {
+            modelError(res, 400, 'invalid_reasoning_effort', '所选模型的推理强度无效，请重新选择。');
+            return;
+          }
+          effort = requestedEffort;
+        } else if (typeof model.reasoning?.defaultEffort === 'string') {
+          effort = model.reasoning.defaultEffort;
+        }
+      } else if (requestedEffort !== '') {
+        modelError(res, 400, 'reasoning_not_supported', '所选模型不支持推理强度设置。');
+        return;
+      }
+      const next = { provider, model: modelId, ...(effort === '' ? {} : { reasoningEffort: effort }) };
+      try {
+        await saveDefaultSelection(state.service, next);
+      } catch (error) {
+        logWarn(`model selection save failed code=${safeErrorCode(error)}`);
+        modelError(res, 503, 'model_save_failed', '保存模型选择失败：主机 DSH 未确认写入配置，请稍后重试。');
+        return;
+      }
+      let actual;
+      try {
+        actual = normalizeModelSelection(state.service.currentSelection());
+      } catch {
+        actual = null;
+      }
+      if (actual === null || actual.provider !== provider || actual.model !== modelId
+        || (actual.reasoningEffort ?? '') !== effort) {
+        logWarn('model selection save was not reflected by currentSelection()');
+        modelError(res, 503, 'model_save_unconfirmed', 'DSH 未接受这次模型切换，当前模型保持不变。请检查主机配置后重试。');
+        return;
+      }
+      const effortLabel = effort === '' ? '' : `（推理强度 ${efforts.find((item) => item.id === effort)?.name || effort}）`;
+      const message = `已切换模型：${group.name} / ${model.name}${effortLabel}。下一次语音对话生效。`;
+      sendJson(res, 200, {
+        ...modelStatePayload({ ...state, saved: actual, effective: actual }, undefined),
+        previous: state.saved,
+        message,
+      }, { 'Cache-Control': 'no-store' });
+      logInfo(`model switched provider=${provider} model=${modelId} effort=${effort || 'default'}`);
+    } catch (error) {
+      sendModelFailure(res, error);
     }
   }
 
@@ -2246,23 +2575,13 @@ async function runCompletion(prompt, entry, res, options = {}) {
         }, { 'Cache-Control': 'no-store' });
         return;
       }
-      if (pathname === '/shengtan/model' && req.method === 'GET') {
+      if (pathname === '/shengtan/models') {
         requireBearer(req);
-        try {
-          const sel = ctx.agentDefaultModel && typeof ctx.agentDefaultModel.currentSelection === 'function' ? ctx.agentDefaultModel.currentSelection() : null;
-          if (!isRecord(sel)) {
-            sendJson(res, 503, { status: 'error', error: { code: 'model_unavailable', message: '当前 DSH 未提供模型选择服务。' } }, { 'Cache-Control': 'no-store' });
-            return;
-          }
-          sendJson(res, 200, {
-            status: 'ok',
-            selection: { provider: String(sel.provider ?? ''), model: String(sel.model ?? ''), reasoningEffort: sel.reasoningEffort ?? null },
-            readOnly: true,
-            note: '只读当前 DSH 默认模型选择；切换模型需另行接入。',
-          }, { 'Cache-Control': 'no-store' });
-        } catch {
-          sendJson(res, 503, { status: 'error', error: { code: 'model_unavailable', message: '无法读取当前模型选择。' } }, { 'Cache-Control': 'no-store' });
-        }
+        await handleModelsRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/model') {
+        await handleModelRequest(req, res);
         return;
       }
       if (pathname === '/v1/chat/completions') {

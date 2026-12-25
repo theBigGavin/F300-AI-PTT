@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
+  "sha256": "8294894fb08e0515d263534aa60e1b8c05f5fe1e7b0c3e1b8fd64da13172b4fd",
+  "size": 297366763,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "db8b6a589e6c60c53fa6fe8ec4ebcb05afbb1c121388afac7d386266818e3518",
-  "size": 297350379,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R153）：存储管理新增 DSH 主机附件只读占用卡；其余同 R149（语音队列/插话、存储清理、目标图标/toast 指令菜单、实时进度、内置 WiFi）。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "tAjQe+AnyGO7oDjQuiuwkRe3wkEtKYZ3JKoUz7sxDhVR3N90s4ILG9wyIcxyC6XiBcjfhOp2Ie34k+BBBguhN55vktI5LP/pmezA4aIA1wJF5pLmAtLBdWxeaRYHHpcL+raQm6Dd8ux7uZrrm17Wab7JiGJDIBQ2vJfWxj6c+H3qJ2dOF3HmJNRHk0iCvoIrPDjn44YguoILDIqj+JMWGEboF3jzetSh4syf8QCGTPyEcSLdTerwwzE5JN/i+wnK+CP+w6yOilKMsKPrLpYnx6upGZITnkWgd3YQrVfb/d5/Ip00JoBceQOCFa4T7/DWtF985fAlHM3+V2RN5e7b3g=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R157）：设置新增 DSH 助手 → 模型选择，声谈自绘 toast 菜单读取 DSH 模型目录并保存默认模型（下一次语音对话生效）；其余同 R153。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "f36CIR3gyBSfSoUTy9QAK8vOaZUWsxRVLSpv5iEGb3shQMtokD7CzG0xkNz06GbKCUYUWNk3xPkh9CLtoAKrsnbgybm71/TVF0t1+9pt0cttuU4/LbmnVs5UYsQqWht8vy51NMKuc4vruZEzEY2R17u+gE7fISwGfqC6nbm1bCDUIAjAjl5VnZPR9NH8t+cIXvlWxDiC7xf6WzrISVYpBQ5nvxTILcreRGfdQGW40S6O/NTirlUS8+l9FjJQuTZOgDQGYh/ZcfreogDU166rmOUMkT81qz+mj8joaJBzTr+cxOBeWmJdzVWKS0j3YbZv77NjadSMvr9pIpgVm7UjFg=="
 }

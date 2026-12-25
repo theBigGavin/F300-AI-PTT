@@ -37,13 +37,15 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null }) {
-  const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map() };
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null }) {
+  const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map(), savedSelections: [] };
+  let currentSelection = { ...selection };
   const ctx = {
     get(name) {
       if (name === 'workspaceRegistry') return workspaceRegistry;
       if (name === 'sessionQuery') return sessionQuery;
       if (name === 'goals') return goals;
+      if (name === 'modelController') return modelController;
       return undefined;
     },
     logger: {
@@ -55,7 +57,14 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
       state.effects.push(disposer);
       return disposer;
     },
-    agentDefaultModel: { currentSelection: () => ({ ...selection }) },
+    agentDefaultModel: {
+      currentSelection: () => ({ ...currentSelection }),
+      async saveSelection(next) {
+        state.savedSelections.push({ ...next });
+        if (onSaveSelection !== null) await onSaveSelection(next, state);
+        currentSelection = { ...next };
+      },
+    },
     agents: {
       ...(liveAgents === null ? {} : { get: (id) => liveAgents.get(id) }),
       async create(options) {
@@ -1253,7 +1262,7 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
   return { slowTurnCompleted: true, noForcedCancel: true };
 });
 
-await test('model summary returns current DSH default selection read-only with Bearer auth', async () => {
+await test('model summary returns current DSH default selection with writable state and Bearer auth', async () => {
   const token = 'm'.repeat(32);
   const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-model-none.json') } });
   try {
@@ -1262,14 +1271,185 @@ await test('model summary returns current DSH default selection read-only with B
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.status, 'ok');
-    assert.equal(body.readOnly, true);
+    assert.equal(body.readOnly, false);
+    assert.equal(body.writable, true);
+    assert.equal(body.pinned, false);
     assert.equal(body.selection.provider, 'mock-provider');
     assert.equal(body.selection.model, 'mock-model');
     assert.equal(body.selection.reasoningEffort, 'high');
+    assert.deepEqual(body.effective, body.selection);
   } finally {
     await bridge.stop();
   }
-  return { modelSummary: true, auth401: true };
+  return { modelSummary: true, writable: true, auth401: true };
+});
+
+await test('model catalog and switch validate provider/model/effort, persist the DSH default, and reject unavailable choices', async () => {
+  const token = 'n'.repeat(32);
+  const catalog = {
+    default: { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' },
+    routableProviders: ['mock-provider', 'other'],
+    groups: [
+      {
+        id: 'mock-provider',
+        name: 'Mock Provider',
+        models: [{
+          id: 'mock-model', name: 'Mock Prime', description: 'Primary mock model',
+          reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], defaultEffort: 'high' },
+        }],
+      },
+      {
+        id: 'other',
+        name: 'Other Labs',
+        models: [
+          { id: 'think', name: 'Think Max', reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'max', name: '最高' }], defaultEffort: 'max' } },
+          { id: 'vision', name: 'Vision' },
+        ],
+      },
+    ],
+    failures: [{ id: 'broken', name: 'Broken Provider', message: 'temporarily unavailable' }],
+  };
+  let catalogCalls = 0;
+  const modelController = { async catalog() { catalogCalls += 1; return catalog; } };
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-models-none.json') }, modelController });
+  const auth = { Authorization: `Bearer ${token}` };
+  const listModels = () => fetch(`${bridge.url}/shengtan/models`, { headers: auth });
+  const postModel = (body) => fetch(`${bridge.url}/shengtan/model`, {
+    method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/models`)).status, 401);
+    assert.equal((await fetch(`${bridge.url}/shengtan/model`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'other', model: 'vision' }),
+    })).status, 401);
+    const listed = await listModels();
+    assert.equal(listed.status, 200);
+    const listBody = await listed.json();
+    assert.equal(listBody.status, 'ok');
+    assert.equal(listBody.writable, true);
+    assert.equal(listBody.readOnly, false);
+    assert.equal(listBody.pinned, false);
+    assert.deepEqual(listBody.selection, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.deepEqual(listBody.catalog.routableProviders, ['mock-provider', 'other']);
+    assert.equal(listBody.catalog.groups.length, 2);
+    assert.equal(listBody.catalog.groups[1].models[1].name, 'Vision');
+    assert.deepEqual(listBody.catalog.groups[1].models[0].reasoning, {
+      efforts: [{ id: 'low', name: '低' }, { id: 'max', name: '最高' }], defaultEffort: 'max',
+    });
+    assert.equal(listBody.catalog.groups[0].models[0].reasoning.efforts[1].name, '高');
+    assert.deepEqual(listBody.catalog.failures, [{ id: 'broken', name: 'Broken Provider', message: 'temporarily unavailable' }]);
+    assert.ok(catalogCalls >= 1);
+
+    const invalid = await postModel({ provider: 'other' });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, 'invalid_model');
+    const unavailable = await postModel({ provider: 'other', model: 'ghost' });
+    assert.equal(unavailable.status, 409);
+    assert.equal((await unavailable.json()).error.code, 'model_not_available');
+    const badEffort = await postModel({ provider: 'other', model: 'think', reasoningEffort: 'ultra' });
+    assert.equal(badEffort.status, 400);
+    assert.equal((await badEffort.json()).error.code, 'invalid_reasoning_effort');
+    const unsupported = await postModel({ provider: 'other', model: 'vision', reasoningEffort: 'high' });
+    assert.equal(unsupported.status, 400);
+    assert.equal((await unsupported.json()).error.code, 'reasoning_not_supported');
+    assert.equal(bridge.state.savedSelections.length, 0, 'invalid requests must not call saveSelection');
+
+    const switched = await postModel({ provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.equal(switched.status, 200);
+    const switchBody = await switched.json();
+    assert.equal(switchBody.status, 'ok');
+    assert.equal(switchBody.writable, true);
+    assert.deepEqual(switchBody.selection, { provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.deepEqual(switchBody.previous, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.match(switchBody.message, /已切换模型：Other Labs \/ Think Max/);
+    assert.match(switchBody.message, /下一次语音对话生效/);
+    assert.deepEqual(bridge.state.savedSelections[0], { provider: 'other', model: 'think', reasoningEffort: 'max' });
+
+    const defaultEffort = await postModel({ provider: 'other', model: 'think' });
+    assert.equal(defaultEffort.status, 200);
+    assert.deepEqual((await defaultEffort.json()).selection, { provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.deepEqual(bridge.state.savedSelections[1], { provider: 'other', model: 'think', reasoningEffort: 'max' });
+
+    const plain = await postModel({ provider: 'other', model: 'vision' });
+    assert.equal(plain.status, 200);
+    const plainBody = await plain.json();
+    assert.deepEqual(plainBody.selection, { provider: 'other', model: 'vision' });
+    assert.equal(Object.hasOwn(bridge.state.savedSelections[2], 'reasoningEffort'), false, 'non-reasoning selection must not carry an effort');
+
+    const summary = await (await fetch(`${bridge.url}/shengtan/model`, { headers: auth })).json();
+    assert.deepEqual(summary.selection, { provider: 'other', model: 'vision' });
+    assert.deepEqual(summary.effective, summary.selection);
+    const listedAgain = await (await listModels()).json();
+    assert.deepEqual(listedAgain.selection, { provider: 'other', model: 'vision' });
+  } finally {
+    await bridge.stop();
+  }
+  return { catalogGroups: 2, validationRejected: 4, switchesSaved: 3, defaultEffortApplied: true };
+});
+
+await test('model switch refuses to override a pinned bridge route and reports the effective route', async () => {
+  const token = 'p'.repeat(32);
+  const catalog = { groups: [{ id: 'other', name: 'Other', models: [{ id: 'vision', name: 'Vision' }] }], failures: [] };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-models-pinned.json'), provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' },
+    selection: { provider: 'other', model: 'vision' },
+    modelController: { async catalog() { return catalog; } },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const listed = await (await fetch(`${bridge.url}/shengtan/models`, { headers: auth })).json();
+    assert.equal(listed.pinned, true);
+    assert.equal(listed.writable, false);
+    assert.equal(listed.readOnly, true);
+    assert.deepEqual(listed.selection, { provider: 'other', model: 'vision' });
+    assert.deepEqual(listed.effective, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    const denied = await fetch(`${bridge.url}/shengtan/model`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'other', model: 'vision' }),
+    });
+    assert.equal(denied.status, 409);
+    assert.equal((await denied.json()).error.code, 'model_route_pinned');
+    assert.equal(bridge.state.savedSelections.length, 0);
+  } finally {
+    await bridge.stop();
+  }
+  return { pinned: true, refused: true };
+});
+
+await test('model switch reports persistence failure without claiming success, and missing catalog is explicit', async () => {
+  const token = 'f'.repeat(32);
+  const catalog = { groups: [{ id: 'mock-provider', name: 'Mock', models: [{ id: 'mock-model', name: 'Mock Prime', reasoning: { efforts: [{ id: 'high', name: '高' }], defaultEffort: 'high' } }] }], failures: [] };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-models-fail.json') },
+    modelController: { async catalog() { return catalog; } },
+    onSaveSelection: async () => { throw new Error('disk full'); },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const response = await fetch(`${bridge.url}/shengtan/model`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'mock-provider', model: 'mock-model' }),
+    });
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.equal(body.status, 'error');
+    assert.equal(body.error.code, 'model_save_failed');
+    assert.equal(body.message, undefined, 'failure must not carry a success message');
+    assert.ok(!JSON.stringify(body).includes('disk full'), 'internal persistence detail must not leak');
+    const after = await (await fetch(`${bridge.url}/shengtan/models`, { headers: auth })).json();
+    assert.deepEqual(after.selection, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+  } finally {
+    await bridge.stop();
+  }
+  const missing = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-models-missing.json') } });
+  try {
+    const response = await fetch(`${missing.url}/shengtan/models`, { headers: auth });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, 'models_unavailable');
+    const summary = await fetch(`${missing.url}/shengtan/model`, { headers: auth });
+    assert.equal(summary.status, 200, 'the R156 summary remains available without a catalog');
+  } finally {
+    await missing.stop();
+  }
+  return { saveFailureReported: true, internalDetailHidden: true, missingCatalog503: true };
 });
 
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {

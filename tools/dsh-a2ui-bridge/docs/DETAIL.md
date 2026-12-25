@@ -11,6 +11,9 @@ Default listener: `http://127.0.0.1:11435` (loopback only unless configured othe
 | `GET /health` | `{status:"ok", protocol:"a2ui/1", plugin, version, model:{id, provider, model, reasoningEffort?, source}}`. No credentials or prompt data. |
 | `GET /v1/models` | OpenAI model list containing `dsh-a2ui`; also lists the active model id when it differs. |
 | `POST /v1/chat/completions` | Standard non-streaming `chat.completion` JSON. `choices[0].message.content` is a string of compact JSON forming an `a2ui/1` envelope with one `VoiceReply` surface. |
+| `GET /shengtan/models` | Bearer. DSH default model state plus the live routable catalog: `{status:"ok", selection, effective, pinned, writable, readOnly, catalog:{groups:[{id,name,models:[{id,name,description?,reasoning?}]}],failures:[...]}}`. 503 `models_unavailable` / `model_unavailable` when the optional DSH service is absent. |
+| `POST /shengtan/model` | Bearer. Body `{provider, model, reasoningEffort?}`. Validates membership in the live catalog and effort against that model; non-reasoning models reject an effort. Saves through `ctx.agentDefaultModel.saveSelection()` and verifies the re-read `currentSelection()`. Refuses a pinned bridge `config.provider/model` route; reports `model_save_failed` / `model_save_unconfirmed` instead of claiming success. Affects agents created afterwards; existing sessions keep their captured route. |
+| `GET /shengtan/model` | Bearer. R156 summary retained: current saved selection, effective route, `writable`, `readOnly`, `pinned`. |
 
 ### Example
 

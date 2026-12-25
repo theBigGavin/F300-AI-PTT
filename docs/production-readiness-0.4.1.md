@@ -594,3 +594,7 @@
 
 - 全量 JVM `:app:testDebugUnitTest`：**64 suites / 316 tests / 0 failures / 0 errors / 0 skipped**（R153 代码）；bridge 25/25（R153 干净克隆）；更新源 200 / sha `db8b6a58…`；主机附件只读统计 97 对象 / 14,365,963 B、tmp 0；goal active/armed 152/256 rev34；F300 MainActivity t150、R153 kiosk。
 - 无产品代码改动；R149 队列/插话真实 PTT 运行态与剩余 DSH 功能（编辑/删除、模型、权限、团队、压缩、附件下载/卡片）仍待完成。证据 `round154-r153-regression*`。
+
+## R157 增量（2026-12-26）
+
+声谈已可在 F300 原生设置「DSH 助手 → 模型选择」通过声谈自绘 toast 菜单查看并切换 DSH 默认模型，真机 tokvault↔eyuai 往返成功；桥接 29/29、JVM 65 suites/320 tests、gate 43/43；kiosk `8294894f…`（297,366,763 B）已安装、base SHA 一致。该能力仍是内部受控试用增量，不改变上文正式发布 Go/No-Go 与生产 HTTPS 源、密钥轮换、法务等未关闭项；当前切换的是 DSH 全局默认（后续新 Agent），不含按会话模型、权限/审批、团队协作、上下文压缩与附件下载。证据 `verification/audit-2026-12-21/round157-model-selection*`。
