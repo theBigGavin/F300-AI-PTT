@@ -214,6 +214,14 @@ class TeSettingsActivity : Activity() {
         if (persistedInstallNoticeShown || silentInstallInProgress || awaitingInstallerReturn) return
         if (UpdateInstallResultStore.read(this) != null) return
         val marker = UpdateInstallInFlightStore.read(this) ?: return
+        // A successful silent install restarts the app on the target build before the marker is
+        // cleaned up. If this build is already at/after the marker's target version, the install
+        // completed: clear the stale marker silently instead of showing a false waiting/timeout
+        // notice (found in R139's real 38->39 Device Owner update, fixed in R140).
+        if (UpdateInstallInFlight.isAlreadyInstalled(marker.versionCode, BuildConfig.VERSION_CODE)) {
+            UpdateInstallInFlightStore.clear(this)
+            return
+        }
         val now = System.currentTimeMillis()
         updateState = UpdateUiState.READY
         if (UpdateInstallInFlight.isTimedOut(marker.startedAtWallMs, now)) {

@@ -61,4 +61,23 @@ class UpdateInstallInFlightTest {
         assertEquals(39, marker.versionCode)
         assertTrue(UpdateInstallInFlight.isTimedOut(marker.startedAtWallMs, marker.startedAtWallMs + 90_001L))
     }
+
+    @Test
+    fun markerTargetingThisOrAnOlderBuildIsStaleAfterASuccessfulRestart() {
+        // Real 38->39 Device Owner install: after the app restarts on 39 the marker still says 39.
+        assertTrue(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 39, currentVersionCode = 39))
+        // A later build also proves the targeted install happened (e.g. a subsequent update).
+        assertTrue(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 38, currentVersionCode = 39))
+        // Same-version marker (injected fault path / reinstall) is stale too.
+        assertTrue(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 38, currentVersionCode = 38))
+    }
+
+    @Test
+    fun markerTargetingAFutureBuildStillNeedsTheNormalWaitAndTimeoutPath() {
+        assertFalse(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 39, currentVersionCode = 38))
+        assertFalse(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 40, currentVersionCode = 38))
+        // Missing/corrupt target must not be treated as installed; timeout still clears it.
+        assertFalse(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = 0, currentVersionCode = 38))
+        assertFalse(UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode = -1, currentVersionCode = 38))
+    }
 }

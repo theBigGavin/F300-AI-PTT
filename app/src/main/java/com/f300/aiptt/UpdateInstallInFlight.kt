@@ -28,6 +28,16 @@ internal object UpdateInstallInFlight {
     fun remainingMs(startedAtWallMs: Long, nowWallMs: Long): Long =
         if (startedAtWallMs <= 0L) 0L else (TIMEOUT_MS - (nowWallMs - startedAtWallMs)).coerceAtLeast(0L)
 
+    /**
+     * A successful Device Owner install replaces the app process before any result/marker cleanup
+     * runs, so the persisted marker can still be present when the new build first opens Settings
+     * (R139 real 38->39 update exposed this as a false "后台安装未完成/等待超时" notice). If the
+     * current build is at least the marker's target version, the install already happened: the
+     * marker is stale and must be cleared silently, never resumed or timed out.
+     */
+    fun isAlreadyInstalled(markerVersionCode: Int, currentVersionCode: Int): Boolean =
+        markerVersionCode > 0 && currentVersionCode >= markerVersionCode
+
     /** Detail copy shared by a fresh silent install and one resumed from a persisted marker. */
     fun installingDetail(versionName: String, versionCode: Int): String {
         val name = versionName.trim().ifBlank { "更新包" }

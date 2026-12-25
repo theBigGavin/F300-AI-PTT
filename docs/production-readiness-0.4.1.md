@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `0488ce34192334943ced92f897289bb0aebbcd8ca5d535ae9c672ce34b33c0ac`（R138 新最终构建，297,284,675 B；旧 R137 `a3c186cb…`/R134 `638e2e5a…` 等已被取代）
-- 设备当前安装：kiosk `0488ce34…`，`lastUpdateTime=2026-12-25 11:51:05`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `d6a1656ed562a1b0efe876c8ccf7056695252bdf56ce5875dcab5f57875f18ab`（R140 新最终构建，297,284,675 B；旧 R138 `0488ce34…`/R137 `a3c186cb…` 等已被取代）
+- 设备当前安装：kiosk `d6a1656e…`，`lastUpdateTime=2026-12-25 12:42:03 左右`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清；in-flight/result prefs 空。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -36,6 +36,8 @@
 | 审计上报状态文件（R133） | 新增外部 `audit-anchor-report-status.json`（schema `f300-audit-report-status/1`：exportedAt/attemptedAt/ok/httpCode/errorClass/errorDetail/attempts/pinnedCa/pendingRetained/retryAttempt；无 token/PEM/URL/正文）；`postDetailed` 返回详细结果，MainActivity 成功/失败均写状态，Job 每次重试覆盖写；禁用上报时删除状态文件。JVM `AuditAnchorReportStatusTest` 6 + reporter 详细结果 1（总 60 suites/295 tests）。真机 R133 kiosk `36456f05…`：带 CA 的 TLS 成功 → `ok=true,httpCode=200,attempts=1,pinnedCa=true,pendingRetained=false,retryAttempt=0,exportedAt=1798164543911`；去 CA → `ok=false,errorClass=SSLHandshakeException,errorDetail=…Trust anchor…,attempts=2,pinnedCa=false,pendingRetained=true,retryAttempt=0,exportedAt=1798164573107`，后台重试后同文件 `retryAttempt=1`、待发 attempts=1、POST 数仍 2；恢复原配置重启后状态文件被删除、仅锚点+updates | `round133-audit-report-status.json`、`round133-report-status/` |
 | 设置页审计上报状态行（R137） | `AuditAnchorReportStatus.describe` 从 R133 状态文件生成紧凑行（成功含 HTTP/时间/固定 CA/重试序号；失败含截断错误类+详情/待补发/后台重试 #N；无秘密）；`AuditAnchorReportStatusStore.read`；`TeSettingsActivity.renderAuditIntegrity` 将其追加到设置页审计链文本与 contentDescription（maxLines 6）；无状态文件时仅原链行。JVM `AuditAnchorReportStatusTest` 9 项（+3）；总 60 suites/300 tests。真机 R137 kiosk `a3c186cb…`：固定 CA 成功 → `审计上报：成功 · HTTP 200 · 12-25 11:25:55 · 固定 CA`；去 CA → `审计上报：失败 · … SSLHandshakeException: java.security.cert.CertPathValida… · 待补发 · 后台重试 #1`，返回重开后显示新锚点立即失败（无重试序号）、磁盘后由后台重试更新 retryAttempt=1；恢复配置后状态文件删除、设置页无上报行。边界：仅打开/恢复设置页时刷新；失败不改链颜色；详情截断 56 字符 | `round137-report-ui-status.json`、`round137-report-ui/` |
 | 设置页审计上报行实时刷新（R138） | `TeSettingsActivity` 新增 `reportStatusRefresh`（1 s）仅在 resumed 时读取状态文件刷新 `auditSub` 上报行，不改基础链文本/不重验链/不重写锚点；onPause/onDestroy 取消。JVM 60 suites/300 tests 不变（生命周期由真机验证）。真机 R138 kiosk `0488ce34…`：固定 CA 配置但服务器未起 → 设置页 `审计上报：失败 · … ConnectException: Connection refused · 待补发 · 后台重试 #2`；**不离开页面**启动服务器+reverse → Job 第 3 次重试 11:52:12 送达 400 B → 11:52:16 同屏抓取 `审计上报：成功 · HTTP 200 · 12-25 11:52:12 · 固定 CA · 后台重试 #3`，状态 `ok=true,retryAttempt=3`，待发/任务清除。恢复原配置后无待发/任务、外部仅锚点+updates、审计/config 未动、`/health` 200 | `round138-report-live-refresh.json`、`round138-live-report-status/` |
+| 成功升级后残留 in-flight 标记误报（R140 修复） | R139 真实 38→39 成功后进程重启，`update_install_inflight` 标记（目标 39）残留；旧构建下次打开设置页显示假 `后台安装未完成/等待超时`。修复：`UpdateInstallInFlight.isAlreadyInstalled(marker>0 && current>=marker)`；`resumeSilentInstallIfAny` 命中则静默清标记返回；目标>当前仍走等待+90 s 超时。`UpdateInstallInFlightTest` 7 项（+2）；JVM 60 suites/302 tests。真机 R140 kiosk `d6a1656e…`：注入目标 38=当前 38 → 无等待/超时提示、正常 `检查更新`、标记清空；注入目标 39 已过 95 s → 仍显示超时+`再次尝试`、标记清空、重启正常 | `round140-inflight-fix/`、`round140-inflight-fix-rotation-lab.json` |
+| 轮换演练（R140 lab） | 临时 lab 构建加入一次性 `release-2027-lab` 公钥（lab 私钥用后删除）；`release-2027-lab` 私钥签清单 → `发现新版本 v0.4.2-nextkey-lab`；交叉错配两种 → `更新清单签名验证失败…`；旧钥 v1 → `发现新版本 v0.4.2-legacy-oldkey`；lab 构建已由官方 R140 覆盖，官方构建仍仅 `release-2026` | `round140-rotation-lab/`、`round140-inflight-fix-rotation-lab.json` |
 | 更新清单 keyId/v2 签名（R134） | `keyId` 绑定 `f300-update-v2` 载荷 + 内置 keyring（当前仅 `release-2026`→现有发布公钥）；`sign_update_manifest.py --key-id`；未知 id 明确拒绝并提示升级，无 v1↔v2 降级；旧 v1 仍接受。JVM `StatusAndUpdateTest` 10 项（+2）；总 60 suites/297 tests。真机 R134 kiosk `638e2e5a…`（测试清单 `ac71f7d` 经 jsDelivr）：`0.4.2-https-keyid` → `发现新版本 v0.4.2-https-keyid`；`0.4.2-https-badkeyid`（release-2099）→ `暂时无法检查更新` + 「当前版本尚未支持的签名密钥（keyId=release-2099）；请先升级…」；旧 `0.4.2-https-public` v1 仍 `发现新版本 v0.4.2-https-public`。Runbook：`docs/release-key-rotation-runbook.md`。**边界：当前仍只有一把生产钥，未生成/登记下一把私钥，轮换未实际执行** | `round134-keyid-rotation.json`、`round134-keyid/`、`docs/release-key-rotation-runbook.md` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
@@ -356,6 +358,25 @@
 - **最终恢复态**：`versionCode=38/0.4.1`、base SHA `0488ce34…`、boot 226、main 10265/asr 10286/tts 10299/frpc 10319、MainActivity t99、LOCKED、Device Owner 声谈、原 47B config、审计 log/chain SHA（`def85c96…`/`0d3cdf4f…`）升级前后一致、锚点 exportedAt 1798172457473（seq4/head 同前）、外部仅 `audit-anchor.json`+`updates/`（空）、无待发、`/health` 200、LED 绿色、无新崩溃；watchdog 26540/frpc 13556 存活 >79min；临时服务器/APK/worktree 已清理；dist/示例清单未变（R138）。
 - **边界**：测试包非正式发布；更新源为回环 HTTP（公网 HTTPS 分开验证）；仅现有 `release-2026` 钥；**生产回滚仍不支持/未演练——Android 7 降级保护使直接降级失败，本轮恢复是实验室 debuggable bridge 技巧，不是产品能力**；无整机重启/断电；未复检会话正文。
 
+## 4.19 R140：修复成功升级后残留 in-flight 标记误报 + 一次性 lab 密钥轮换演练（2026-12-25）
+
+**A. 真实 bug（R139 真实 38→39 升级暴露）**：12:12:02 升级成功、应用重启到 39 后，`update_install_inflight` 标记（目标 39）因进程被替换未被清理；旧 R138 构建下次打开设置页（12:29）显示假 `后台安装未完成` / `后台安装等待超时（90 秒）；更新包仍保存在本机…` / `再次尝试`，`update_install_result.xml` 为空，标记直到 90 s 超时分支才清。**修复**：`UpdateInstallInFlight.isAlreadyInstalled(markerVersionCode, currentVersionCode)`；`TeSettingsActivity.resumeSilentInstallIfAny` 读到标记后若当前构建已达到/超过目标版本，则静默清标记并返回（不显示等待/超时）；目标 > 当前仍走原等待+90 s 超时；缺失/损坏目标不视为已安装。`UpdateInstallInFlightTest` 5→7（+2）；JVM **60 suites / 302 tests**、bridge 22/22、gate 43/43。
+
+**真机故障注入（R140 kiosk `d6a1656e…`，installed 12:41:18–12:42:03，base SHA 同 dist，非 debuggable，boot 226）**：
+
+| 注入标记 | 预期/实测 |
+|---|---|
+| `started_at_wall=now`、`version_name=0.4.1`、`version_code=38`（=当前 38，模拟成功升级后重启） | 打开设置页仅正常 `v0.4.1 / BUILD 38` + `检查更新` + 审计行；**无**「正在后台安装更新…/后台安装未完成/等待超时」；标记清空为 `<map />`（65 B） |
+| `started_at_wall=now-95 s`、`version_name=0.4.2-self-test`、`version_code=39`（>当前 38，真实未完成/超时） | 仍显示 `后台安装未完成` + `再次尝试` + `后台安装等待超时（90 秒）…`；标记清空；重启后恢复 `检查更新` |
+
+**B. 轮换演练（lab-only）**：临时 worktree（HEAD `b451514`，产品源码同 `07c04b5`）仅在 `UpdateSigning.kt` 加入一次性 `release-2027-lab` 公钥（RSA-2048 公钥 DER SHA-256 `20deb6eb…86d216`；lab 私钥用后删除）；lab kiosk `8be78c8f…`（297,284,675 B，release 证书同官方，非 debuggable）`adb install -r` 覆盖官方 38（12:29:02，DO/Kiosk/config 保留）。本机 HTTP 18081 + reverse 实测：① `release-2027-lab` 私钥签同名清单 → `发现新版本 v0.4.2-nextkey-lab`；② lab 私钥签但声明 `release-2026` → `暂时无法检查更新` + `更新清单签名验证失败：内容可能被篡改或不是声谈官方发布`；③ 旧发布私钥签但声明 `release-2027-lab` → 同样拒绝；④ 无 keyId 旧钥 v1 清单 → `发现新版本 v0.4.2-legacy-oldkey`。lab 服务器/reverse/私钥/APK/worktree 全部清理；官方 R140 kiosk `d6a1656e…` 覆盖 lab 构建（12:42:03，非 debuggable，base SHA 同 dist）。
+
+**最终设备态**（12:44:26–12:46:55）：boot 226、uptime 18:37；kiosk `d6a1656e…`；main 14830/asr 14848/tts 14860/frpc 14890；MainActivity t117；LOCKED；Device Owner 声谈；原 47 B config；in-flight/result prefs 空；无待发；外部仅 `audit-anchor.json`（ok/seq4/head `f28c1d7d…3b35ba`, exportedAt 1798173855710）+ `updates/`（空）；审计 log/chain SHA（`def85c96…`/`0d3cdf4f…`）未变；`/health` 200；LED 绿色；无新崩溃；watchdog 26540/frpc 13556 存活约 1h44m、restarts=0。
+
+**演示就绪（用户 12:44 提出下午带 F300 给投资人、将连另一手机热点）**：已核对主机桥 11435 `/health` 200、隧道 `/health` 200、主机待机超时 AC/DC=0（不休眠）；F300 Agents 页显示 DSH-LOCAL 在线·隧道与 DSH 桥健康；「工作区与会话」经隧道列出 `F300` 工作区（9 个会话）且首项 **「生产就绪度分析继续开发」· 当前会话**；未改会话并返回主界面；电量 100% USB。步骤与热点注意事项见 `docs/demo-readiness-2026-12-25.md`。换热点本身未由我们操作；热点需可上公网、允许出站 TCP 50193；主机保持开机/联网/不休眠。
+
+**边界**：修复用故障注入验证（未再真实升级 39 一次）；手动降级到低于残留标记目标的 lab 场景仍按未来标记超时；轮换仅一次性 lab 钥的发现/验签演练，官方构建仍只含 `release-2026`，生产下一把密钥生成/登记/保管未执行；R140 干净克隆见后续记录。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -366,6 +387,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 136（R140）：修复成功升级后残留 in-flight 标记误报（`isAlreadyInstalled`；R140 kiosk `d6a1656e…`；`UpdateInstallInFlightTest` 7 项、JVM 60/302；故障注入 stale 38 静默清、future 39 超时保留）；一次性 lab `release-2027-lab` 密钥轮换演练（新钥接受、交叉错配拒绝、旧钥 v1 兼容；lab 私钥已删；官方仍只 release-2026）；示例清单 canonical `40c62356…62a5d3`；演示就绪核对（桥/隧道/工作区当前会话）；R140 干净克隆待跑。
 - Round 135（R139）：真实 OTA 升级演练（纯验证；临时 release 签名 0.4.2/39 测试包 + keyId v2 清单 + 本机 HTTP → 38→39 真实 DO 静默安装成功约 79 s、应用重启、boot 226 不变、DO/Kiosk/审计/锚点保留；恢复时 Android 7 拒绝直接降级，经实验室 debuggable v39/v38 bridge 后等版本装回官方 38 `0488ce34…`；dist/清单未变，临时包已删；生产回滚仍开放）。
 - Round 134（R138）：设置页审计上报行停留页面实时刷新（产品打磨；`TeSettingsActivity.reportStatusRefresh` 1 s 仅读状态文件更新上报行；JVM 60/300 不变；真机 R138 kiosk `0488ce34…`：同屏从 `失败 · ConnectException… · 待补发 · 后台重试 #2` 变为 `成功 · HTTP 200 · 固定 CA · 后台重试 #3`，Job 第 3 次重试 400 B 送达；示例清单 canonical `7ecd334e…2e7b9f`；旧 `a3c186cb…` 被取代；R138 干净克隆待跑）。
 - Round 133（R137）：设置页审计行显示最近一次审计上报（产品改动；`describe`+`store.read`+`renderAuditIntegrity`；`AuditAnchorReportStatusTest` 9 项、JVM 60/300；真机 R137 kiosk `a3c186cb…`：固定 CA 成功行、去 CA 失败+待补发+后台重试 #1、恢复后无上报行；示例清单 canonical `d73027e1…45d575f`；旧 `638e2e5a…` 被取代；R137 干净克隆待跑）。
