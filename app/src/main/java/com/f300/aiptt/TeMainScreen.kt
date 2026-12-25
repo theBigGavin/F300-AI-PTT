@@ -55,6 +55,9 @@ internal class TeMainScreen(
         fun onGoalAction(action: String) {}
         fun onGoalMenu() {}
         fun onGoalVoiceHint() {}
+        /** R149: voice message queue + immediate interject (tap only; no IME, no voice command). */
+        fun onInterject() {}
+        fun onQueueMenu() {}
     }
 
     val root: LinearLayout = LinearLayout(activity).apply {
@@ -77,10 +80,12 @@ internal class TeMainScreen(
     private var goalBarState: GoalState? = null
     private var goalBarLive: Boolean = true
     private val noticeView = TextView(activity)
+    private val queueView = TextView(activity)
     private val emptyView = TextView(activity)
     private lateinit var undoButton: View
     private lateinit var newChatAction: View
     private lateinit var cancelSendAction: View
+    private lateinit var interjectAction: View
     private lateinit var actionsRow: View
     private var voicePlayback: TeA2uiRenderer.PlaybackBinding? = null
     private lateinit var asrBadge: TextView
@@ -119,6 +124,22 @@ internal class TeMainScreen(
         root.addView(agentLine())
         threadScroll.addView(thread, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(threadScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        queueView.apply {
+            textSize = 11.5f
+            setTextColor(palette.onPage)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = rounded(palette.card, TeTokens.R_KEY, palette.cardStroke)
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { listener.onQueueMenu() }
+        }
+        root.addView(queueView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(18); rightMargin = dp(18); bottomMargin = dp(4)
+        })
         root.addView(actions())
         noticeView.apply {
             textSize = 12.5f; setTextColor(palette.noticeInk); gravity = Gravity.CENTER_VERTICAL
@@ -797,8 +818,18 @@ internal class TeMainScreen(
         // icon in the agent row. Only the in-flight cancel CTA occupies this row while waiting.
         visibility = View.GONE
         actionsRow = this
+        interjectAction = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = pressed(palette.orangeHi, palette.orange, TeTokens.R_CARD, palette.orangeLo, palette.orangeLo)
+            addView(TePixelIconView(activity).apply { setIcon("send", palette.inkOnSignal); layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)) })
+            addView(txt("立即插话", 15, palette.inkOnSignal, true).apply { setPadding(dp(6), 0, 0, 0) })
+            contentDescription = "立即插话：打断当前回复并马上发送草稿或队列首条"
+            isClickable = true; isFocusable = true
+            setOnClickListener { listener.onInterject() }
+        }
+        addView(interjectAction, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
         cancelSendAction = actionButton("stop", palette.danger, "取消发送") { listener.onCancelSend() }.apply { visibility = View.GONE }
-        addView(cancelSendAction, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        addView(cancelSendAction, LinearLayout.LayoutParams(0, dp(48), 1f))
     }
 
     /** Shows the full-width cancel CTA only while an AI turn is in flight; idle reading stays clean. */
@@ -806,9 +837,24 @@ internal class TeMainScreen(
         if (!::actionsRow.isInitialized || !::cancelSendAction.isInitialized) return
         actionsRow.visibility = if (active) View.VISIBLE else View.GONE
         cancelSendAction.visibility = if (active) View.VISIBLE else View.GONE
+        if (::interjectAction.isInitialized) interjectAction.visibility = if (active) View.VISIBLE else View.GONE
         if (::newChatAction.isInitialized) {
             newChatAction.isEnabled = !active
             newChatAction.alpha = if (active) 0.45f else 1f
+        }
+    }
+
+    /** R149: shows queued voice messages above the action row; tap opens the queue toast menu. */
+    fun setQueue(items: List<String>) {
+        if (items.isEmpty()) {
+            queueView.visibility = View.GONE
+            queueView.text = ""
+            queueView.contentDescription = "没有排队消息"
+        } else {
+            val preview = items.joinToString("  ·  ") { item -> if (item.length > 16) item.take(15) + "…" else item }
+            queueView.text = "排队中 ${items.size} 条：$preview  ▸"
+            queueView.contentDescription = "排队中 ${items.size} 条：${items.joinToString("；")}；点按打开队列菜单，可立即插话或清空队列"
+            queueView.visibility = View.VISIBLE
         }
     }
 

@@ -560,3 +560,10 @@
 - 设置→存储管理→打开：声谈自绘总览/分类/清理确认/TeToast；真机 47.0 KB 总占用；推入 256 KB dummy 更新缓存→刷新→清理→0 B、文件删除、受保护分类不变。
 - 会话附件目录为未来 DSH 附件下载副本预留（当前 0 B）；主机 DSH 附件库不由 F300 删除；附件卡片/下载与其余 DSH 功能仍待实现。证据 `round148-storage-management*`。
 - **R148 干净克隆**：HEAD `4738c38`（mainDirty=False）；克隆 Gradle 4m9s、bridge 24/24、gate 43/43、elapsed 273.8s；五项首次一致，仅 debug 增量 `a619b297…`（448,339,172 B）经 `:app:packageDebug --rerun-tasks`（39 tasks，45s）+ `build_release` 归一为 `684da394…`（447,844,401 B），六项全部匹配；无停摆/人工干预；设备 kiosk 仍 `7da9a3aa…`。
+
+## 4.26 R149：语音消息排队 + 立即插话（2026-12-26）
+
+- 最终 kiosk **`3df9cebfc0954a5dafc5db23d097a4523979bcfd3ec25c419d815c41bd55080a`**（297,350,379 B，installed 01:09:40）；gate 43/43；debug `48c1bc7e…`（448,359,789 B）。
+- 发送中可继续按住 PTT 口述，B 入队；排队条点按打开 toast 队列菜单（立即插话并发送首条/清空队列）；操作行新增橙色「立即插话」（打断当前回复并优先发草稿/队首）；回复完成自动发送下一条。
+- 真机仅验证空闲界面不受影响与 goal active/armed 144/256；真实 PTT 的排队/插话运行态未实测（无合成麦克风），需人工语音确认。
+- 其余 DSH 功能（编辑/删除、模型、权限、团队、压缩、附件下载/卡片）仍仅路线图设计。证据 `round149-voice-queue-interject*`。

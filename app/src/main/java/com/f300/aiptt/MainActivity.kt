@@ -60,6 +60,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var recording = false
     private var recognizing = false
     private var sending = false
+    /** R149: voice messages spoken while a reply is in flight; sent in order after the current turn. */
+    private val pendingQueue = mutableListOf<String>()
+    private var interjecting = false
     private var sendNoticeTarget = ""
     private var sendStartedAt = 0L
     private var activeTurnId = ""
@@ -275,6 +278,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 screen.setSending(false)
                 screen.clearComposer()
                 undoStack.clear()
+                pendingQueue.clear()
+                refreshQueueUi()
                 restoreConversation()
                 notice = if (store.messages().isEmpty()) "已新建会话。" else "已切换会话，已载入 ${store.messages().size} 条历史记录。"
                 setIdleStatus()
@@ -542,6 +547,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         screen.clearThread()
         screen.clearComposer()
         undoStack.clear()
+        pendingQueue.clear()
+        refreshQueueUi()
         notice = "已新建对话。"
         setIdleStatus()
         render()
@@ -611,7 +618,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     // ---------- PTT / recognition ----------
 
     override fun onPttDown() {
-        if (activeCapture != null || recording || recognizing || sending || newChatConfirming) return
+        if (activeCapture != null || recording || recognizing || newChatConfirming || interjecting) return
         if (!asrReady) {
             notice = when {
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "需要麦克风权限后才能录音。"
@@ -831,6 +838,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onSend() {
         if (sending) {
+            val queued = screen.composerSnapshot().text.trim()
+            if (queued.isNotBlank()) {
+                enqueueDraft(queued)
+                return
+            }
             cancelPendingSend()
             return
         }
@@ -939,7 +951,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         screen.setSending(false)
         screen.clearPendingReply()
         if (::config.isInitialized) AgentLinkTracker.markIdle()
-        notice = "已取消等待；消息已保留在对话中。可重新口述或继续，Agent 可能已收到请求。"
+        notice = if (pendingQueue.isEmpty()) "已取消等待；消息已保留在对话中。可重新口述或继续，Agent 可能已收到请求。"
+        else "已取消等待；队列中还有 ${pendingQueue.size} 条，点「立即插话」可马上发送首条。"
         setIdleStatus()
         render()
     }
@@ -1102,8 +1115,105 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
     }
 
-    private fun sendConfirmedDraft() {
-        val text = screen.composerSnapshot().text.trim()
+    /** R149: puts a spoken/edited draft into the per-session voice queue without cancelling the reply. */
+    private fun enqueueDraft(text: String) {
+        if (text.isBlank()) return
+        if (pendingQueue.size >= 8) {
+            TeToast.show(this, "队列最多 8 条，请等当前回复完成或点「立即插话」。", 3200L)
+            return
+        }
+        pendingQueue.add(text.trim())
+        screen.clearComposer()
+        undoStack.clear()
+        refreshQueueUi()
+        notice = "已排队第 ${pendingQueue.size} 条；当前回复完成后自动发送。点「立即插话」可马上打断当前回复。"
+        render()
+        TeToast.show(this, "已排队 ${pendingQueue.size} 条：${text.trim().take(20)}", 2600L)
+    }
+
+    private fun refreshQueueUi() {
+        if (::screen.isInitialized) screen.setQueue(pendingQueue.toList())
+    }
+
+    private fun dispatchNextQueued(delayMs: Long = 0L) {
+        if (pendingQueue.isEmpty() || sending || recording || recognizing || interjecting || newChatConfirming || goalBusy) return
+        val next = pendingQueue.removeAt(0)
+        refreshQueueUi()
+        val start = Runnable {
+            if (pendingQueue.isNotEmpty() || next.isNotBlank()) {
+                sendConfirmedDraft(queuedText = next)
+            }
+        }
+        if (delayMs > 0L) handler.postDelayed(start, delayMs) else handler.post(start)
+    }
+
+    override fun onInterject() {
+        if (interjecting) return
+        if (!sending) {
+            dispatchNextQueued()
+            return
+        }
+        if (recording || recognizing) {
+            TeToast.show(this, "正在识别你的语音，说完后再点「立即插话」。", 2800L)
+            return
+        }
+        val draft = screen.composerSnapshot().text.trim()
+        val next = when {
+            draft.isNotBlank() -> {
+                screen.clearComposer()
+                undoStack.clear()
+                draft
+            }
+            pendingQueue.isNotEmpty() -> pendingQueue.removeAt(0)
+            else -> {
+                TeToast.show(this, "先按住 PTT 说一句（或让队列里有消息），再点「立即插话」。", 3200L)
+                return
+            }
+        }
+        refreshQueueUi()
+        interjecting = true
+        aiClient.cancel()
+        requestTicket++
+        handler.removeCallbacks(sendTicker)
+        handler.removeCallbacks(progressTicker)
+        handler.removeCallbacks(progressTicker)
+        activeTurnId = ""
+        progressConfig = null
+        progressFetching = false
+        sending = false
+        screen.setSending(false)
+        screen.clearPendingReply()
+        if (::config.isInitialized) AgentLinkTracker.markIdle()
+        notice = "已打断上一轮；正在发送你的插话…"
+        setIdleStatus()
+        render()
+        TeToast.show(this, "已打断上一轮，正在发送你的插话…", 2400L)
+        handler.postDelayed({
+            interjecting = false
+            if (!isDestroyed) sendConfirmedDraft(queuedText = next)
+        }, 420L)
+    }
+
+    override fun onQueueMenu() {
+        if (pendingQueue.isEmpty()) return
+        val menu = TeMenu(this, "语音队列 · ${pendingQueue.size} 条", pendingQueue.joinToString("；") { it.take(30) })
+        menu.option("立即插话并发送首条", pendingQueue.first().take(36), primary = true) {
+            menu.dismiss()
+            onInterject()
+        }
+        menu.option("清空队列", "丢弃 ${pendingQueue.size} 条排队消息", destructive = true) {
+            menu.dismiss()
+            pendingQueue.clear()
+            refreshQueueUi()
+            TeToast.show(this, "已清空队列", 2200L)
+        }
+        menu.option("关闭", "", primary = false, destructive = false) { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun sendConfirmedDraft(queuedText: String? = null) {
+        val fromQueue = queuedText != null
+        val text = (queuedText ?: screen.composerSnapshot().text).trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
         config = AppConfig.load(this)
         AgentLinkTracker.syncConfig(config)
@@ -1146,8 +1256,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val sentAt = System.currentTimeMillis()
         store.append(ChatMessage("user", text, sentAt))
         screen.addUserMessage(text, sentAt)
-        screen.clearComposer()
-        undoStack.clear()
+        if (!fromQueue) {
+            screen.clearComposer()
+            undoStack.clear()
+        }
         screen.showPendingReply("已发送，$targetName 正在处理…")
         screen.setSending(true)
         setIdleStatus()
@@ -1210,6 +1322,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     render()
                     val speech = if (parsed.structured) parsed.speechText else parsed.plainText
                     if (speech.isNotBlank()) speak(speech)
+                    // R149: after a completed turn, automatically send the next queued voice message.
+                    dispatchNextQueued(300L)
                 }
             } catch (error: Throwable) {
                 handler.post {

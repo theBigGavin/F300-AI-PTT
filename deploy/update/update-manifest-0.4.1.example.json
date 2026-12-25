@@ -2,8 +2,8 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "7da9a3aaaf0a0a70ca0db101af52f6f02f29ee9e1e16991a403da81ec052694b",
+  "sha256": "3df9cebfc0954a5dafc5db23d097a4523979bcfd3ec25c419d815c41bd55080a",
   "size": 297350379,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R148）：新增声谈自绘存储管理（会话附件/更新缓存/临时缓存，受保护数据不清理）；目标图标 + toast 指令菜单；其余同 R147。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "qO7wc8J448T87qMuiWapqxgQAzO9ThCUpc70qw7ommo5AmMtCxvTkMZT/eA4kwhlN0etVLBqdo5yur3E2ApNgaF94oHlXnUKYCEoNEb/eOnI04mVm6gu5LcljY7RX+YaiKDCN+nZ9LlypZJivsKeAuW5aoEUWeJ1czaYjUyurhdie/3aMRBCzfNJkvzqiw7hOi/E9ZVeYYuN2fulqBFhlv7E+h01wavk5jDv2WE7L/eN+RbjwGPPjFAJ9B2PmdP7km07BEoku07hywq7QSMGGvm0rIIOnMGK4D5ueQYneKY5DC0n4vUHtotm0yo528qMcS5bzVOE/8RnBFe3D+/Vcw=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R149）：语音消息排队 + 立即插话 + 队列 toast 菜单；其余同 R148（存储管理、目标图标/toast 指令菜单、自绘对话框、实时进度）。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "QctyjGHBg9CtUnHY4WtkbrKjrdAuPmEflYU4wr+laLRJwDjwGnaDiGbpT1nXQj8zudHtHALVFGJyEAnGRw4+ZRsWNnOkPseQx0AHU9luAARVR96H995JsU4fKF+tMIc2JDDJITTEzWfcbkagA+atnQWCafZv3lfteZo/g7MTBdHXWtNZ5RKGF6XF3qX4D0yl3eipmWHUcrbw77L76VXkDDY01yL5L+lp3HwDELjaqQbBOSuBzc1UL55DOJkJeQEvUnuc5N4L4awF/a/iBHxPeZeB9jNAlFUsGuk4Uc62V/a6g3lf6xeuwEslDMUHds8jmznIiKaUrNvwyusLWf1pWw=="
 }
