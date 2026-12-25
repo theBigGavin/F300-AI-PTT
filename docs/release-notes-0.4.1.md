@@ -237,3 +237,11 @@
 - **真机**：主机未保存PNG图片1。初始100%/0°缩小还原禁用→放大125%（截图40.3%像素变化）→单指拖动（36.2%像素变化）→旋转90°（61.9%像素变化）→还原100%/0°整帧与初始完全一致、边界按钮复禁；关闭后本机0文件/主机97对象不变，DSH稳定；MainActivity t178/LOCKED/100%。
 - **验证/边界**：桥接未改39/39；全量JVM **71 suites/341 tests**；gate43/43；Gradle2m9s。kiosk `2434e605…`（297,415,915B，installed05:20:55，base SHA一致）；release `de1d98b0…`、standalone `aec887cf…`（297,415,895B）；debug `cc4bbe8d…`（447,926,321B，克隆归一）；测试产物不变。示例canonical `d6fe97c1…`、演示 `8eec770d…`；源200/APK SHA一致、F300最新38、临时私钥删除。双指/双击真机未独立注入，仅纯状态单测；仅PNG真机；无GIF动画/EXIF/裁剪/分享/外部打开/通用文件预览。R164克隆/归一已完成（见下）；审批卡片/消息编辑删除/聊天附件卡未做。
 - **R164 干净克隆与归一**：HEAD `09d11e0`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 19s`、bridge **39/39**、gate **43/43**、compared=6、elapsed=285s；五项首次一致，仅 debug 主树增量 `2746c160…`（448,529,334 B）≠ 克隆 `cc4bbe8d…`（447,926,321 B），`:app:packageDebug --rerun-tasks`（51s）+ `build_release.ps1` 归一为 `cc4bbe8d40d8a19d7397ca41cb0f686eb9953fdccd7e16f70efdb8a4a53d7bcd`（447,926,321 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round164-preview-zoom/r164-*`。
+
+## R165 主机会话记录只读查看（2026-12-26，goal round 8）
+
+- **桥接**：现有转录接口补 `total` / `returned` 元数据（仍Bearer、仅附着实时的最近40条净化user/assistant文字、每条≤4000，不含系统/思考/工具）；完整夹具 total=returned=4，大夹具 returned40/total45；bridge 39/39。
+- **F300**：新增HostTranscript模型/净化解析/中文标签时间/摘要 + 4项JVM测试（全量72 suites/345 tests）；OpenAiClient Bearer GET不记录正文不写盘。设置→DSH助手→主机会话记录→查看打开TeTranscriptActivity（Manifest exported=false）。声谈自绘加载/成功/错误重试/刷新状态，只读时间角色卡片、纯文本、自动滚到最新，无输入法/编辑删除/导出/TTS。首版遗漏Manifest声明导致真机ActivityNotFoundException，修正重建重装，旧产物作废。
+- **真机**：真实主机元数据 total448/returned40/truncated，21用户19助手，合计42,804字符，标题/正文不进入报告。修正版F300实际加载显示底部截断页脚「最近40条；更早408条未加载」，上滑可见用户角色标签+时间+正文节点（长度2306/580），底部正文长度3454；可点击仅返回/刷新，编辑删除控件0；点刷新见加载态，6秒后恢复底部页脚。返回设置/主界面t183，LOCKED/100%，health200，DSH稳定。
+- **最终产物**：Gradle修正重建`BUILD SUCCESSFUL in 45s`；gate43/43。kiosk `aabcb3c3…`（297,432,339B，installed05:48:37，base SHA一致）；release `52b67068…`、standalone `3bae30c9…`（297,432,323B）；debug主树增量 `96cbae1e…`（448,540,541B，待归一）；测试产物不变。示例canonical `090a8d7b…`、演示 `c0a2cafc…`，源200/APK SHA一致，F300最新38，临时私钥已删。R165克隆/归一待收尾。
+- **边界**：只读最近40条纯文本，旧408条未加载；没有编辑/删除/重试/撤回/搜索/导出/Markdown/转录内附件，审批与长期live句柄未做。证据索引仅角色/长度/计数；私密截图只留在本地ignored目录，正文不写入报告。R149真实PTT与真实压缩仍待现场确认。

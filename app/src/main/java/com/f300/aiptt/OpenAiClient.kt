@@ -499,6 +499,36 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /**
+     * R165: read-only host transcript for the bound workspace session. The bridge returns only
+     * sanitized user/assistant text (last 40 messages, each ≤4000 chars); this client never
+     * requests logs, reasoning, tool arguments/results or any mutation. Text is shown on-device
+     * only and is not logged or persisted by this method.
+     */
+    internal fun fetchHostTranscript(config: AppConfig, sessionId: String): HostTranscript {
+        if (config.testMode) {
+            return HostTranscript(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取主机会话记录。")
+        }
+        if (sessionId.isBlank()) {
+            return HostTranscript(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val encoded = java.net.URLEncoder.encode(sessionId.trim(), "UTF-8")
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/sessions/$encoded/messages")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) HostTranscriptJson.parse(body)
+                else HostTranscriptJson.errorResponse(body, "http_${response.code}", "无法读取主机会话记录（HTTP ${response.code}）。")
+            }
+        } catch (_: Throwable) {
+            HostTranscript(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，无法读取主机会话记录，请稍后重试。")
+        }
+    }
+
     /** R161: list recent raw image objects in the host DSH attachment library (metadata only). */
     internal fun fetchHostAttachments(config: AppConfig, limit: Int = 10, offset: Int = 0): HostAttachmentListResponse {
         if (config.testMode) {

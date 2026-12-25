@@ -49,6 +49,12 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
         <activity
+            android:name=".TeTranscriptActivity"
+            android:exported="false"
+            android:label="会话记录"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
+        <activity
             android:name=".TeKeyGuideActivity"
             android:exported="false"
             android:label="按键说明"

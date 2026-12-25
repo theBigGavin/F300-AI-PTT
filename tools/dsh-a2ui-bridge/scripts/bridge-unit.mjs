@@ -2474,6 +2474,8 @@ await test('session transcript API returns attached user/assistant text with aut
     assert.equal(first.sessionId, firstId);
     assert.equal(first.title, '旧会话标题');
     assert.equal(first.truncated, false);
+    assert.equal(first.total, 4, 'total text messages before windowing');
+    assert.equal(first.returned, 4, 'returned message count');
     assert.deepEqual(first.messages, [
       { role: 'user', text: '旧问题', time: 10 },
       { role: 'assistant', text: '旧回答', time: 13 },
@@ -2494,6 +2496,8 @@ await test('session transcript API returns attached user/assistant text with aut
     const second = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages`, { headers: auth })).json();
     assert.equal(second.truncated, true);
     assert.equal(second.messages.length, 40);
+    assert.equal(second.returned, 40);
+    assert.equal(second.total, 45, 'total lets F300 show that older messages exist without exposing them');
     assert.equal(second.messages[0].text, '消息5');
     assert.equal(second.messages[39].text, '消息44');
     assert.equal(second.title, `会话 ${secondId.slice(8, 16)}`);

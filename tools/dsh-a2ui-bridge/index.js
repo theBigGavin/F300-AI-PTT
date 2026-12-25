@@ -2637,6 +2637,8 @@ export async function apply(ctx, rawConfig) {
       title: title || `会话 ${shortSessionId(sessionId)}`,
       messages,
       truncated,
+      total: all.length,
+      returned: messages.length,
     }, { 'Cache-Control': 'no-store' });
   }
 

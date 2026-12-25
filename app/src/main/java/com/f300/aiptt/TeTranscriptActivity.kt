@@ -1,0 +1,222 @@
+package com.f300.aiptt
+
+import android.app.Activity
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * R165: read-only on-device view of the bound desktop session's sanitized host transcript.
+ * The bridge returns only the latest 40 user/assistant text messages (each bounded to 4000
+ * chars); no system prompt, reasoning, tool args/results, edit or delete operations exist here.
+ * ShengTan-native page, no IME/system controls/TTS, text is never logged or persisted to disk.
+ */
+class TeTranscriptActivity : Activity() {
+    private lateinit var ui: TeUiKit
+    private lateinit var palette: TePalette
+    private lateinit var content: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var refreshButton: TextView
+    private val handler = Handler(Looper.getMainLooper())
+    private val client = OpenAiClient()
+    private var loading = false
+    private var ticket = 0
+    private var transcript: HostTranscript? = null
+    private var errorText = ""
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        palette = TePalettes.of(this)
+        ui = TeUiKit(this, palette)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(palette.pageTop, palette.pageBottom))
+        }
+        root.addView(topBar())
+        scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(28))
+        }
+        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        render()
+        load()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::content.isInitialized && transcript == null && !loading) load()
+    }
+
+    private fun topBar(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(8))
+        addView(TePixelIconView(this@TeTranscriptActivity).apply {
+            setIcon("back", palette.onCard)
+            background = ui.pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke)
+            setPadding(ui.dp(11), ui.dp(11), ui.dp(11), ui.dp(11))
+            contentDescription = "返回设置"
+            setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)))
+        addView(ui.txt("会话记录", 25f, palette.onPage, true).apply { setPadding(ui.dp(12), 0, 0, 0) })
+        addView(View(this@TeTranscriptActivity), LinearLayout.LayoutParams(0, 1, 1f))
+        refreshButton = ui.txt("刷新", 13f, palette.onCard, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(46)
+            setPadding(ui.dp(14), 0, ui.dp(14), 0)
+            background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "刷新主机会话记录"
+            setOnClickListener { if (!loading) load() }
+        }
+        addView(refreshButton)
+    }
+
+    private fun render() {
+        content.removeAllViews()
+        refreshButton.alpha = if (loading) 0.45f else 1f
+        refreshButton.isEnabled = !loading
+        if (loading) {
+            content.addView(ui.mono("声谈 // DSH HISTORY", 10, palette.orangeInk, true).apply { setPadding(ui.dp(2), ui.dp(14), 0, ui.dp(8)) })
+            content.addView(ui.txt("正在读取主机会话记录…", 17f, palette.onPage, true))
+            content.addView(ui.txt("只读取主机会话中最近的用户与助手文字消息；不会读取或显示系统提示、思考过程、工具参数与结果。", 13f, palette.onPageSoft).apply {
+                setPadding(0, ui.dp(10), 0, 0)
+                setLineSpacing(ui.dp(3).toFloat(), 1.16f)
+            })
+            return
+        }
+        val state = transcript
+        if (state == null || !state.ok) {
+            content.addView(ui.mono("声谈 // DSH HISTORY", 10, palette.orangeInk, true).apply { setPadding(ui.dp(2), ui.dp(14), 0, ui.dp(8)) })
+            content.addView(ui.txt("无法读取主机会话记录", 18f, palette.onPage, true))
+            content.addView(ui.txt(errorText.ifBlank { "请稍后刷新重试。" }, 13f, palette.danger, true).apply {
+                setPadding(0, ui.dp(10), 0, ui.dp(12))
+                setLineSpacing(ui.dp(3).toFloat(), 1.16f)
+            })
+            content.addView(ui.txt("重试", 14f, palette.inkOnSignal, true).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = ui.dp(48)
+                setPadding(ui.dp(28), 0, ui.dp(28), 0)
+                background = ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "重试读取主机会话记录"
+                setOnClickListener { if (!loading) load() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)))
+            return
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.rounded(palette.card, 14, palette.cardStroke)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            addView(ui.mono("声谈 // 只读会话记录", 10, palette.orangeInk, true))
+            addView(ui.txt(state.title, 17f, palette.onCard, true).apply {
+                setPadding(0, ui.dp(5), 0, 0)
+                setLineSpacing(ui.dp(2).toFloat(), 1.12f)
+            })
+            addView(ui.txt(HostTranscriptFormat.summary(state), 12f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(5), 0, 0) })
+            addView(ui.txt("仅本机只读展示文字消息 · 不含思考/工具内容 · 不支持编辑或删除", 11.5f, palette.muted, true).apply {
+                setPadding(0, ui.dp(5), 0, 0)
+                setLineSpacing(ui.dp(2).toFloat(), 1.1f)
+            })
+        }
+        content.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        if (state.messages.isEmpty()) {
+            content.addView(ui.txt("当前会话说还没有可显示的用户或助手文字消息。", 13f, palette.onPageSoft).apply {
+                setPadding(ui.dp(2), ui.dp(18), ui.dp(2), 0)
+            })
+            return
+        }
+        state.messages.forEach { message -> content.addView(messageCard(message)) }
+        if (state.truncated || state.total > state.returned) {
+            content.addView(ui.txt("仅显示最近 ${state.returned} 条消息；更早的 ${(state.total - state.returned).coerceAtLeast(0)} 条未加载。", 12f, palette.muted, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(ui.dp(4), ui.dp(14), ui.dp(4), 0)
+                setLineSpacing(ui.dp(2).toFloat(), 1.12f)
+            })
+        }
+        scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun messageCard(message: HostTranscriptMessage): View {
+        val isUser = message.role == "user"
+        val accent = if (isUser) palette.orangeInk else palette.tealInk
+        val stamp = HostTranscriptFormat.timestamp(message.time)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = if (isUser) ui.rounded(palette.inset, 14, palette.insetStroke) else ui.rounded(palette.card, 14, palette.cardStroke)
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(12))
+            val meta = LinearLayout(this@TeTranscriptActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ui.mono(HostTranscriptFormat.roleLabel(message.role), 10, accent, true).apply {
+                    letterSpacing = 0.04f
+                    contentDescription = if (isUser) "用户消息" else "DSH 回复"
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (stamp.isNotBlank()) addView(ui.txt(stamp, 11f, palette.muted, true))
+            }
+            addView(meta)
+            addView(ui.txt(message.text, 14f, palette.onCard).apply {
+                setPadding(0, ui.dp(7), 0, 0)
+                setLineSpacing(ui.dp(3).toFloat(), 1.16f)
+            })
+        }.also {
+            (it.layoutParams ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)).also { params ->
+                (params as LinearLayout.LayoutParams).topMargin = ui.dp(8)
+                it.layoutParams = params
+            }
+        }
+    }
+
+    private fun load() {
+        if (loading) return
+        val myTicket = ++ticket
+        val agent = TeAgentRuntime.shared(applicationContext).current()
+        val sessionId = agent?.let { AgentSessionStore(applicationContext).sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (agent == null || cfg == null || sessionId.isBlank()) {
+            transcript = null
+            errorText = "尚未建立 DSH 会话。请先在声谈主界面进行一次语音对话，再回来查看主机会话记录。"
+            loading = false
+            render()
+            return
+        }
+        loading = true
+        errorText = ""
+        render()
+        Thread {
+            val result = client.fetchHostTranscript(cfg, sessionId)
+            handler.post {
+                if (isDestroyed || myTicket != ticket) return@post
+                loading = false
+                if (result.ok) {
+                    transcript = result
+                    errorText = ""
+                } else {
+                    transcript = null
+                    errorText = result.errorMessage.ifBlank { "请稍后刷新重试。" }
+                }
+                render()
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        ticket++
+        super.onDestroy()
+    }
+}

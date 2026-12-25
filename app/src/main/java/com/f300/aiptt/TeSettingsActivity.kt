@@ -409,6 +409,10 @@ class TeSettingsActivity : Activity() {
             permissionSub = permission.second
             permissionButton = permission.third
             rows.addView(permission.first)
+            val transcript = deviceRow("edit", "主机会话记录", "只读查看当前会话最近消息 · 不支持编辑或删除", "查看") {
+                startActivity(Intent(this@TeSettingsActivity, TeTranscriptActivity::class.java))
+            }
+            rows.addView(transcript.first)
             addView(rows)
         }
 
