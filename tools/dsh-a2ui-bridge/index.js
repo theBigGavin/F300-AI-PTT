@@ -1766,6 +1766,138 @@ export async function apply(ctx, rawConfig) {
   }
 
   // -------------------------------------------------------------------------
+  // R163: model choice owned by one exact live Agent Session (`agent.model`).
+  // Independent of agentDefaultModel: switching here records model/selection
+  // for that Session's next step and never edits the deployment default.
+  // -------------------------------------------------------------------------
+
+  function sessionModelApi(agent) {
+    const api = agent && agent.model;
+    return api && typeof api.current === 'function' && typeof api.select === 'function' ? api : undefined;
+  }
+
+  function sessionModelError(res, status, code, message, extra = {}) {
+    sendJson(res, status, { status: 'error', error: { code, message }, ...extra }, { 'Cache-Control': 'no-store' });
+  }
+
+  async function handleSessionModelRequest(req, res, url) {
+    requireBearer(req);
+    if (req.method === 'GET') {
+      const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '');
+      if (sessionId === '') { sessionModelError(res, 400, 'invalid_session', '缺少有效的 sessionId。'); return; }
+      const agent = liveAgentFor(sessionId);
+      if (!agent) {
+        sendJson(res, 200, { status: 'ok', live: false, selection: null, message: '当前会话未在主机上实时运行，暂时无法读取或切换会话模型。' }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+      const api = sessionModelApi(agent);
+      if (!api) { sessionModelError(res, 503, 'session_model_unavailable', '当前 DSH 未提供实时会话级模型选择能力。'); return; }
+      let current;
+      try {
+        current = normalizeModelSelection(api.current());
+      } catch (error) {
+        logWarn(`session model read failed code=${safeErrorCode(error)}`);
+        sessionModelError(res, 503, 'session_model_unavailable', '无法读取当前实时会话的模型选择。');
+        return;
+      }
+      sendJson(res, 200, {
+        status: 'ok', live: true, selection: current,
+        message: current ? '已读取当前实时会话的模型选择。' : '当前会话尚未记录模型选择。',
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET or POST for /shengtan/session-model.' } }, { Allow: 'GET, POST' });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req, config.maxBodyBytes);
+    } catch (error) {
+      if (error instanceof BridgeError && error.status === 413) req.resume();
+      throw error;
+    }
+    try {
+      const sessionId = normalizeSessionId(isRecord(body) ? body.sessionId : '');
+      if (sessionId === '') { sessionModelError(res, 400, 'invalid_session', '缺少有效的 sessionId。'); return; }
+      const agent = liveAgentFor(sessionId);
+      if (!agent) {
+        sessionModelError(res, 409, 'agent_not_live', '当前会话未在主机上实时运行，无法切换会话模型。请在声谈主界面先进行一次语音对话建立实时会话后再试。');
+        return;
+      }
+      const api = sessionModelApi(agent);
+      if (!api) { sessionModelError(res, 503, 'session_model_unavailable', '当前 DSH 未提供实时会话级模型选择能力。'); return; }
+      if (typeof body.provider !== 'string' || typeof body.model !== 'string') {
+        sessionModelError(res, 400, 'invalid_model', '请选择有效的模型提供方和模型。');
+        return;
+      }
+      const provider = boundedText(body.provider);
+      const modelId = boundedText(body.model);
+      if (provider === '' || modelId === '' || provider.length > 160 || modelId.length > 160) {
+        sessionModelError(res, 400, 'invalid_model', '请选择有效的模型提供方和模型。');
+        return;
+      }
+      let requestedEffort = '';
+      if (body.reasoningEffort !== undefined && body.reasoningEffort !== null) {
+        if (typeof body.reasoningEffort !== 'string') { sessionModelError(res, 400, 'invalid_reasoning_effort', '推理强度必须是字符串。'); return; }
+        requestedEffort = body.reasoningEffort.trim();
+        if (requestedEffort.length > 80) { sessionModelError(res, 400, 'invalid_reasoning_effort', '推理强度参数过长。'); return; }
+      }
+      const catalog = await readModelCatalog();
+      const group = catalog.groups.find((item) => item.id === provider);
+      const model = group?.models.find((item) => item.id === modelId);
+      if (!group || !model) { sessionModelError(res, 409, 'model_not_available', '所选模型当前不可用，请重新打开模型列表后选择。'); return; }
+      const efforts = model.reasoning?.efforts ?? [];
+      let effort = '';
+      if (efforts.length > 0) {
+        if (requestedEffort !== '') {
+          if (!efforts.some((item) => item.id === requestedEffort)) { sessionModelError(res, 400, 'invalid_reasoning_effort', '所选模型的推理强度无效，请重新选择。'); return; }
+          effort = requestedEffort;
+        } else if (typeof model.reasoning?.defaultEffort === 'string') {
+          effort = model.reasoning.defaultEffort;
+        }
+      } else if (requestedEffort !== '') {
+        sessionModelError(res, 400, 'reasoning_not_supported', '所选模型不支持推理强度设置。');
+        return;
+      }
+      const next = { provider, model: modelId, ...(effort === '' ? {} : { reasoningEffort: effort }) };
+      let before;
+      try {
+        before = normalizeModelSelection(api.current());
+      } catch {
+        before = null;
+      }
+      const same = before !== null && before.provider === next.provider && before.model === next.model
+        && (before.reasoningEffort ?? '') === (next.reasoningEffort ?? '');
+      let failure = null;
+      if (!same) {
+        try { await api.select(next); } catch (error) { failure = error; }
+      }
+      let actual = null;
+      try { actual = normalizeModelSelection(api.current()); } catch { actual = null; }
+      const effortLabel = effort === '' ? '' : `（推理强度 ${efforts.find((item) => item.id === effort)?.name || effort}）`;
+      const label = `${group.name} / ${model.name}${effortLabel}`;
+      if (failure === null && actual !== null && actual.provider === provider && actual.model === modelId
+        && (actual.reasoningEffort ?? '') === effort) {
+        sendJson(res, 200, {
+          status: 'ok', live: true, selection: actual, previous: before, changed: !same,
+          message: same
+            ? `当前实时会话已在使用 ${label}，未重复写入。`
+            : `当前实时会话模型已切换为 ${label}。仅影响该会话后续步骤，全局默认模型未改变。`,
+        }, { 'Cache-Control': 'no-store' });
+        if (!same) logInfo(`session model switched session=${sessionId} provider=${provider} model=${modelId} effort=${effort || 'default'}`);
+        return;
+      }
+      logWarn(`session model switch failed session=${sessionId} code=${failure === null ? 'unconfirmed' : safeErrorCode(failure)}`);
+      sessionModelError(res, failure === null ? 503 : 500, failure === null ? 'session_model_unconfirmed' : 'session_model_switch_failed',
+        '切换实时会话模型失败，请刷新会话模型状态后重试。', { selection: actual, previous: before });
+    } catch (error) {
+      if (error instanceof BridgeError) sessionModelError(res, error.status, error.code, error.message);
+      else { logWarn(`session model endpoint failed code=${safeErrorCode(error)}`); sessionModelError(res, 500, 'session_model_internal_error', '会话模型操作未能完成，请稍后重试。'); }
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // R158: DSH Agent Teams switch for the live root session.
   // Uses the documented agentTeams.isEnabled()/setEnabled(agent, enabled) API.
   // The selection is a `team/mode` event in the Session log; no task, child
@@ -3366,6 +3498,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/model') {
         await handleModelRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/session-model') {
+        await handleSessionModelRequest(req, res, requestUrl);
         return;
       }
       if (pathname === '/v1/chat/completions') {

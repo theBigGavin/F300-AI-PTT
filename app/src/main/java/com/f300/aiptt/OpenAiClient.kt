@@ -253,6 +253,68 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /** R163: read the model choice owned by the exact live DSH session (`agent.model.current()`). */
+    internal fun fetchSessionModel(config: AppConfig, sessionId: String): DshSessionModelResponse {
+        if (config.testMode) {
+            return DshSessionModelResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取会话模型。")
+        }
+        if (sessionId.isBlank()) {
+            return DshSessionModelResponse(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/session-model?sessionId=" + java.net.URLEncoder.encode(sessionId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) DshSessionModelJson.parse(body)
+                else DshSessionModelJson.errorResponse(body, "http_${response.code}", "无法读取当前会话模型（HTTP ${response.code}）。")
+            }
+        } catch (_: Throwable) {
+            DshSessionModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
+        }
+    }
+
+    /**
+     * R163: record a model choice for one live session only. The bridge validates the live catalog
+     * and reads `agent.model.current()` back; global `agentDefaultModel` is never changed.
+     */
+    internal fun switchSessionModel(
+        config: AppConfig,
+        sessionId: String,
+        provider: String,
+        model: String,
+        reasoningEffort: String = "",
+    ): DshSessionModelResponse {
+        if (config.testMode) {
+            return DshSessionModelResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法切换会话模型。")
+        }
+        if (sessionId.isBlank()) {
+            return DshSessionModelResponse(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        if (provider.isBlank() || model.isBlank()) {
+            return DshSessionModelResponse(ok = false, errorCode = "invalid_model", errorMessage = "请选择有效的模型。")
+        }
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim()).put("provider", provider.trim()).put("model", model.trim())
+            if (reasoningEffort.isNotBlank()) payload.put("reasoningEffort", reasoningEffort.trim())
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/session-model")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) DshSessionModelJson.parse(body)
+                else DshSessionModelJson.errorResponse(body, "http_${response.code}", "切换当前会话模型失败（HTTP ${response.code}）。")
+            }
+        } catch (_: Throwable) {
+            DshSessionModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，会话模型切换结果未确认；请稍后刷新。")
+        }
+    }
+
     /** R158: read DSH's team collaboration switch for the live bound session (GET /shengtan/team). */
     internal fun fetchTeamState(config: AppConfig, sessionId: String): DshTeamResponse {
         if (config.testMode) {

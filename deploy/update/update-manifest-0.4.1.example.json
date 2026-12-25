@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "d5933961d49e673b55304c23e1028fc659aeda957d06cf79ccbdf0a4a71a6bb5",
-  "size": 297399531,
+  "sha256": "fd62fd46246ccdcf0e9ff40ced1ab06b5d8fa4c5f641ec36b7cf3ebf51272ab1",
+  "size": 297415915,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R162）：存储管理的主机图片附件支持声谈自绘屏内预览（点按图片信息；未保存对象只下载到内存预览不自动落盘，已保存对象直接预览本机副本），有界解码等比适配屏幕，关闭/BACK 退出；附件保存、SHA-256 校验与本机清理同 R161。其他同 R161。",
-  "signature": "x2QV3CzUnejsfb1VOQ5QQbeIimBj1s6QQwdCRgjhoO5eUqmkDYYnDwnLKUknWtjgPZDUtLZGe6jcyQCFJQYj6BUBPYQRzhwdgz26oLg2CHGviLiWOUPgEfkbx6cFV3EruxeA3g5/qxTXsWeK7qqzZCzZsNlmSuw7Q19uBuyoCq40p6Q9fIzwBAEfuF4bkYeFqaUgGskwD4xEAFPRLViKeiqRaHmIZN43NDUX7ZASkYY8yqZNjKHlAV1YPQbVM8zlSgkFXFr0R2Pi+gCvEOc/6/VVDT+5xxSSYgLncFGXrYuvM0eaLyC5sb/AAlizlYbu8bz6Wusdzf3y2VXWPoq3yg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R163）：DSH 助手新增「当前会话模型」行/声谈自绘菜单，与全局默认模型选择分开；经 DSH agent.model.select/current 只影响当前实时会话后续步骤并读回确认，桥接校验实时模型目录/推理强度，不改全局默认。实测 F300 会话从 eyuai 切到 tokvault.stream，全局仍 eyuai，再恢复会话 eyuai。其余同 R162。占位主机仅用于签名格式验证。",
+  "signature": "b8F1ncpm/9ovq7m+IOcoqI6yFmCfOLl1w4fe2TiHCgV+VxOrvVVEDveiz68gQ1bOvUjHIXOG38QGY3qhRn4lYBTIo8no+CZkUhIscVj9oDu90VKW1qmC+KnQhwcWhcGqMw/ZB1Nq+x977Pp5HcAUudIS6btdiS1jYT+f1bDGMCiHmIKTI0AspZ/Bxha2e/4tWD6PXpSEhzPoZfANOK06NfHChJCAd1uv9AvsFAmb+oFXvEB73pZ0iHcvWxwfsksvmbx0TM81AfPtK2BriYWgzuRahUFFnBSsdQCUOUAajuZG1XVtRoKBjLdXzKgUmkcGCUT+aPNvr5UAqe1j/QMCpQ=="
 }

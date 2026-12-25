@@ -54,6 +54,13 @@
 - **验证/产物**：桥接未改38/38；全量 JVM fresh 69 suites/334 tests；gate 43/43；Gradle 3m42s；最终 kiosk `d5933961…`（297,399,531B，设备已装）。
 - **边界**：只做屏内等比预览；无缩放/平移/旋转/分享/外部打开/保存相册/文本或PDF预览；GIF 按静态首帧解码，真机仅实测 PNG。仍无会话气泡附件卡/通用文件引用。
 
+## R163 已落地：DSH 按实时会话选择模型（2026-12-26，goal round 6）
+
+- **与全局解耦**：R157 全局默认继续服务之后新建的回合；R163 新增 `GET/POST /shengtan/session-model`，使用 DSH 官方 `agent.model.current()/select()` 仅作用于一个精确实时 Agent/Session。POST 校验实时目录与推理档位；完整选择相同直接 `changed:false` 无写入；否则 `select` 后独立读回，只有精确等于目标才成功；`select` 抛错→500 `session_model_switch_failed`，读回不符→503 `session_model_unconfirmed`，两者带实际状态且日志仅安全码。不调用全局 `saveSelection`、不改配置、不直接改日志。`bridge-unit` 新增1项→**39/39**。
+- **F300**：`DshSessionModelControl.kt` + 3项测试，`OpenAiClient.fetchSessionModel/switchSessionModel`；全量 JVM **70 suites / 337 tests**。设置→DSH助手在全局「模型选择」下新增「当前会话模型」行；点按打开声谈自绘 TeMenu，标题显示会话当前模型、副标题显示全局默认，选项分别标「当前会话」「全局默认」；多档推理模型进入仅会话的强度子菜单；读中/切中/离线/重试/错误实际状态/onDestroy票据完整，无输入法/系统控件/TTS。
+- **真实 F300 往返**：初始会话与全局均 eyuai。点选 tokvault.stream 后会话行=「当前会话：tokvault.stream / DeepSeek-V4.1-Flash-1214 · 仅影响该会话后续步骤」，全局行仍 eyuai；桥接 session=tokvault，global=eyuai；重开菜单 tokvault 仅标「当前会话」、eyuai 仅标「全局默认」。选回 eyuai 后会话行/桥接 session 恢复 eyuai，TeToast 明确「全局默认模型未改变」，桥接 global 仍 eyuai。权限仍完全访问高风险（未动）、团队开启、健康200、pid稳定无新崩溃；最终 MainActivity t175/LOCKED/100%。
+- **边界/产物**：仅绑定实时桌面会话；离线持久化会话不可用，F300 自建纯语音会话仍按全局默认创建回合（非长期 live 句柄）。真实模型无推理档位，强度子菜单及错误状态只由 JVM/mock 单测覆盖；没有强制旧桌面会话发起新的推理请求，下一步生效依据官方语义+读回。两次官方 `select` 在旧 live 会话追加 `model/selection` 记录，原始有效选择已恢复。桥接39/39、JVM70/337、gate43/43、Gradle 2m14s；最终 kiosk `fd62fd46…`（297,415,915 B，设备已装 base SHA 一致）。
+
 ## 下一批：DSH 完整体验设计（语音优先）
 
 ### 1. 消息排队 / 编辑 / 删除 / 立即插话
@@ -105,3 +112,4 @@
 - R160 权限预设只对实时会话生效，且只控制 DSH 的 sandbox/approval 预设；未实现工具审批请求的 F300 交互卡片。切换会立即影响该会话后续工具权限，真实危险预设切回使用危险色确认；本轮验证后已恢复原始预设。
 - R161 附件闭环仅覆盖 DSH `attachments/v1/objects` 原始图片对象（真实库 95 PNG/1 JPEG/1 WebP）；会话消息里的附件卡/原始名称、通用文件引用、缩略图/全屏预览、分享/外部打开与 TTS 附件播报仍未实现。保存副本仅存应用私有目录，清理只清该副本，不删除主机附件。
 - R162 已补屏内预览（主机对象仅内存预览不保存、本机副本直接预览），但仅等比适配；无手势缩放/平移/旋转、分享/外部打开、保存相册或通用文本/PDF预览；PNG在真机实测，其余格式未逐一真机预览。
+- R163 按会话模型只对绑定且实时运行的桌面会话可用；F300 自建纯语音会话不是持久 live handle，仍走全局默认创建回合。没有聊天内模型切换按钮或语音切换指令；真实主机模型没有推理档位可测，子菜单/失败恢复为单测覆盖；未强制旧会话下一步推理验证。

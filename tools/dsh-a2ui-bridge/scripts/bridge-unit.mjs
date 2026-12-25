@@ -2008,6 +2008,124 @@ await test('permission endpoints report missing DSH service explicitly and rejec
   return { missingService503: true, method405: true };
 });
 
+await test('session model API reads/selects the Agent-owned model choice with catalog validation and never edits global default', async () => {
+  const token = 's'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000999';
+  const otherId = 'session-00000000-0000-0000-0000-000000000aaa';
+  const session = { id: agentId };
+  let current = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' };
+  let behavior = 'ok';
+  const calls = [];
+  const modelApi = {
+    current() { return current === null ? undefined : { ...current }; },
+    select(next) {
+      calls.push({ ...next });
+      if (behavior === 'throw') { const error = new Error('session append failed secret detail'); error.code = 'EGG'; throw error; }
+      if (behavior === 'wrong') { current = { provider: 'other', model: 'ghost' }; return; }
+      current = { ...next };
+    },
+  };
+  const liveAgent = { id: agentId, session, model: modelApi };
+  const catalog = {
+    groups: [
+      { id: 'mock-provider', name: 'Mock Provider', models: [{ id: 'mock-model', name: 'Mock Prime', reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], defaultEffort: 'high' } }] },
+      { id: 'other', name: 'Other Labs', models: [
+        { id: 'think', name: 'Think Max', reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'max', name: '最高' }], defaultEffort: 'max' } },
+        { id: 'vision', name: 'Vision' },
+      ] },
+    ],
+    failures: [],
+  };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-session-model.json') },
+    selection: { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' },
+    liveAgents: new Map([[agentId, liveAgent], ['session-00000000-0000-0000-0000-000000000bbb', { id: 'session-00000000-0000-0000-0000-000000000bbb', session: { id: 'b' } }]]),
+    modelController: { async catalog() { return catalog; } },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  const getSession = (id) => fetch(`${bridge.url}/shengtan/session-model?sessionId=${encodeURIComponent(id)}`, { headers: auth });
+  const selectSession = (body, headers = auth) => fetch(`${bridge.url}/shengtan/session-model`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/session-model?sessionId=${agentId}`)).status, 401);
+    assert.equal((await selectSession({ sessionId: agentId, provider: 'other', model: 'vision' }, {})).status, 401);
+    assert.equal((await getSession('')).status, 400);
+    const offline = await getSession(otherId);
+    assert.equal(offline.status, 200);
+    const offlineBody = await offline.json();
+    assert.equal(offlineBody.live, false);
+    assert.equal(offlineBody.selection, null);
+    const unsupported = await getSession('session-00000000-0000-0000-0000-000000000bbb');
+    assert.equal(unsupported.status, 503);
+    assert.equal((await unsupported.json()).error.code, 'session_model_unavailable');
+    const live = await getSession(agentId);
+    assert.equal(live.status, 200);
+    const liveBody = await live.json();
+    assert.equal(liveBody.live, true);
+    assert.deepEqual(liveBody.selection, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.equal(calls.length, 0);
+
+    for (const [payload, status, code] of [
+      [{ sessionId: agentId, provider: 'other' }, 400, 'invalid_model'],
+      [{ sessionId: agentId, provider: 'other', model: 'ghost' }, 409, 'model_not_available'],
+      [{ sessionId: agentId, provider: 'other', model: 'think', reasoningEffort: 'ultra' }, 400, 'invalid_reasoning_effort'],
+      [{ sessionId: agentId, provider: 'other', model: 'vision', reasoningEffort: 'high' }, 400, 'reasoning_not_supported'],
+    ]) {
+      const response = await selectSession(payload);
+      assert.equal(response.status, status);
+      assert.equal((await response.json()).error.code, code);
+    }
+    assert.equal(calls.length, 0);
+
+    const same = await selectSession({ sessionId: agentId, provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.equal(same.status, 200);
+    const sameBody = await same.json();
+    assert.equal(sameBody.changed, false);
+    assert.match(sameBody.message, /未重复写入/);
+    assert.equal(calls.length, 0);
+
+    const switched = await selectSession({ sessionId: agentId, provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.equal(switched.status, 200);
+    const switchedBody = await switched.json();
+    assert.equal(switchedBody.changed, true);
+    assert.deepEqual(switchedBody.previous, { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' });
+    assert.deepEqual(switchedBody.selection, { provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.match(switchedBody.message, /当前实时会话模型已切换为 Other Labs \/ Think Max/);
+    assert.match(switchedBody.message, /全局默认模型未改变/);
+    assert.deepEqual(calls, [{ provider: 'other', model: 'think', reasoningEffort: 'max' }]);
+    assert.equal(bridge.state.savedSelections.length, 0, 'session switch must not call agentDefaultModel.saveSelection');
+
+    const repeat = await selectSession({ sessionId: agentId, provider: 'other', model: 'think', reasoningEffort: 'max' });
+    assert.equal(repeat.status, 200);
+    assert.equal((await repeat.json()).changed, false);
+    assert.equal(calls.length, 1);
+    const plain = await selectSession({ sessionId: agentId, provider: 'other', model: 'vision' });
+    assert.equal(plain.status, 200);
+    assert.deepEqual((await plain.json()).selection, { provider: 'other', model: 'vision' });
+    assert.deepEqual(calls[1], { provider: 'other', model: 'vision' });
+    assert.deepEqual((await (await getSession(agentId)).json()).selection, { provider: 'other', model: 'vision' });
+
+    const beforeFailure = { ...current };
+    behavior = 'throw';
+    const failed = await selectSession({ sessionId: agentId, provider: 'other', model: 'think' });
+    assert.equal(failed.status, 500);
+    const failedBody = await failed.json();
+    assert.equal(failedBody.error.code, 'session_model_switch_failed');
+    assert.deepEqual(failedBody.selection, beforeFailure);
+    assert.ok(!JSON.stringify(failedBody).includes('secret'));
+    behavior = 'wrong';
+    const wrong = await selectSession({ sessionId: agentId, provider: 'other', model: 'think' });
+    assert.equal(wrong.status, 503);
+    const wrongBody = await wrong.json();
+    assert.equal(wrongBody.error.code, 'session_model_unconfirmed');
+    assert.deepEqual(wrongBody.selection, { provider: 'other', model: 'ghost' });
+  } finally {
+    await bridge.stop();
+  }
+  return { readCurrent: true, sameNoop: true, switchedOnlySession: true, globalUntouched: true, errorRedacted: true };
+});
+
 await test('attachment object inventory infers image metadata, sorts/paginates safely, and exact-id reads refuse traversal', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'shengtan-attachments-'));
   const objectsDir = path.join(root, 'objects');

@@ -55,6 +55,9 @@ class TeSettingsActivity : Activity() {
     /** R157: DSH model selection row (toast menu driven, no IME). */
     private lateinit var modelSub: TextView
     private lateinit var modelButton: TextView
+    /** R163: per-live-session DSH model choice, independent of the global default row above. */
+    private lateinit var sessionModelSub: TextView
+    private lateinit var sessionModelButton: TextView
     /** R158: DSH Agent Teams switch for the live bound session. */
     private lateinit var teamSub: TextView
     private lateinit var teamButton: TextView
@@ -74,6 +77,13 @@ class TeSettingsActivity : Activity() {
     private var modelBusy = false
     private var modelError = ""
     private var modelLoadTicket = 0
+    private var sessionModelSelection: DshModelSelection? = null
+    private var sessionModelLive = true
+    private var sessionModelKnown = false
+    private var sessionModelLoading = false
+    private var sessionModelBusy = false
+    private var sessionModelError = ""
+    private var sessionModelLoadTicket = 0
     private var teamState: Boolean? = null
     private var teamLive = true
     private var teamPersisted = true
@@ -200,6 +210,7 @@ class TeSettingsActivity : Activity() {
         renderKioskState()
         renderAgentSummary()
         if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
+        if (::sessionModelSub.isInitialized && !sessionModelLoading && !sessionModelBusy) loadSessionModel()
         if (::teamSub.isInitialized && !teamLoading && !teamBusy) loadTeamState()
         if (::contextSub.isInitialized) {
             if (contextBusy) {
@@ -382,6 +393,10 @@ class TeSettingsActivity : Activity() {
             modelSub = model.second
             modelButton = model.third
             rows.addView(model.first)
+            val sessionModel = deviceRow("sliders", "当前会话模型", "正在读取实时桌面会话的模型…", "读取中…") { onSessionModelMenu() }
+            sessionModelSub = sessionModel.second
+            sessionModelButton = sessionModel.third
+            rows.addView(sessionModel.first)
             val team = deviceRow("link", "智能团队协作", "正在读取实时会话的团队协作开关…", "读取中…") { onTeamToggle() }
             teamSub = team.second
             teamButton = team.third
@@ -679,6 +694,251 @@ class TeSettingsActivity : Activity() {
                     if (response.errorCode == "model_not_available" || response.errorCode == "model_save_unconfirmed") {
                         modelCatalog = null
                         loadModelCatalog()
+                    }
+                }
+            }
+        }
+    }
+
+    // R163: model choice owned by the exact live DSH session. This never calls the global
+    // agentDefaultModel save path; the global row above stays independent.
+    private fun setSessionModelButton(label: String, enabled: Boolean) {
+        if (!::sessionModelButton.isInitialized) return
+        sessionModelButton.text = label
+        sessionModelButton.isEnabled = enabled
+        sessionModelButton.alpha = if (enabled) 1f else 0.5f
+        sessionModelButton.setTextColor(palette.onCard)
+    }
+
+    private fun loadSessionModel() {
+        if (sessionModelLoading || sessionModelBusy) return
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            sessionModelSelection = null
+            sessionModelKnown = false
+            sessionModelLive = false
+            sessionModelError = ""
+            renderSessionModelState()
+            return
+        }
+        sessionModelLoading = true
+        sessionModelError = ""
+        val ticket = ++sessionModelLoadTicket
+        renderSessionModelState()
+        dshExecutor.execute {
+            val response = aiClient.fetchSessionModel(cfg, sid)
+            handler.post {
+                if (isDestroyed || ticket != sessionModelLoadTicket) return@post
+                sessionModelLoading = false
+                if (response.ok) {
+                    sessionModelKnown = true
+                    sessionModelLive = response.live
+                    sessionModelSelection = if (response.live) response.selection else null
+                    sessionModelError = ""
+                } else {
+                    sessionModelKnown = false
+                    sessionModelSelection = null
+                    sessionModelError = response.errorMessage.ifBlank { "无法读取当前会话模型。" }
+                }
+                renderSessionModelState()
+            }
+        }
+    }
+
+    private fun renderSessionModelState() {
+        if (!::sessionModelSub.isInitialized) return
+        when {
+            sessionModelLoading -> {
+                sessionModelSub.text = "正在读取实时桌面会话的模型…"
+                sessionModelSub.setTextColor(palette.muted)
+                sessionModelButton.contentDescription = "正在读取当前会话模型"
+                setSessionModelButton("读取中…", false)
+            }
+            sessionModelBusy -> {
+                sessionModelSub.text = "正在切换当前实时会话的模型…"
+                sessionModelSub.setTextColor(palette.muted)
+                sessionModelButton.contentDescription = "正在切换当前会话模型"
+                setSessionModelButton("切换中…", false)
+            }
+            !sessionModelKnown -> {
+                sessionModelSub.text = "读取失败：$sessionModelError"
+                sessionModelSub.setTextColor(palette.danger)
+                sessionModelButton.contentDescription = "重试读取当前会话模型"
+                setSessionModelButton("重试", true)
+            }
+            !sessionModelLive -> {
+                sessionModelSub.text = "当前会话未实时运行 · 先完成一次语音对话后再查看或切换"
+                sessionModelSub.setTextColor(palette.muted)
+                sessionModelButton.contentDescription = "当前会话模型不可用，会话未实时运行"
+                setSessionModelButton("不可用", false)
+            }
+            sessionModelSelection == null -> {
+                sessionModelSub.text = "尚未记录会话模型 · 点按选择（不改全局默认）"
+                sessionModelSub.setTextColor(palette.muted)
+                sessionModelButton.contentDescription = "选择当前实时会话模型"
+                setSessionModelButton("选择", true)
+            }
+            else -> {
+                val label = sessionModelSelection!!.sessionLabel(modelCatalog)
+                sessionModelSub.text = "当前会话：$label · 仅影响该会话后续步骤"
+                sessionModelSub.setTextColor(palette.muted)
+                sessionModelButton.contentDescription = "当前会话模型为 $label，点按打开指令菜单"
+                setSessionModelButton("切换", true)
+            }
+        }
+    }
+
+    private fun onSessionModelMenu() {
+        if (sessionModelBusy) {
+            TeToast.show(this, "正在切换当前会话模型，请稍候…")
+            return
+        }
+        if (sessionModelLoading) {
+            TeToast.show(this, "正在读取当前会话模型，请稍候…")
+            return
+        }
+        if (!sessionModelKnown) {
+            TeToast.show(this, "正在重新读取当前会话模型…")
+            loadSessionModel()
+            return
+        }
+        if (!sessionModelLive) {
+            TeToast.show(this, "当前会话未在主机实时运行，先完成一次语音对话后再切换会话模型。", 3600L)
+            loadSessionModel()
+            return
+        }
+        val catalog = modelCatalog
+        if (catalog == null) {
+            TeToast.show(this, "正在读取模型目录，请稍候再试…")
+            if (!modelLoading && !modelBusy) loadModelCatalog()
+            return
+        }
+        val selected = sessionModelSelection
+        val menu = TeMenu(
+            this,
+            "会话模型 · ${selected?.sessionLabel(catalog) ?: "尚未记录"}",
+            "仅当前实时会话 · 全局默认 ${catalog.describe(catalog.selection)}",
+        )
+        if (selected == null) {
+            menu.option("尚未记录会话模型", "选择后会为当前实时会话写入一个模型选择", primary = false) { menu.dismiss() }
+        }
+        for (choice in catalog.choices) {
+            val current = selected?.matches(choice) == true
+            val hint = buildString {
+                append(choice.providerName)
+                if (current) append(" · 当前会话")
+                if (catalog.isCurrent(choice)) append(" · 全局默认")
+            }
+            menu.option(choice.label, hint, primary = current) {
+                menu.dismiss()
+                onSessionModelChoice(catalog, choice)
+            }
+        }
+        menu.option("刷新状态", "重新读取当前实时会话与全局默认") {
+            menu.dismiss()
+            loadSessionModel()
+            if (!modelLoading && !modelBusy) loadModelCatalog()
+        }
+        menu.option("关闭", "") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun onSessionModelChoice(catalog: DshModelCatalog, choice: DshModelChoice) {
+        if (sessionModelBusy) {
+            TeToast.show(this, "正在切换当前会话模型，请稍候…")
+            return
+        }
+        val currentHere = sessionModelSelection?.matches(choice) == true
+        if (choice.supportsEffort && (choice.efforts.size > 1 || currentHere)) {
+            showSessionModelEffortMenu(choice)
+            return
+        }
+        val effort = if (choice.supportsEffort) choice.defaultEffort.ifBlank { choice.efforts.first().id } else ""
+        if (currentHere && sessionModelSelection?.reasoningEffort.orEmpty() == effort) {
+            TeToast.show(this, "当前实时会话已在使用：${choice.label}", 2400L)
+            return
+        }
+        performSessionModelSwitch(choice, effort)
+    }
+
+    private fun showSessionModelEffortMenu(choice: DshModelChoice) {
+        val selected = sessionModelSelection
+        val currentHere = selected?.matches(choice) == true
+        val menu = TeMenu(this, "会话推理强度 · ${choice.label}", "仅当前实时会话 · 不影响全局默认")
+        for (effort in choice.efforts) {
+            val active = currentHere && selected?.reasoningEffort == effort.id
+            val hints = mutableListOf<String>()
+            if (effort.id == choice.defaultEffort) hints.add("模型默认")
+            if (effort.description.isNotBlank()) hints.add(effort.description.take(30))
+            if (active) hints.add("当前会话")
+            menu.option(effort.label, hints.joinToString(" · ").ifBlank { effort.id }, primary = active) {
+                menu.dismiss()
+                if (active) TeToast.show(this, "当前实时会话已在使用：${choice.label} · 推理 ${effort.label}", 2400L)
+                else performSessionModelSwitch(choice, effort.id)
+            }
+        }
+        menu.option("返回会话模型列表", "") {
+            menu.dismiss()
+            onSessionModelMenu()
+        }
+        menu.show()
+    }
+
+    private fun performSessionModelSwitch(choice: DshModelChoice, effortId: String) {
+        if (sessionModelBusy || sessionModelLoading) {
+            TeToast.show(this, "正在处理会话模型，请稍候…")
+            return
+        }
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            TeToast.show(this, "当前会话尚未建立，请先进行一次语音对话。", 3400L)
+            return
+        }
+        val effort = if (choice.supportsEffort) choice.effort(effortId) else null
+        if (choice.supportsEffort && effort == null) {
+            TeToast.show(this, "所选推理强度无效，请重新选择。")
+            return
+        }
+        sessionModelBusy = true
+        renderSessionModelState()
+        TeToast.show(this, "正在切换当前会话模型：${choice.label}${effort?.let { "（${it.label}）" }.orEmpty()}…", 2400L)
+        dshExecutor.execute {
+            val response = aiClient.switchSessionModel(cfg, sid, choice.providerId, choice.id, effort?.id.orEmpty())
+            handler.post {
+                if (isDestroyed) return@post
+                sessionModelBusy = false
+                val actual = response.selection
+                if (response.ok && actual != null) {
+                    sessionModelKnown = true
+                    sessionModelLive = true
+                    sessionModelSelection = actual
+                    sessionModelError = ""
+                    renderSessionModelState()
+                    TeToast.show(this, response.message.ifBlank { "当前实时会话模型已切换。仅影响该会话后续步骤。" }, 4200L)
+                } else {
+                    sessionModelError = response.errorMessage.ifBlank { "请稍后重试。" }
+                    if (actual != null && response.live) {
+                        sessionModelKnown = true
+                        sessionModelLive = true
+                        sessionModelSelection = actual
+                        renderSessionModelState()
+                        TeToast.show(this, "切换会话模型失败：$sessionModelError", 5000L)
+                    } else if (actual != null) {
+                        // Error payloads do not always carry `live`; the bridge only includes
+                        // `selection` after it actually read a live session.
+                        sessionModelKnown = true
+                        sessionModelLive = true
+                        sessionModelSelection = actual
+                        renderSessionModelState()
+                        TeToast.show(this, "切换会话模型失败：$sessionModelError", 5000L)
+                    } else {
+                        renderSessionModelState()
+                        TeToast.show(this, "切换会话模型失败：$sessionModelError", 5000L)
+                        loadSessionModel()
                     }
                 }
             }
@@ -2020,6 +2280,7 @@ class TeSettingsActivity : Activity() {
         previewTtsClient.close()
         handler.removeCallbacksAndMessages(null)
         modelLoadTicket++
+        sessionModelLoadTicket++
         teamLoadTicket++
         contextLoadTicket++
         permissionLoadTicket++

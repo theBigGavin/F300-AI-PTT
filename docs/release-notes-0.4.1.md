@@ -221,3 +221,11 @@
 - **验证/产物**：桥接未改38/38；全量 JVM **69 suites/334 tests**（fresh；无新增纯JVM用例）；gate **43/43**；Gradle `BUILD SUCCESSFUL in 3m 42s`。kiosk `d5933961d49e673b55304c23e1028fc659aeda957d06cf79ccbdf0a4a71a6bb5`（297,399,531 B，installed04:30:20，base SHA一致）；release `5a851cc3…`（297,399,511 B）；standalone `be0108ad…`（297,399,511 B）；debug `86aa889c…`（447,909,937 B，克隆归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
 - **清单**：示例 canonical `91571f7e…`、演示 canonical `1ea66857…`；回环源200/APK SHA一致，F300检查更新最新38；临时私钥已删。边界：仅等比预览，无缩放/旋转/分享/外部打开；无消息气泡附件卡、通用文件引用；R162干净克隆/归一已完成（见下）；R149真PTT与真实压缩仍待现场确认。
 - **R162 干净克隆与归一**：HEAD `165a5ad`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 21s`、bridge **38/38**、gate **43/43**、compared=6、elapsed=288.7s；五项首次一致，仅 debug 主树增量 `07c02379…`（448,499,380 B）≠ 克隆 `86aa889c…`（447,909,937 B），`:app:packageDebug --rerun-tasks`（51s）+ `build_release.ps1` 归一为 `86aa889ccad132f060f043f2085cf0c0f5dd4b5381c7009889afd6b1f7f98c3e`（447,909,937 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round162-attachment-preview/r162-*`。
+
+## R163 DSH 按实时会话选择模型（2026-12-26，goal round 6）
+
+- **桥接**：`GET/POST /shengtan/session-model` 经官方 `agent.model.current()/select()` 只作用于精确实时会话，校验实时目录/强度，重复同选择 no-op，写后独立读回确认；不改全局默认/配置，不直接改会话日志；失败带实际状态且不泄内部错误。`bridge-unit` **39/39**。
+- **F300**：`DshSessionModelControl.kt`+3 项测试（共 **70 suites/337 tests**），OpenAiClient 会话模型读取/切换。DSH 助手新增独立「当前会话模型」行，点按自绘 TeMenu 标明当前会话/全局默认可同时存在；多档推理子菜单；状态/错误/离线处理完整，无输入法/系统控件/TTS。
+- **真机**：初始 F300 会话行 eyuai，全局 eyuai。选 tokvault.stream → 会话行与桥接 session 变 tokvault，全局行与桥接 global 仍 eyuai；菜单分别标 tokvault「当前会话」、eyuai「全局默认」。恢复 eyuai → 会话行/桥接 session 回 eyuai，TeToast 明示全局默认未改变；桥接 global 仍 eyuai。权限/团队/health稳定；两次官方select追加选择记录，原有效选择恢复；未强制旧会话新推理。
+- **产物**：Gradle `BUILD SUCCESSFUL in 2m 14s`，gate **43/43**。kiosk `fd62fd46…`（297,415,915 B，installed04:57:52，base SHA一致）；release `7582e4da…`（297,415,895 B）；standalone `e8f08c9f…`（297,415,895 B）；debug主树增量 `98be2271…`（448,507,559 B，待归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。示例 canonical `021e1c89…`、演示 `823d66e0…`；源200/APK SHA一致；F300检查最新38；临时私钥已删。
+- **边界**：仅绑定实时桌面会话；F300自建语音会话仍按全局默认创建回合。真实模型无推理档位，强度/错误路径为单测；无聊天内模型按钮。R163干净克隆/归一待收尾；R149真实PTT、真实压缩待现场确认；审批卡片/消息编辑删除等未做。
