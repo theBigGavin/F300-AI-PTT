@@ -286,3 +286,7 @@ Android 7 即使在锁定任务中仍可能通过边缘手势显示瞬时系统�
 
 - 全量 JVM `:app:testDebugUnitTest`：**64 suites / 316 tests / 0 failures / 0 errors / 0 skipped**（R153 代码）；bridge 25/25（R153 干净克隆）；更新源 200 / sha `db8b6a58…`；主机附件只读统计 97 对象 / 14,365,963 B、tmp 0；goal active/armed 152/256 rev34；F300 MainActivity t150、R153 kiosk。
 - 无产品代码改动；R149 队列/插话真实 PTT 运行态与剩余 DSH 功能（编辑/删除、模型、权限、团队、压缩、附件下载/卡片）仍待完成。证据 `round154-r153-regression*`。
+
+## R155 只读验证（2026-12-26，goal round 154/155/156）
+
+- R153 清单下 F300 检查更新：已是最新版本 v0.4.1（38），源 sha `db8b6a58…`；`demo_status.ps1` DEMO READY；goal active/armed 155/256 rev34；工作区干净。无产品代码改动；R149 队列/插话真实 PTT 与剩余 DSH 功能仍待完成。证据 `round155-readonly-verification.json`。
