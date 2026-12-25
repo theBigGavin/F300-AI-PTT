@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `36456f050f23d568387de0496ae3318651a8eaf985f577ec298e9dccae3cb037`（R133 新最终构建，297,284,675 B；旧 R131 `d663d050…`/R126 `1ec61b2f…` 等已被取代）
-- 设备当前安装：kiosk `36456f05…`，`lastUpdateTime=2026-12-25 10:08:25`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `638e2e5a2ef8704b3ed76dda64e3777154df103ac5215494cb1117e19fab53f2`（R134 新最终构建，297,284,675 B；旧 R133 `36456f05…`/R131 `d663d050…` 等已被取代）
+- 设备当前安装：kiosk `638e2e5a…`，`lastUpdateTime=2026-12-25 10:30:11`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -34,6 +34,7 @@
 | 审计锚点待发跨真实重启补发（R127） | 端点不可达时启动 → 待发 400 B + PERSISTED 任务（min 5s/backoff 10s）→ `adb reboot`（boot 225→226，Kiosk 自动恢复）→ 重启后端点仍不可达：onResume 新锚点 exportedAt 1798106888357 覆盖待发，JobScheduler 于 18:08:16/18:08:26 自动重试 refused → 18:08:42 服务器+reverse 就绪 → 18:08:47 `post ok`、18:08:49 服务器收到 400 B `exportedAt=1798106888357`（与待发/本地一致）→ 待发清除、任务取消；无需用户操作。清理后 boot 226、kiosk 未变、无待发/任务、审计/config 未动。边界：送达的是重启后新锚点；Kiosk 自动启动重排任务，未隔离“未被重排的持久任务独立触发” | `round127-reboot-outbox.json`、`round127-outbox/` |
 | 静默安装进行中状态/90 秒超时（R131） | 静默安装启动落盘私有标记（仅起始时间+目标版本），Settings 销毁/进程重启后再开可恢复等待并继续 90 s 墙钟超时；任何持久化结果优先并清 marker。JVM `UpdateInstallInFlightTest` 5 项（严格 >90 s 边界、倒计时钳制、文案、marker 内容）；总 59 suites/288 tests。真机故障注入（R131 kiosk `d663d050…`）：新 marker → `正在后台安装更新…` + `正在安装…` disabled；同一会话跨 90 s → `后台安装未完成 / 后台安装等待超时（90 秒）… / 再次尝试`、marker 清空；过期 marker 立即超时；PENDING 结果 → `需要确认安装` + 重查引导、清空；SUCCESS 结果 → 正常更新区、清空。**边界：故障注入非真实安装会话；真实 PENDING/90 s/断电仍未实触发** | `round131-silent-install-resume.json`、`round131-silent-install-resume/` |
 | 审计上报状态文件（R133） | 新增外部 `audit-anchor-report-status.json`（schema `f300-audit-report-status/1`：exportedAt/attemptedAt/ok/httpCode/errorClass/errorDetail/attempts/pinnedCa/pendingRetained/retryAttempt；无 token/PEM/URL/正文）；`postDetailed` 返回详细结果，MainActivity 成功/失败均写状态，Job 每次重试覆盖写；禁用上报时删除状态文件。JVM `AuditAnchorReportStatusTest` 6 + reporter 详细结果 1（总 60 suites/295 tests）。真机 R133 kiosk `36456f05…`：带 CA 的 TLS 成功 → `ok=true,httpCode=200,attempts=1,pinnedCa=true,pendingRetained=false,retryAttempt=0,exportedAt=1798164543911`；去 CA → `ok=false,errorClass=SSLHandshakeException,errorDetail=…Trust anchor…,attempts=2,pinnedCa=false,pendingRetained=true,retryAttempt=0,exportedAt=1798164573107`，后台重试后同文件 `retryAttempt=1`、待发 attempts=1、POST 数仍 2；恢复原配置重启后状态文件被删除、仅锚点+updates | `round133-audit-report-status.json`、`round133-report-status/` |
+| 更新清单 keyId/v2 签名（R134） | `keyId` 绑定 `f300-update-v2` 载荷 + 内置 keyring（当前仅 `release-2026`→现有发布公钥）；`sign_update_manifest.py --key-id`；未知 id 明确拒绝并提示升级，无 v1↔v2 降级；旧 v1 仍接受。JVM `StatusAndUpdateTest` 10 项（+2）；总 60 suites/297 tests。真机 R134 kiosk `638e2e5a…`（测试清单 `ac71f7d` 经 jsDelivr）：`0.4.2-https-keyid` → `发现新版本 v0.4.2-https-keyid`；`0.4.2-https-badkeyid`（release-2099）→ `暂时无法检查更新` + 「当前版本尚未支持的签名密钥（keyId=release-2099）；请先升级…」；旧 `0.4.2-https-public` v1 仍 `发现新版本 v0.4.2-https-public`。Runbook：`docs/release-key-rotation-runbook.md`。**边界：当前仍只有一把生产钥，未生成/登记下一把私钥，轮换未实际执行** | `round134-keyid-rotation.json`、`round134-keyid/`、`docs/release-key-rotation-runbook.md` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -262,6 +263,29 @@
 
 **边界**：状态文件与锚点同作用域（外存不可用则写静默跳过）；仅保留最近一次结果（无历史，后台重试覆盖同文件，以 `exportedAt` 关联锚点代次）；无 UI 显示、不上传管理端；错误文案随系统/提供方变化且截断；配置不可读（loadError）时旧状态可能残留；本轮为本机 TLS+测试 CA，真实 APK 安装/PENDING/90 秒/断电仍开放。
 
+## 4.13 R134：更新清单 keyId/v2 签名与发布密钥轮换就绪（产品/发布安全，2026-12-25）
+
+**目标**：在不生成/不登记未来生产私钥的前提下，补上「更新签名密钥轮换」的代码与流程能力（原 P1 仅单把内置钥、无轮换机制）。
+
+**机制**：
+- **v1 旧格式**（无 `keyId`）保持不变：`f300-update-v1` + 字段（+mirrors），用内置 `RELEASE_PUBLIC_KEY_PEM` 验签；旧清单（示例、R129 自检）继续可用。
+- **v2 新格式**：清单含 `"keyId"`；载荷 `f300-update-v2` + keyId + 原字段（+mirrors）。`UpdateSigning.RELEASE_KEYS`（keyId→公钥 PEM）当前仅 `release-2026` → 现有发布公钥；`verifyWithKeyId` 只用选中钥验签。未知/非法 keyId 明确报错并提示升级，**不回退默认钥、v1↔v2 不可互换**。
+- **签名工具**：`sign_update_manifest.py --key-id release-2026 ...` 生成 v2 清单；不带仍为 v1。
+- **测试**：`StatusAndUpdateTest` +2（现 10 项）覆盖匹配 keyId、keyId/字段/错钥篡改、v1 签名冒充 v2、去 keyId 降级、未知 id 升级提示、非法 id、生产 keyring 仅 release-2026；JVM 60 suites/297 tests、bridge 22/22、gate 43/43。
+- **Runbook**：`docs/release-key-rotation-runbook.md`（离线生成下一把 RSA-2048 → 发含旧+新公钥的版本且仍用旧钥签 → 机队就绪后切 `--key-id` 新钥 → 退役旧钥；回退/泄露处置；当前缺口）。
+
+**真机（R134 kiosk `638e2e5a…`，boot 226；自检清单 `ac71f7d` 经 jsDelivr 公网 HTTPS；目标为非 APK 的 Aliyun 公开文本）**：
+
+| 清单 | 设备结果 |
+|---|---|
+| `0.4.2-https-keyid.json`（`keyId=release-2026`，v2） | `发现新版本 v0.4.2-https-keyid` + notes；`下载并安装` 可用 → **v2/keyId 验签通过**（未下载安装） |
+| `0.4.2-https-badkeyid.json`（`keyId=release-2099`，发布钥签名但 keyring 无此 id） | `暂时无法检查更新`；详情「更新清单使用了当前版本尚未支持的签名密钥（keyId=release-2099）；请先升级到支持该密钥的版本」；按钮 `重新检查` → 未知 id 拒绝且不回退 |
+| 旧 `0.4.2-https-public.json`（R129，无 keyId，v1） | `发现新版本 v0.4.2-https-public` → 旧格式向后兼容 |
+
+清理后：恢复 47B config、删除 `/data/local/tmp/r134-*`、杀旧进程重启；最终 boot 226、kiosk `638e2e5a…`、LOCKED、锚点 exportedAt 1798165999102、审计/config 未动、外部文件仅 anchor+updates、隧道 `/health` 200、LED 绿色、无新崩溃。
+
+**边界**：当前构建仍只内置 `release-2026` 一把生产钥；**未生成、未登记下一把生产私钥，轮换未实际执行**（属发布管理与密钥保管决策）；keyring 编译内置，无远程下发/CRL/HSM/机队版本遥测；旧版客户端只懂 v1/当前钥，切新钥前必须先发含新公钥的版本；真机仅验证「发现新版本」，未下载/安装真实 0.4.2 APK。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -272,6 +296,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 130（R134）：更新清单 keyId 绑定 v2 签名 + 密钥轮换 Runbook（产品/发布安全改动；`UpdateSigning` keyring/`canonicalPayloadV2`/`verifyWithKeyId`，`AppUpdater` keyId 选择/拒绝/无降级，`sign_update_manifest.py --key-id`；StatusAndUpdateTest 10 项、JVM 60/297；真机 R134 kiosk `638e2e5a…`：`0.4.2-https-keyid` → 发现新版本、`release-2099` → 提示升级拒绝、旧 v1 仍接受；示例清单 canonical `8154e516…eb512e86e4`；旧 `36456f05…` 被取代；未来私钥未生成/轮换未执行；R134 干净克隆待跑）。
 - Round 129（R133）：审计上报状态文件 `audit-anchor-report-status.json` + `postDetailed`（产品改动；新 `AuditAnchorReportStatus`/`AuditAnchorReportStatusStore`；JVM 60/295；真机 R133 kiosk `36456f05…`：固定 CA 成功状态 `ok=true,httpCode=200,attempts=1,pinnedCa=true`；去 CA 失败状态 `ok=false,SSLHandshakeException,attempts=2,pendingRetained=true`，后台重试后同文件 `retryAttempt=1`、POST 数仍 2；恢复原配置后状态文件清除；示例清单 canonical `d9e81db6…ee867762`；旧 `d663d050…` 被取代；R133 干净克隆待跑）。
 - Round 128（R132）：修复 verify_clean_clone 包装器停摆（`84c7e00`；Start-Process 文件重定向+轮询+Handle 缓存+仅停克隆 JVM）；HEAD `84c7e00` 干净克隆 **CLEAN-CLONE PASS 6/6，compared=6 mismatches=0，elapsed 548.9s（构建 8m36s）**，无人工干预；产物/清单不变（kiosk `d663d050…`）；托管 CI run 51704210901 success；无产品/APK 改动）。
 - Round 126（R131）：静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复（产品改动；`UpdateInstallInFlight`+`UpdateInstallInFlightStore`；`UpdateInstallInFlightTest` 5 项；JVM 59/288；真机故障注入：新 marker 恢复 `正在后台安装更新…`+disabled、同会话跨 90 s → `后台安装等待超时（90 秒）…`+`再次尝试` 且 marker 清空、过期 marker 立即超时、PENDING 结果 → `需要确认安装`+重查引导并清空、SUCCESS 结果 → 正常更新区并清空；新 kiosk `d663d050…` 297,284,675 B 已安装；示例清单重签 canonical `4a88d7b9…1a135321`；旧 `1ec61b2f…` 被取代；真实安装会话仍未触发）。

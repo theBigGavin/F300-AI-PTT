@@ -5,8 +5,8 @@
   "mirrors": [
     "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
   ],
-  "sha256": "36456f050f23d568387de0496ae3318651a8eaf985f577ec298e9dccae3cb037",
+  "sha256": "638e2e5a2ef8704b3ed76dda64e3777154df103ac5215494cb1117e19fab53f2",
   "size": 297284675,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含长按 A 连续删除、ASR 静音感知且有界预览分段、带分隔符号码整号识别、审计锚点导出/刷新/可选 HTTPS 上报（Bearer 令牌、可配置 CA 固定、瞬时重试、持久待发 + JobScheduler 退避补发、失败诊断日志 + 外部可拉取上报状态文件）、静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复、可选 FRP TLS 证书固定（CA + serverName）、Range 续传/空间预检/mirrors/持久安装失败提示）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "5KGdGyqCAGJA58hdUCUBhVpHD5hHWkRrTu+jSpJ/RjaSsezUbpqquzNRWoB2gfRFJUhPd98VC5VqwzOTu3cm7tynJutYHeGLIS7GJdh7x8pwnfuJKvOFI/eDuGu2xU47rYReqUtxGfEwZuGF7YOOPAIfjH86aPbWiTjLK8N4dl/9LcCazpirwCd0r1D0xP9RSbBn3jf41RU5t8z+XkR0NIKy6PIaDAevb2OKxBJ36kfF6JUI63oKLlrMuy1zJOnBDg4oGBoVkrZ4JDhCl9fBIoftU8f0iqImFpfnjL+jtQ8kqQzjuNUMJ3dzqHGNxXBC0hNwwSYGX5q36+xEwLXbGw=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含长按 A 连续删除、ASR 静音感知且有界预览分段、带分隔符号码整号识别、审计锚点导出/刷新/可选 HTTPS 上报（Bearer 令牌、可配置 CA 固定、瞬时重试、持久待发 + JobScheduler 退避补发、失败诊断日志 + 外部可拉取上报状态文件）、静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复、更新清单 keyId 绑定 v2 签名（轮换就绪）、可选 FRP TLS 证书固定（CA + serverName）、Range 续传/空间预检/mirrors/持久安装失败提示）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "PIp4+boVrH5UuXIa32sIZvZSJy2C8f1bIh/rGIOwxtp2OGHLwkekVVRFOqRgx+txcZFIVCZX70Ydu7kAj6L3imAE4deutfyCy55miCghZMEMsF9PKrnr3YYJJSNX+uRfDQiKlfl3CMQg5JNY1Q++9V77LSTX/B5uWUjlRMPCuFuVtmZ6cNr0n6So60L9vzgXq0ix4OxDR+lRCn3RemNOSGT5/InbdzBoTHnk8DvLI0sXFEP6KrINfKgsGc2GPq5bccSgMfDPBb/uFn+M9BjFGpc33A1ChywD1/fuXkXG9dfcTRIfyNmkZt6UrjA9NWr6vlxY5/Lew1ETOJWZfsnd0A=="
 }
