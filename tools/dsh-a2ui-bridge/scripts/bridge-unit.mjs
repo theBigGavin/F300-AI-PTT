@@ -37,7 +37,7 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null }) {
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null, tokenMeter = null, compaction = null, agentPresets = null }) {
   const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map(), savedSelections: [] };
   let currentSelection = { ...selection };
   const ctx = {
@@ -47,6 +47,9 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
       if (name === 'goals') return goals;
       if (name === 'modelController') return modelController;
       if (name === 'agentTeams') return agentTeams;
+      if (name === 'tokenMeter') return tokenMeter;
+      if (name === 'compaction') return compaction;
+      if (name === 'agentPresets') return agentPresets;
       return undefined;
     },
     logger: {
@@ -1605,6 +1608,223 @@ await test('team collaboration endpoint reports missing DSH service explicitly a
     await bridge.stop();
   }
   return { missingService503: true, method405: true };
+});
+
+await test('context endpoint reports live DSH token pressure and manual compaction readiness with Bearer auth', async () => {
+  const token = 'c'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000111';
+  const otherId = 'session-00000000-0000-0000-0000-000000000222';
+  const liveSession = { id: agentId };
+  const liveAgent = { id: agentId, session: liveSession, async runMaintenance(task) { return task(new AbortController().signal); } };
+  const meterCalls = [];
+  const tokenMeter = {
+    contextPressure(session) {
+      meterCalls.push(['pressure', session]);
+      return { pressureTokens: 12000, projectedTokens: 12500, contextWindow: 64000 };
+    },
+    measure(session) {
+      meterCalls.push(['measure', session]);
+      return { totalTokens: 12100, nodes: new Array(7).fill({ seq: 1, tokens: 1 }) };
+    },
+  };
+  const compaction = { async compactNow() { return null; } };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-context-none.json') },
+    liveAgents: new Map([[agentId, liveAgent]]),
+    tokenMeter,
+    compaction,
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/context?sessionId=${agentId}`)).status, 401);
+    const invalid = await fetch(`${bridge.url}/shengtan/context`, { headers: auth });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, 'invalid_session');
+    const offline = await fetch(`${bridge.url}/shengtan/context?sessionId=${otherId}`, { headers: auth });
+    assert.equal(offline.status, 200);
+    const offlineBody = await offline.json();
+    assert.equal(offlineBody.status, 'ok');
+    assert.equal(offlineBody.live, false);
+    assert.equal(offlineBody.available, false);
+    assert.equal(offlineBody.canCompact, false);
+    assert.equal(offlineBody.pressure, null);
+    assert.match(offlineBody.message, /未在主机上实时运行/);
+    assert.equal(meterCalls.length, 0);
+
+    const response = await fetch(`${bridge.url}/shengtan/context?sessionId=${agentId}`, { headers: auth });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.live, true);
+    assert.equal(body.available, true);
+    assert.equal(body.canCompact, true);
+    assert.deepEqual(body.pressure, {
+      pressureTokens: 12000, projectedTokens: 12500, contextWindow: 64000, surfaceTokens: 12100, nodes: 7,
+    });
+    assert.deepEqual(meterCalls, [['pressure', liveSession], ['measure', liveSession]]);
+  } finally {
+    await bridge.stop();
+  }
+  return { livePressureRead: true, offlineNull: true, meterCalled: true };
+});
+
+await test('manual compact endpoint runs DSH compactNow, reports before/after stats and no-op, and maps failure classes honestly', async () => {
+  const token = 'k'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000333';
+  const otherId = 'session-00000000-0000-0000-0000-000000000444';
+  const liveAgent = { id: agentId, async runMaintenance(task) { return task(new AbortController().signal); } };
+  let surfaceTokens = 12100;
+  let pressureTokens = 12000;
+  let mode = 'ok';
+  const calls = [];
+  const tokenMeter = {
+    contextPressure() { return { pressureTokens, projectedTokens: pressureTokens + 100, contextWindow: 64000 }; },
+    measure() { return { totalTokens: surfaceTokens, nodes: new Array(surfaceTokens === 12100 ? 7 : 3).fill({ seq: 1, tokens: 1 }) }; },
+  };
+  const compaction = {
+    async compactNow(agent, signal) {
+      calls.push({ agent, signal });
+      if (mode === 'busy') throw Object.assign(new Error('manual compaction: the session already has an open turn'), { code: 'busy' });
+      if (mode === 'cancelled') throw Object.assign(new Error('manual compaction was cancelled'), { code: 'cancelled' });
+      if (mode === 'changed') throw Object.assign(new Error('the compacted history changed'), { code: 'changed' });
+      if (mode === 'summary') throw Object.assign(new Error('could not produce a smaller summary'), { code: 'summary' });
+      if (mode === 'persistence') throw Object.assign(new Error('durability checkpoint failed secret detail'), { code: 'persistence' });
+      if (mode === 'unknown') throw Object.assign(new Error('provider secret stack detail'), { code: 'EGG_SECRET' });
+      if (mode === 'noop') return null;
+      surfaceTokens = 3400;
+      pressureTokens = 3500;
+      return {
+        compactionId: 'cmp-1', startSeq: 5, endSeq: 20, summarySeq: 21,
+        summary: [{ type: 'text', text: 'PRIVATE_SUMMARY_DO_NOT_RETURN' }],
+        shadowedRange: { start: 5, end: 20 }, shadowedSeqs: [5, 6, 7, 8, 9, 10, 11, 12], shadowedTokenCount: 8400,
+      };
+    },
+  };
+  // DSH web/desktop presets isolate compaction inside the agent preset; the host bridge resolves
+  // it through agentPresets.serviceFor(agent, 'compaction') instead of a root ctx property.
+  const presetServices = { serviceFor(agent, name) { return agent === liveAgent && name === 'compaction' ? compaction : undefined; } };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-compact-none.json') },
+    liveAgents: new Map([[agentId, liveAgent]]),
+    tokenMeter,
+    agentPresets: presetServices,
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  const compact = (body, headers = auth) => fetch(`${bridge.url}/shengtan/compact`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await compact({ sessionId: agentId }, {})).status, 401);
+    const invalid = await compact({});
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, 'invalid_session');
+    const offline = await compact({ sessionId: otherId });
+    assert.equal(offline.status, 409);
+    assert.equal((await offline.json()).error.code, 'agent_not_live');
+    assert.equal(calls.length, 0);
+
+    const ok = await compact({ sessionId: agentId });
+    assert.equal(ok.status, 200);
+    const okBody = await ok.json();
+    assert.equal(okBody.status, 'ok');
+    assert.equal(okBody.live, true);
+    assert.equal(okBody.compacted, true);
+    assert.ok(Number.isFinite(okBody.elapsedMs) && okBody.elapsedMs >= 0);
+    assert.equal(okBody.before.pressure.surfaceTokens, 12100);
+    assert.equal(okBody.after.pressure.surfaceTokens, 3400);
+    assert.deepEqual(okBody.result, { shadowedTokenCount: 8400, shadowedMessages: 8, startSeq: 5, endSeq: 20, summarySeq: 21 });
+    assert.match(okBody.message, /8,400 tokens/);
+    assert.match(okBody.message, /已压缩/);
+    assert.ok(!JSON.stringify(okBody).includes('PRIVATE_SUMMARY_DO_NOT_RETURN'), 'summary text must not cross the bridge');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].agent, liveAgent);
+    assert.ok(calls[0].signal instanceof AbortSignal);
+    assert.equal(calls[0].signal.aborted, false);
+
+    surfaceTokens = 12100;
+    pressureTokens = 12000;
+    mode = 'noop';
+    const noop = await compact({ sessionId: agentId });
+    assert.equal(noop.status, 200);
+    const noopBody = await noop.json();
+    assert.equal(noopBody.compacted, false);
+    assert.equal(noopBody.before.pressure.surfaceTokens, 12100);
+    assert.equal(noopBody.after.pressure.surfaceTokens, 12100);
+    assert.match(noopBody.message, /没有可安全压缩/);
+
+    const cases = [
+      ['busy', 409, 'compaction_busy', /等当前回合结束/],
+      ['cancelled', 409, 'compaction_cancelled', /压缩已取消/],
+      ['changed', 409, 'compaction_changed', /历史发生变化/],
+      ['summary', 503, 'compaction_not_smaller', /未能生成更小的摘要/],
+      ['persistence', 503, 'compaction_persistence', /未能确认持久化/],
+      ['unknown', 503, 'compaction_failed', /压缩上下文失败/],
+    ];
+    for (const [name, status, code, pattern] of cases) {
+      mode = name;
+      const response = await compact({ sessionId: agentId });
+      assert.equal(response.status, status, name);
+      const body = await response.json();
+      assert.equal(body.status, 'error', name);
+      assert.equal(body.error.code, code, name);
+      assert.match(body.error.message, pattern);
+      assert.equal(body.live, true);
+      assert.ok(Number.isFinite(body.elapsedMs));
+      assert.ok(body.before && body.after, `${name} should carry before/after snapshots for honest refresh`);
+      const serialized = JSON.stringify(body);
+      assert.ok(!serialized.includes('secret'), `${name} must not leak internal error text`);
+      assert.ok(!serialized.includes('session already has an open turn'));
+    }
+    assert.equal(calls.length, 8);
+  } finally {
+    await bridge.stop();
+  }
+  return { compacted: true, before12100After3400: true, noop: true, failureClasses: 6, summaryHidden: true };
+});
+
+await test('context and compact endpoints report missing DSH services explicitly', async () => {
+  const token = 'm'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-000000000555';
+  const liveAgent = { id: agentId, async runMaintenance(task) { return task(new AbortController().signal); } };
+  const auth = { Authorization: `Bearer ${token}` };
+  const noMeter = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-context-nometer.json') },
+    liveAgents: new Map([[agentId, liveAgent]]),
+    compaction: { async compactNow() { return null; } },
+  });
+  try {
+    const body = await (await fetch(`${noMeter.url}/shengtan/context?sessionId=${agentId}`, { headers: auth })).json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.live, true);
+    assert.equal(body.available, false);
+    assert.equal(body.pressure, null);
+    assert.equal(body.canCompact, true);
+    assert.match(body.message, /未提供上下文计量/);
+  } finally {
+    await noMeter.stop();
+  }
+  const noCompaction = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-context-nocompact.json') },
+    liveAgents: new Map([[agentId, liveAgent]]),
+    tokenMeter: { contextPressure() { return { pressureTokens: 10, contextWindow: 100 }; } },
+  });
+  try {
+    const body = await (await fetch(`${noCompaction.url}/shengtan/context?sessionId=${agentId}`, { headers: auth })).json();
+    assert.equal(body.available, true);
+    assert.equal(body.canCompact, false);
+    assert.equal(body.pressure.surfaceTokens, null);
+    assert.match(body.message, /未提供手动压缩/);
+    const response = await fetch(`${noCompaction.url}/shengtan/compact`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: agentId }),
+    });
+    assert.equal(response.status, 503);
+    const failed = await response.json();
+    assert.equal(failed.error.code, 'compaction_unavailable');
+    assert.match(failed.error.message, /未提供手动上下文压缩/);
+  } finally {
+    await noCompaction.stop();
+  }
+  return { missingMeterExplicit: true, missingCompactionExplicit: true };
 });
 
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {

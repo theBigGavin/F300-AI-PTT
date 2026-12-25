@@ -185,3 +185,12 @@
 - **更新源**：示例 canonical `7f2d0bd4…`、演示 canonical `8b82e89d…`，均指向 R158 kiosk；回环源 HTTP 200、APK SHA 一致；F300 检查更新显示最新 v0.4.1（38）。签名临时私钥已删除。
 - **边界/待办**：只验证开关，不含实际团队任务运行；未确认持久化仅 mock 故障注入；仅实时根会话可切换。上下文压缩、权限/审批、附件下载/卡片、消息编辑/删除仍未实现；R149 真实麦克风 PTT 仍待人工确认。R158 干净克隆/归一已完成（见下）。
 - **R158 干净克隆与归一**：HEAD `257d490`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 48s`、bridge **31/31**、gate **43/43**、compared=6、elapsed=320.7s；五项首次一致，仅 debug 主树增量 `82702a06…`（448,404,272 B）≠ 克隆 `8459890d…`（447,877,169 B），`:app:packageDebug --rerun-tasks`（53s）+ `build_release.ps1` 归一为 `8459890d450d6950002271072f8cc4e289081d9e14a256a5dbeb9a316810d75b`（447,877,169 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round158-team-collaboration/r158-*`。
+
+## R159 上下文占用与手动压缩（2026-12-26，goal round 2）
+
+- **桥接**：`GET /shengtan/context` 读 DSH tokenMeter 压力与当前 surface；`POST /shengtan/compact` 通过 `agentPresets.serviceFor(agent,'compaction').compactNow(agent,signal)` 调用 preset 隔离的官方压缩引擎，返回前后占用与 shadowed tokens/消息数/耗时，不返回摘要正文；no-op、10 分钟超时/断开取消、busy/cancelled/changed/summary/persistence 等错误中文映射且不泄露内部详情。发现并修复 host 根作用域无 compaction 服务的集成问题（改用 agentPresets.serviceFor）。`bridge-unit` **34/34**。
+- **F300**：设置 → DSH 助手新增「上下文压缩」行，实时显示已用 tokens/窗口/百分比/节点数；点按打开声谈自绘 toast 菜单「上下文 · 已用 X%」→「立即压缩上下文 / 刷新状态 / 关闭」。压缩中每秒显示等待时间与「压缩中…」，完成 TeToast 显示统计/耗时，失败/无历史/未实时明确提示。`DshContextControlTest` 4 项；全量 JVM **67 suites / 327 tests**；gate **43/43**；最终 Gradle `BUILD SUCCESSFUL in 2m 36s`。
+- **可靠性**：真机 refresh 曾因陈旧连接出现 `unexpected end of stream`；controlClient 改为可安全重试短幂等调用，压缩 POST 独立长超时且不自动重试；网络错误文案隐私化。最终构建连续两次刷新成功。
+- **真实边界**：真实主机/F300 显示 `475,694 pressure / 477,692 surface / 1,000,000 window / 707 nodes / canCompact=true`，菜单与刷新已验证。**未在用户活跃会话上真正执行压缩**，实际压缩成功/前后缩减仅 mock 验证，需用户现场点按确认。真实 POST 未授权 401、非实时 409 已验证。
+- **产物**：kiosk `51a1ca16ee49fcb1e38060fb97e9d534d5b8335e0980469ebe5b6ae4e9c6a64c`（297,383,147 B，设备已装、base SHA 一致）；release `69096ab5…`（297,383,127 B）；standalone `18c1c6e7…`（297,383,127 B）；debug 主树增量 `3ca26243…`（448,434,509 B，待归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
+- **清单**：示例 canonical `6cbf3e1b…`、演示 canonical `aba8394e…` 指向最终 R159 kiosk；本机源 HTTP 200、APK SHA 一致，F300 检查更新显示最新 38。临时私钥已删除。R159 干净克隆/归一见后续收尾提交。剩余权限/审批、附件下载/卡片、消息编辑/删除等仍未实现；R149 真实麦克风 PTT 仍待人工确认。

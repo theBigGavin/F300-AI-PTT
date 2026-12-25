@@ -1773,6 +1773,232 @@ export async function apply(ctx, rawConfig) {
     teamError(res, 503, 'team_state_unconfirmed', 'DSH 未确认智能团队协作的切换结果，请稍后刷新状态。');
   }
 
+  // -------------------------------------------------------------------------
+  // R159: context usage and explicit manual compaction for the live session.
+  // Reads tokenMeter projections and calls the DSH ManualCompactAgentContext
+  // API (compaction.compactNow). The engine owns selection, summary, balanced
+  // replacement, locking and rollback semantics; this bridge only orchestrates
+  // one user-requested run, a bounded timeout and concise result statistics.
+  // -------------------------------------------------------------------------
+
+  const COMPACT_TIMEOUT_MS = 10 * 60_000;
+
+  function finiteNonNegative(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null;
+  }
+
+  function contextError(res, status, code, message, extra = {}) {
+    sendJson(res, status, { status: 'error', error: { code, message }, ...extra }, { 'Cache-Control': 'no-store' });
+  }
+
+  /** Cheap-ish detached usage snapshot; a failed meter must never block compaction itself. */
+  function contextSnapshot(agent) {
+    const meter = optionalHostService('tokenMeter');
+    if (!meter || typeof meter.contextPressure !== 'function') return { available: false, pressure: null };
+    let raw = {};
+    try {
+      raw = meter.contextPressure(agent.session);
+    } catch (error) {
+      logWarn(`context pressure unavailable code=${safeErrorCode(error)}`);
+      return { available: false, pressure: null };
+    }
+    const pressure = {
+      pressureTokens: finiteNonNegative(raw?.pressureTokens),
+      projectedTokens: finiteNonNegative(raw?.projectedTokens),
+      contextWindow: finiteNonNegative(raw?.contextWindow),
+      surfaceTokens: null,
+      nodes: null,
+    };
+    if (typeof meter.measure === 'function') {
+      try {
+        const measured = meter.measure(agent.session);
+        pressure.surfaceTokens = finiteNonNegative(measured?.totalTokens);
+        pressure.nodes = Array.isArray(measured?.nodes) ? measured.nodes.length : null;
+      } catch (error) {
+        logWarn(`context measurement unavailable code=${safeErrorCode(error)}`);
+      }
+    }
+    return { available: true, pressure };
+  }
+
+  /**
+   * DSH web/desktop presets isolate the concrete compaction engine inside each live Agent's
+   * scoped `agent.ctx`; a host that mounts it at root still works through the fallback.
+   */
+  function compactionServiceFor(agent) {
+    try {
+      const presets = optionalHostService('agentPresets');
+      if (presets && typeof presets.serviceFor === 'function') {
+        const scoped = presets.serviceFor(agent, 'compaction');
+        if (scoped && typeof scoped.compactNow === 'function') return scoped;
+      }
+    } catch { /* fall through to context properties */ }
+    const contexts = [agent && agent.ctx, ctx];
+    for (const context of contexts) {
+      if (!context) continue;
+      let service;
+      try {
+        service = typeof context.get === 'function' ? context.get('compaction') : undefined;
+      } catch { /* try the property fallback */ }
+      if (!service) {
+        try { service = context.compaction; } catch { service = undefined; }
+      }
+      if (service && typeof service.compactNow === 'function') return service;
+    }
+    return undefined;
+  }
+
+  function compactionReady(agent) {
+    return agent && typeof agent.runMaintenance === 'function' ? compactionServiceFor(agent) : undefined;
+  }
+
+  async function handleContextRequest(req, res, url) {
+    requireBearer(req);
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET for /shengtan/context.' } }, { Allow: 'GET' });
+      return;
+    }
+    const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '');
+    if (sessionId === '') {
+      contextError(res, 400, 'invalid_session', '缺少有效的 sessionId。');
+      return;
+    }
+    const agent = liveAgentFor(sessionId);
+    if (!agent) {
+      sendJson(res, 200, {
+        status: 'ok',
+        live: false,
+        available: false,
+        canCompact: false,
+        pressure: null,
+        message: '当前会话未在主机上实时运行，暂时无法读取上下文占用或压缩。',
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    const snapshot = contextSnapshot(agent);
+    sendJson(res, 200, {
+      status: 'ok',
+      live: true,
+      available: snapshot.available,
+      canCompact: compactionReady(agent) !== undefined,
+      pressure: snapshot.pressure,
+      message: snapshot.available
+        ? (compactionReady(agent) !== undefined ? '已读取实时上下文占用。' : '已读取上下文占用；当前 DSH 未提供手动压缩能力。')
+        : '当前 DSH 未提供上下文计量服务。',
+      ...(compactionServiceFor(agent) === undefined ? { compactService: false } : {}),
+    }, { 'Cache-Control': 'no-store' });
+  }
+
+  async function handleCompactRequest(req, res) {
+    requireBearer(req);
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use POST for /shengtan/compact.' } }, { Allow: 'POST' });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req, config.maxBodyBytes);
+    } catch (error) {
+      if (error instanceof BridgeError && error.status === 413) req.resume();
+      throw error;
+    }
+    const sessionId = normalizeSessionId(isRecord(body) ? body.sessionId : '');
+    if (sessionId === '') {
+      contextError(res, 400, 'invalid_session', '缺少有效的 sessionId。');
+      return;
+    }
+    const agent = liveAgentFor(sessionId);
+    if (!agent) {
+      contextError(res, 409, 'agent_not_live', '当前会话未在主机上实时运行，无法压缩上下文。请在声谈主界面先进行一次语音对话建立实时会话后再试。');
+      return;
+    }
+    const service = compactionReady(agent);
+    if (!service) {
+      contextError(res, 503, 'compaction_unavailable', '当前 DSH 未提供手动上下文压缩能力。');
+      return;
+    }
+    const before = contextSnapshot(agent);
+    const controller = new AbortController();
+    let reason = '';
+    const onClose = () => {
+      if (!res.writableEnded) {
+        reason = 'client_closed';
+        try { controller.abort(new Error('client_closed')); } catch { /* already aborted */ }
+      }
+    };
+    res.on('close', onClose);
+    const timer = setTimeout(() => {
+      reason = 'timeout';
+      try { controller.abort(new Error('bridge_compaction_timeout')); } catch { /* already aborted */ }
+    }, COMPACT_TIMEOUT_MS);
+    timer.unref?.();
+    const startedAt = Date.now();
+    try {
+      const result = await service.compactNow(agent, controller.signal);
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
+      const after = contextSnapshot(agent);
+      if (result === null || result === undefined) {
+        sendJson(res, 200, {
+          status: 'ok',
+          live: true,
+          compacted: false,
+          elapsedMs,
+          before,
+          after,
+          message: '当前没有可安全压缩的历史，上下文保持不变。',
+        }, { 'Cache-Control': 'no-store' });
+        logInfo(`compact session=${sessionId} noop elapsedMs=${elapsedMs}`);
+        return;
+      }
+      const shadowedTokenCount = finiteNonNegative(result.shadowedTokenCount) ?? 0;
+      const shadowedMessages = Array.isArray(result.shadowedSeqs) ? result.shadowedSeqs.length : null;
+      const sec = Math.max(0.1, elapsedMs / 1000);
+      sendJson(res, 200, {
+        status: 'ok',
+        live: true,
+        compacted: true,
+        elapsedMs,
+        before,
+        after,
+        result: {
+          shadowedTokenCount,
+          shadowedMessages,
+          startSeq: finiteNonNegative(result.startSeq),
+          endSeq: finiteNonNegative(result.endSeq),
+          summarySeq: finiteNonNegative(result.summarySeq),
+        },
+        message: `上下文已压缩：${shadowedTokenCount.toLocaleString('en-US')} tokens 的较早历史已替换为摘要，用时 ${sec.toFixed(1)} 秒。`,
+      }, { 'Cache-Control': 'no-store' });
+      logInfo(`compact session=${sessionId} compacted=true shadowedTokens=${shadowedTokenCount} elapsedMs=${elapsedMs}`);
+    } catch (error) {
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
+      const rawCode = isRecord(error) && typeof error.code === 'string' ? error.code : '';
+      const after = contextSnapshot(agent);
+      logWarn(`compact session=${sessionId} failed reason=${reason || 'engine'} code=${rawCode || safeErrorCode(error)} elapsedMs=${elapsedMs}`);
+      const extra = { live: true, before, after, elapsedMs };
+      if (reason === 'timeout') {
+        contextError(res, 504, 'compaction_timeout', '压缩上下文超时，已请求取消；请刷新上下文状态确认结果后重试。', extra);
+      } else if (reason === 'client_closed') {
+        // The client socket is already gone; do not attempt a response.
+      } else if (rawCode === 'busy') {
+        contextError(res, 409, 'compaction_busy', '当前会话正在处理或已有压缩任务，请等当前回合结束后再试。', extra);
+      } else if (rawCode === 'cancelled') {
+        contextError(res, 409, 'compaction_cancelled', '压缩已取消；失败尝试不会替代原历史，请刷新状态后决定是否重试。', extra);
+      } else if (rawCode === 'changed') {
+        contextError(res, 409, 'compaction_changed', '压缩期间会话历史发生变化，本次未提交；请稍后重试。', extra);
+      } else if (rawCode === 'summary') {
+        contextError(res, 503, 'compaction_not_smaller', 'DSH 未能生成更小的摘要，本次未提交，上下文保持不变。', extra);
+      } else if (rawCode === 'persistence') {
+        contextError(res, 503, 'compaction_persistence', '压缩结果未能确认持久化；请刷新上下文状态后再决定是否重试。', extra);
+      } else {
+        contextError(res, 503, 'compaction_failed', '压缩上下文失败，请刷新状态后重试。', extra);
+      }
+    } finally {
+      clearTimeout(timer);
+      res.removeListener('close', onClose);
+    }
+  }
+
   async function handleSessionsRequest(req, res, url) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
@@ -2710,6 +2936,14 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/team') {
         await handleTeamRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/context') {
+        await handleContextRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/compact') {
+        await handleCompactRequest(req, res);
         return;
       }
       if (pathname === '/shengtan/storage' && req.method === 'GET') {

@@ -16,6 +16,8 @@
 | `GET /shengtan/model` | Bearer。保留 R156 摘要：当前保存选择、实际生效路由、`writable`、`readOnly`、`pinned`。 |
 | `GET /shengtan/team?sessionId=…` | Bearer。对绑定的实时根会话读取 `ctx.get('agentTeams').isEnabled(liveAgent)`：`{status:"ok",live:true,enabled,persisted:true,message}`；离线 → `{live:false,enabled:null}`。服务缺失 503 `team_unavailable`。 |
 | `POST /shengtan/team` | Bearer。请求体 `{sessionId, enabled:boolean}`。调用 `agentTeams.setEnabled(liveAgent, enabled)` 后重读状态。选择以追加式 `team/mode` 事件保存；关闭只影响后续步骤，不删除任务/子代理。非法参数 400 `invalid_enabled`；非根 409 `team_lead_required`；一般失败 503 `team_toggle_failed` 不泄露内部详情。若选择已立即生效但 DSH 持久化 flush 失败，返回 200 `persisted:false` 并明确警告，重试同一值会再次 flush，不会重复追加模式事件。 |
+| `GET /shengtan/context?sessionId=…` | Bearer。对实时 Agent 读取 `tokenMeter.contextPressure(session)` 与 `measure(session)`：`{status:"ok",live,available,canCompact,pressure:{pressureTokens,projectedTokens,contextWindow,surfaceTokens,nodes},message}`。离线返回 `live:false,available:false,canCompact:false,pressure:null`；缺计量服务返回 `available:false,pressure:null`，不误报不可压缩。 |
+| `POST /shengtan/compact` | Bearer。请求体 `{sessionId}`。经 `agentPresets.serviceFor(agent,'compaction')` 解析当前 Agent preset 作用域内的 `compaction.compactNow(agent, AbortSignal)`；响应 `{status:"ok",live:true,compacted:true,elapsedMs,before,after,result:{shadowedTokenCount,shadowedMessages,startSeq,endSeq,summarySeq},message}`。引擎返回 `null` → 200 `compacted:false`（未改动）。摘要正文绝不出主机。上限 10 分钟，响应关闭即取消。引擎预期失败映射为 409 `compaction_busy|cancelled|changed` 或 503 `compaction_not_smaller|persistence|failed`，并带 `before/after/elapsedMs` 供刷新核对。离线 409 `agent_not_live`；无引擎 503 `compaction_unavailable`。 |
 
 ### 示例
 

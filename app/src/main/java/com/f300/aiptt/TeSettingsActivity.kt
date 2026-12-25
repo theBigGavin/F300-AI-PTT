@@ -58,6 +58,9 @@ class TeSettingsActivity : Activity() {
     /** R158: DSH Agent Teams switch for the live bound session. */
     private lateinit var teamSub: TextView
     private lateinit var teamButton: TextView
+    /** R159: live context usage display + manual compaction via ShengTan toast menu. */
+    private lateinit var contextSub: TextView
+    private lateinit var contextButton: TextView
     private lateinit var sessionStore: AgentSessionStore
     private lateinit var appUpdater: AppUpdater
     private val handler = Handler(Looper.getMainLooper())
@@ -76,6 +79,20 @@ class TeSettingsActivity : Activity() {
     private var teamTarget: Boolean? = null
     private var teamError = ""
     private var teamLoadTicket = 0
+    private var contextStatus: DshContextStatus? = null
+    private var contextLoading = false
+    private var contextBusy = false
+    private var contextError = ""
+    private var contextStartedAt = 0L
+    private var contextLoadTicket = 0
+    private val contextBusyTicker = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !contextBusy || !::contextSub.isInitialized) return
+            val seconds = ((SystemClock.elapsedRealtime() - contextStartedAt) / 1000L).coerceAtLeast(0L)
+            contextSub.text = "正在压缩上下文…已等待 $seconds 秒（DSH 正在生成摘要，请保持页面打开）"
+            handler.postDelayed(this, 1000L)
+        }
+    }
     private val previewPlayer = SpeechPlayer()
     private lateinit var previewTtsClient: TtsClient
     private lateinit var ttsLed: TtsLedController
@@ -176,6 +193,14 @@ class TeSettingsActivity : Activity() {
         renderAgentSummary()
         if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
         if (::teamSub.isInitialized && !teamLoading && !teamBusy) loadTeamState()
+        if (::contextSub.isInitialized) {
+            if (contextBusy) {
+                handler.removeCallbacks(contextBusyTicker)
+                handler.post(contextBusyTicker)
+            } else if (!contextLoading) {
+                loadContextStatus()
+            }
+        }
         if (AppPreferences.kioskEnabled(this)) {
             KioskController.enter(this)
             scheduleKioskRefresh()
@@ -339,7 +364,7 @@ class TeSettingsActivity : Activity() {
 
     // 02 DSH controls (R157 model switching; R158 team collaboration; future commands join here)
     private fun buildDshSection(): LinearLayout =
-        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型与团队协作 · 点按切换，无需输入法").apply {
+        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型、团队协作与上下文 · 点按操作，无需输入法").apply {
             val rows = LinearLayout(this@TeSettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, ui.dp(8), 0, 0)
@@ -352,6 +377,10 @@ class TeSettingsActivity : Activity() {
             teamSub = team.second
             teamButton = team.third
             rows.addView(team.first)
+            val context = deviceRow("chip", "上下文压缩", "正在读取实时上下文占用…", "读取中…") { onContextMenu() }
+            contextSub = context.second
+            contextButton = context.third
+            rows.addView(context.first)
             addView(rows)
         }
 
@@ -803,6 +832,204 @@ class TeSettingsActivity : Activity() {
                         teamState = null
                         loadTeamState()
                     }
+                }
+            }
+        }
+    }
+
+    // R159: context usage + manual compaction. Read is automatic; the model-backed compaction
+    // itself only starts from the app-drawn toast command menu after an explicit tap.
+    private fun setContextButton(label: String, enabled: Boolean, highlight: Boolean = false) {
+        if (!::contextButton.isInitialized) return
+        contextButton.text = label
+        contextButton.isEnabled = enabled
+        contextButton.alpha = if (enabled) 1f else 0.5f
+        contextButton.setTextColor(if (enabled && highlight) positiveTeal else palette.onCard)
+    }
+
+    private fun loadContextStatus() {
+        if (contextLoading || contextBusy) return
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            contextStatus = null
+            contextError = ""
+            contextLoading = false
+            renderContextState()
+            return
+        }
+        contextLoading = true
+        contextError = ""
+        val ticket = ++contextLoadTicket
+        renderContextState()
+        dshExecutor.execute {
+            val response = aiClient.fetchContextStatus(cfg, sid)
+            handler.post {
+                if (isDestroyed || ticket != contextLoadTicket) return@post
+                contextLoading = false
+                if (response.ok) {
+                    contextStatus = response
+                    contextError = ""
+                } else {
+                    contextStatus = null
+                    contextError = response.errorMessage.ifBlank { "无法读取上下文占用。" }
+                }
+                renderContextState()
+            }
+        }
+    }
+
+    private fun renderContextState() {
+        if (!::contextSub.isInitialized) return
+        val status = contextStatus
+        when {
+            contextLoading -> {
+                contextSub.text = "正在读取实时上下文占用…"
+                contextSub.setTextColor(palette.muted)
+                contextButton.contentDescription = "正在读取上下文占用"
+                setContextButton("读取中…", false)
+            }
+            contextBusy -> {
+                val seconds = ((SystemClock.elapsedRealtime() - contextStartedAt) / 1000L).coerceAtLeast(0L)
+                contextSub.text = "正在压缩上下文…已等待 $seconds 秒（DSH 正在生成摘要，请保持页面打开）"
+                contextSub.setTextColor(palette.muted)
+                contextButton.contentDescription = "正在压缩上下文，请稍候"
+                setContextButton("压缩中…", false)
+            }
+            status == null -> {
+                val missingSession = runtime.current()?.let { sessionStore.sessionId(it.agentId) }.isNullOrBlank()
+                contextSub.text = if (missingSession) "当前会话尚未建立 · 先在声谈完成一次语音对话" else "读取失败：$contextError"
+                contextSub.setTextColor(if (missingSession) palette.muted else palette.danger)
+                contextButton.contentDescription = "重试读取上下文占用"
+                setContextButton(if (missingSession) "不可用" else "重试", !missingSession)
+            }
+            !status.live -> {
+                contextSub.text = "当前会话未实时运行 · 先完成一次语音对话后再查看或压缩"
+                contextSub.setTextColor(palette.muted)
+                contextButton.contentDescription = "上下文压缩不可用，当前会话未实时运行"
+                setContextButton("不可用", false)
+            }
+            !status.available || status.pressure == null -> {
+                contextSub.text = status.message.ifBlank { "当前 DSH 未提供上下文计量服务。" }
+                contextSub.setTextColor(palette.danger)
+                contextButton.contentDescription = "重试读取上下文占用"
+                setContextButton("重试", true)
+            }
+            else -> {
+                val row = DshContextFormat.rowLine(status.pressure)
+                contextSub.text = if (status.canCompact) row else "$row · 当前不可手动压缩"
+                contextSub.setTextColor(palette.muted)
+                contextButton.contentDescription = "上下文压缩，${DshContextFormat.usageLine(status.pressure)}，点按打开指令菜单"
+                setContextButton(if (status.canCompact) "压缩" else "查看", true)
+            }
+        }
+    }
+
+    private fun onContextMenu() {
+        if (contextBusy) {
+            TeToast.show(this, "正在压缩上下文，请稍候…")
+            return
+        }
+        if (contextLoading) {
+            TeToast.show(this, "正在读取上下文占用，请稍候…")
+            return
+        }
+        val status = contextStatus
+        if (status == null) {
+            TeToast.show(this, "正在重新读取实时上下文占用…")
+            loadContextStatus()
+            return
+        }
+        if (!status.live) {
+            TeToast.show(this, "当前会话未在主机实时运行，先完成一次语音对话后再压缩。", 3600L)
+            loadContextStatus()
+            return
+        }
+        val pressure = status.pressure
+        if (!status.available || pressure == null) {
+            TeToast.show(this, status.message.ifBlank { "无法读取上下文占用，正在重试…" }, 3400L)
+            loadContextStatus()
+            return
+        }
+        val menu = TeMenu(this, DshContextFormat.menuHeading(pressure), DshContextFormat.usageLine(pressure))
+        if (status.canCompact) {
+            menu.option("立即压缩上下文", "较早历史替换为摘要，保留近期内容；原始日志保留", primary = true) {
+                menu.dismiss()
+                performContextCompaction()
+            }
+        } else {
+            menu.option("当前 DSH 不可手动压缩", "仅显示实时上下文占用", primary = false) {
+                menu.dismiss()
+                TeToast.show(this, "当前 DSH 未提供手动压缩能力，仅显示占用。", 3200L)
+            }
+        }
+        menu.option("刷新状态", "重新读取实时上下文占用") {
+            menu.dismiss()
+            loadContextStatus()
+        }
+        menu.option("关闭", "") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun performContextCompaction() {
+        if (contextBusy) {
+            TeToast.show(this, "正在压缩上下文，请稍候…")
+            return
+        }
+        if (contextLoading) {
+            TeToast.show(this, "正在读取上下文占用，请稍候…")
+            return
+        }
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            TeToast.show(this, "当前会话尚未建立，请先进行一次语音对话。", 3400L)
+            return
+        }
+        contextBusy = true
+        contextStartedAt = SystemClock.elapsedRealtime()
+        handler.removeCallbacks(contextBusyTicker)
+        renderContextState()
+        handler.post(contextBusyTicker)
+        TeToast.show(this, "开始压缩上下文，请保持页面打开…", 2800L)
+        dshExecutor.execute {
+            val response = aiClient.compactContext(cfg, sid)
+            handler.post {
+                if (isDestroyed) return@post
+                handler.removeCallbacks(contextBusyTicker)
+                contextBusy = false
+                val current = contextStatus
+                if (response.ok && response.compacted) {
+                    val after = response.after
+                    if (current != null && after != null) {
+                        contextStatus = current.copy(
+                            pressure = after,
+                            message = response.message,
+                            errorCode = "",
+                            errorMessage = "",
+                        )
+                    }
+                    renderContextState()
+                    TeToast.show(
+                        this,
+                        response.message.ifBlank { "上下文已压缩完成。" },
+                        5200L,
+                    )
+                } else if (response.ok) {
+                    val after = response.after
+                    if (current != null && after != null) contextStatus = current.copy(pressure = after)
+                    renderContextState()
+                    TeToast.show(
+                        this,
+                        response.message.ifBlank { "当前没有可安全压缩的历史，上下文保持不变。" },
+                        4400L,
+                    )
+                } else {
+                    contextError = response.errorMessage.ifBlank { "请稍后重试。" }
+                    TeToast.show(this, "压缩上下文失败：$contextError", 5200L)
+                    loadContextStatus()
                 }
             }
         }
@@ -1547,6 +1774,7 @@ class TeSettingsActivity : Activity() {
 
     override fun onPause() {
         handler.removeCallbacks(reportStatusRefresh)
+        handler.removeCallbacks(contextBusyTicker)
         super.onPause()
     }
 
@@ -1559,6 +1787,7 @@ class TeSettingsActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         modelLoadTicket++
         teamLoadTicket++
+        contextLoadTicket++
         dshExecutor.shutdownNow()
         super.onDestroy()
     }

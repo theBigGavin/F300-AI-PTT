@@ -33,6 +33,15 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     private val controlClient = client.newBuilder()
         .readTimeout(CONTROL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .callTimeout(CONTROL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        // Control calls are short and idempotent. The base chat client forbids retries, but a
+        // stale keep-alive or a dropped tunnel stream must not surface as a failed model/team/
+        // context refresh; OkHttp may safely retry GETs and same-value saves on a new connection.
+        .retryOnConnectionFailure(true)
+        .build()
+    /** Compaction may summarize a large history; allow the bridge's own 10-minute timeout to answer. */
+    private val compactionClient = client.newBuilder()
+        .readTimeout(COMPACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(COMPACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     fun cancel() {
@@ -205,8 +214,8 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
                     DshModelJson.errorResponse(body, "http_${response.code}", "无法读取 DSH 模型目录（HTTP ${response.code}）。")
                 }
             }
-        } catch (error: Throwable) {
-            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        } catch (_: Throwable) {
+            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
         }
     }
 
@@ -238,8 +247,8 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
                     DshModelJson.errorResponse(body, "http_${response.code}", "切换模型失败（HTTP ${response.code}）。")
                 }
             }
-        } catch (error: Throwable) {
-            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        } catch (_: Throwable) {
+            DshModelResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，切换结果未确认；请刷新模型目录后再试。")
         }
     }
 
@@ -265,8 +274,8 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
                     DshTeamJson.errorResponse(body, "http_${response.code}", "无法读取团队协作状态（HTTP ${response.code}）。")
                 }
             }
-        } catch (error: Throwable) {
-            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        } catch (_: Throwable) {
+            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
         }
     }
 
@@ -296,8 +305,72 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
                     DshTeamJson.errorResponse(body, "http_${response.code}", "切换团队协作失败（HTTP ${response.code}）。")
                 }
             }
-        } catch (error: Throwable) {
-            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        } catch (_: Throwable) {
+            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，切换结果未确认；请稍后刷新团队协作状态。")
+        }
+    }
+
+    /** R159: read live context pressure and whether manual compaction is available. */
+    internal fun fetchContextStatus(config: AppConfig, sessionId: String): DshContextStatus {
+        if (config.testMode) {
+            return DshContextStatus(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取上下文占用。")
+        }
+        if (sessionId.isBlank()) {
+            return DshContextStatus(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/context?sessionId=" + java.net.URLEncoder.encode(sessionId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshContextJson.parseStatus(body)
+                } else {
+                    val parsed = DshContextJson.parseStatus(body)
+                    DshContextStatus(
+                        ok = false,
+                        errorCode = parsed.errorCode.ifBlank { "http_${response.code}" },
+                        errorMessage = parsed.errorMessage.takeUnless { it == "DSH 未返回原因。" }.orEmpty()
+                            .ifBlank { "无法读取上下文占用（HTTP ${response.code}）。" },
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            DshContextStatus(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
+        }
+    }
+
+    /**
+     * R159: ask DSH to compact older history into a summary now. This is a user-confirmed,
+     * model-backed maintenance call and may take minutes; the bridge bounds it at 10 minutes.
+     */
+    internal fun compactContext(config: AppConfig, sessionId: String): DshCompactResponse {
+        if (config.testMode) {
+            return DshCompactResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法压缩上下文。")
+        }
+        if (sessionId.isBlank()) {
+            return DshCompactResponse(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim())
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/compact")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            compactionClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshContextJson.parseCompact(body)
+                } else {
+                    DshContextJson.errorResponse(body, "http_${response.code}", "压缩上下文失败（HTTP ${response.code}）。")
+                }
+            }
+        } catch (_: Throwable) {
+            DshCompactResponse(ok = false, errorCode = "network", errorMessage = "与 DSH 桥接的连接中断，压缩结果未知；请刷新上下文状态后再决定是否重试。")
         }
     }
 
@@ -338,6 +411,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         /** 0 = no forced client-side read timeout; explicit user cancel or network failure ends the wait. */
         const val DEFAULT_READ_TIMEOUT_MS = 0
         private const val CONTROL_TIMEOUT_SECONDS = 20L
+        private const val COMPACTION_TIMEOUT_SECONDS = 610L
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         @JvmStatic
