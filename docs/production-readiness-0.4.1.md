@@ -573,3 +573,8 @@
 
 - 全量 JVM **64 suites / 316 tests / 0 failures**；bridge **24/24**；F300 检查更新在 R149 清单下显示「已是最新版本 v0.4.1（38）」，源 sha `3df9cebf…`；MainActivity t147、LOCKED；goal active/armed 145/256 rev34。
 - 无产品代码改动；R149 干净克隆记录保持。R149 队列/插话真实 PTT 运行态及剩余 DSH 功能仍待完成。证据 `round150-verification*`。
+
+## R151 只读就绪核对（2026-12-26 01:21，goal round 146）
+
+- `demo_status.ps1` → **DEMO READY: all checks passed**；会话 `session-c97d40ae…` 最新活跃且已载入；MainActivity t147、LOCKED、boot 226、电量 100%、WiFi A40；更新源 200 / sha `3df9cebf…`；goal active/armed 146/256 rev34；watchdog restarts=0；无新崩溃。
+- 无产品代码改动；R149 仍为最终 kiosk；真实 PTT 队列/插话与剩余 DSH 功能仍待完成。证据 `round151-demo-readiness*`。
