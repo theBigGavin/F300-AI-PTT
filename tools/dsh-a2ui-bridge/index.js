@@ -20,7 +20,7 @@ import http from 'node:http';
 import tls from 'node:tls';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import qrcode from './vendor/qrcode.mjs';
@@ -288,6 +288,40 @@ function openAIError(error) {
       code: error.code,
     },
   };
+}
+
+/** R152: read-only host DSH attachment-store stats for the F300 storage screen. */
+function hostAttachmentStats() {
+  const root = join(homedir(), '.dsh', 'attachments', 'v1');
+  const walk = (dir) => {
+    let files = 0;
+    let bytes = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const nested = walk(full);
+        files += nested.files;
+        bytes += nested.bytes;
+      } else if (entry.isFile()) {
+        try {
+          const size = statSync(full).size;
+          files += 1;
+          bytes += Math.max(0, size);
+        } catch { /* file may be replaced concurrently */ }
+      }
+    }
+    return { files, bytes };
+  };
+  const stat = (child) => {
+    const dir = join(root, child);
+    try {
+      if (!existsSync(dir)) return { files: 0, bytes: 0 };
+      return walk(dir);
+    } catch {
+      return { files: 0, bytes: 0 };
+    }
+  };
+  return { root, objects: stat('objects'), tmp: stat('tmp') };
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -2202,6 +2236,14 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/goal') {
         await handleGoalRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/storage' && req.method === 'GET') {
+        requireBearer(req);
+        sendJson(res, 200, {
+          status: 'ok',
+          host: { attachments: hostAttachmentStats(), readOnly: true, note: 'DSH 主机附件库由主机 DSH 管理；此接口仅只读统计，供声谈存储管理展示，不删除主机附件。' },
+        }, { 'Cache-Control': 'no-store' });
         return;
       }
       if (pathname === '/v1/chat/completions') {

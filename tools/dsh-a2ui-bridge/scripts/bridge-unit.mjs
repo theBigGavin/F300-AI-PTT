@@ -1253,6 +1253,27 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
   return { slowTurnCompleted: true, noForcedCancel: true };
 });
 
+await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {
+  const token = 's'.repeat(32);
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-storage-none.json') } });
+  try {
+    const unauth = await fetch(`${bridge.url}/shengtan/storage`);
+    assert.equal(unauth.status, 401);
+    const response = await fetch(`${bridge.url}/shengtan/storage`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.host.readOnly, true);
+    assert.ok(Number.isFinite(body.host.attachments.objects.files) && body.host.attachments.objects.files >= 0);
+    assert.ok(Number.isFinite(body.host.attachments.objects.bytes) && body.host.attachments.objects.bytes >= 0);
+    assert.ok(Number.isFinite(body.host.attachments.tmp.files) && body.host.attachments.tmp.files >= 0);
+    assert.equal(typeof body.host.attachments.root, 'string');
+  } finally {
+    await bridge.stop();
+  }
+  return { storageSummary: true, auth401: true };
+});
+
 await test('goal control API starts, pauses, resumes, completes and clears a live session goal with Bearer auth', async () => {
   const token = 'g'.repeat(32);
   const agentId = 'session-00000000-0000-0000-0000-0000000000bb';

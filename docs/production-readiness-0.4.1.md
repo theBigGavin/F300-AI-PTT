@@ -578,3 +578,8 @@
 
 - `demo_status.ps1` → **DEMO READY: all checks passed**；会话 `session-c97d40ae…` 最新活跃且已载入；MainActivity t147、LOCKED、boot 226、电量 100%、WiFi A40；更新源 200 / sha `3df9cebf…`；goal active/armed 146/256 rev34；watchdog restarts=0；无新崩溃。
 - 无产品代码改动；R149 仍为最终 kiosk；真实 PTT 队列/插话与剩余 DSH 功能仍待完成。证据 `round151-demo-readiness*`。
+
+## R152 桥接只读主机附件统计（2026-12-26 01:35，goal round 147）
+
+- 新增 `GET /shengtan/storage`（Bearer）：只读统计 `~/.dsh/attachments/v1/{objects,tmp}`；bridge-unit **25/25**；热重载后实测 objects 97 文件 / 14,365,963 B、tmp 0，桥/隧道/DSH 稳定。
+- App/kiosk 未改（仍 R149 `3df9cebf…`）；F300 存储页接入待下轮；主机附件不删除。证据 `round152-host-storage-api*`。
