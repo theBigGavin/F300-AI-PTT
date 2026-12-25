@@ -552,3 +552,4 @@
 - 目标收起后只占一个图标按钮，不占整行/不显示文字 chip；真机 R147 验证 agent 行仅 新建 [78,123][139,184]、目标图标 [146,123][207,184]、Agent 药丸 [239,123][458,184]，无 `◎ 目标` 节点；点图标→菜单→继续目标→bridge active/armed rev34。
 - 演示更新源换签 R147 清单（canonical `be2dbf01…`，示例 canonical `10d67e37…`）；回环依赖不变。
 - 完整 DSH 功能（队列/编辑/删除/插话/模型/权限/团队/压缩/附件/存储）仍仅路线图设计。证据 `round147-goal-icon-toast-menu*`。
+- **R147 干净克隆**：HEAD `a6a7379`（mainDirty=False）；克隆 Gradle 6m24s、bridge 24/24、gate 43/43、elapsed 415s；五项首次一致，仅 debug 增量 `08155117…`（448,328,185 B）经 `:app:packageDebug --rerun-tasks`（39 tasks，55s）+ `build_release` 归一为 `4616eead…`（447,827,977 B），六项全部匹配；无停摆/人工干预；设备 kiosk 仍 `f5d900a3…`，目标 active/armed 142/256 rev34，隧道 200。
