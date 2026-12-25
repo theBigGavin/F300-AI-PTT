@@ -589,3 +589,8 @@
 - F300 存储管理显示「DSH 主机附件（只读）：13.70 MB · 97 个对象；临时文件 0 个 · 0 B；由主机 DSH 管理，不在此删除」。kiosk `db8b6a58…`（297,350,379 B，installed 01:28:22）；gate 43/43。
 - 待补：R153 干净克隆/debug 归一、R153 清单换签、全量 JVM/bridge 重跑；R149 队列/插话真实 PTT 与其余 DSH 功能仍待完成。证据 `round153-storage-host-card*`。
 - **R153 干净克隆与清单**：HEAD `ffeb4c4`（R153 代码；后续提交仅文档）；克隆构建 **?**、bridge **25/25**、gate 43/43、elapsed 264.4s；kiosk `db8b6a58…`、release `b73ac799…`、standalone `4c793708…`、debugTest `9a0d8808…`、releaseTest `ab5a34fd…` 首次一致，仅 debug 主树增量 `a333a670…` 与克隆 `565abb81…` 不一致，`:app:packageDebug --rerun-tasks`+`build_release` 归一为 **`565abb81d43d933b5558201f95ee404e4b7cbbf6f9fcac2cd325a2e59d32bd41`（447,844,401 B）**，六项全部匹配；示例/演示清单已换签 R153 kiosk 并更新本地更新源 APK（`adb reverse tcp:18080` 已恢复）；R153 后全量 JVM 未重跑（上次全量 R150 64/316）。
+
+## R154 R153 后回归（2026-12-26，goal round 152/153）
+
+- 全量 JVM `:app:testDebugUnitTest`：**64 suites / 316 tests / 0 failures / 0 errors / 0 skipped**（R153 代码）；bridge 25/25（R153 干净克隆）；更新源 200 / sha `db8b6a58…`；主机附件只读统计 97 对象 / 14,365,963 B、tmp 0；goal active/armed 152/256 rev34；F300 MainActivity t150、R153 kiosk。
+- 无产品代码改动；R149 队列/插话真实 PTT 运行态与剩余 DSH 功能（编辑/删除、模型、权限、团队、压缩、附件下载/卡片）仍待完成。证据 `round154-r153-regression*`。
