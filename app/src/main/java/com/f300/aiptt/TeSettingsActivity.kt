@@ -822,9 +822,10 @@ class TeSettingsActivity : Activity() {
     }
 
     private fun openWifiSettings() {
-        try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: ActivityNotFoundException) {
-            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Throwable) {}
-        }
+        // R142: use the native in-app WiFi page instead of the stock Android 7 WiFi screen (which
+        // is a separate Settings task with no visible back control on the F300 ROM and stranded
+        // kiosk users). The page stays inside ShengTan and returns straight to the voice main screen.
+        startActivity(Intent(this, TeWifiActivity::class.java))
     }
 
     private fun togglePreview() {

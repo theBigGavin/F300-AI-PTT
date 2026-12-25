@@ -4,7 +4,12 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ChatMessage(val role: String, val content: String, val time: Long = 0L)
+/**
+ * One persisted conversation turn. [meta] is optional JSON produced by the app (never by the
+ * model) for assistant bubbles: R142 stores client-observed turn duration and A2UI presence so the
+ * unified simple bubble can still show "用时" and an A2UI badge after history reload.
+ */
+data class ChatMessage(val role: String, val content: String, val time: Long = 0L, val meta: String = "")
 
 class ConversationStore(
     context: Context,
@@ -26,7 +31,7 @@ class ConversationStore(
                 val role = item.optString("role")
                 val content = item.optString("content")
                 if ((role == "user" || role == "assistant") && content.isNotBlank()) {
-                    add(ChatMessage(role, content, item.optLong("time", 0L)))
+                    add(ChatMessage(role, content, item.optLong("time", 0L), item.optString("meta", "")))
                 }
             }
         }
@@ -36,7 +41,7 @@ class ConversationStore(
         val updated = (messages() + message).takeLast(20)
         val array = JSONArray()
         updated.forEach {
-            array.put(JSONObject().put("role", it.role).put("content", it.content).put("time", it.time))
+            array.put(JSONObject().put("role", it.role).put("content", it.content).put("time", it.time).put("meta", it.meta))
         }
         vault.save(array.toString())
     }

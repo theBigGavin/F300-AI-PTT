@@ -81,6 +81,7 @@ internal class TeMainScreen(
     private lateinit var batteryIcon: TePixelIconView
     private lateinit var clockView: TextView
     private val surfaceTimes = HashMap<String, Long>()
+    private val surfaceMeta = HashMap<String, String>()
     private val renderer = TeA2uiRenderer(
         activity, store, palette,
         onAction = { id, event -> listener.onSurfaceAction(id, event) },
@@ -89,7 +90,9 @@ internal class TeMainScreen(
     )
     private val renderedSurfaces = LinkedHashMap<String, View>()
     private val renderedRevisions = HashMap<String, Long>()
-    private var pendingReplyView: TextView? = null
+    private var pendingReplyView: View? = null
+    private var pendingTitleView: TextView? = null
+    private var pendingDetailView: TextView? = null
 
     /** Composer authority: same pure editing semantics as the original IM shell. */
     private var composer = ComposerState()
@@ -134,17 +137,23 @@ internal class TeMainScreen(
     fun clearThread() {
         thread.removeAllViews()
         pendingReplyView = null
+        pendingTitleView = null
+        pendingDetailView = null
         voicePlayback = null
         renderedSurfaces.clear()
         renderedRevisions.clear()
         surfaceTimes.clear()
+        surfaceMeta.clear()
         thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
     /** Associates A2UI cards created by one assistant message with its arrival time. */
-    fun setSurfaceTimes(surfaceIds: List<String>, timeMs: Long) {
-        if (timeMs <= 0L) return
-        for (id in surfaceIds) if (id.isNotBlank()) surfaceTimes[id] = timeMs
+    fun setSurfaceTimes(surfaceIds: List<String>, timeMs: Long, meta: String = "") {
+        for (id in surfaceIds) {
+            if (id.isBlank()) continue
+            if (timeMs > 0L) surfaceTimes[id] = timeMs
+            if (meta.isNotBlank()) surfaceMeta[id] = meta
+        }
     }
 
     fun addUserMessage(text: String, timeMs: Long = 0L) {
@@ -188,7 +197,17 @@ internal class TeMainScreen(
         for (surface in store.surfaces()) {
             val existing = renderedSurfaces[surface.id]
             if (existing != null && renderedRevisions[surface.id] == surface.revision) continue
-            val view = renderer.render(surface.id) ?: continue
+            val root = surface.components["root"]
+            // R142: every assistant reply uses the same simple bubble. VoiceReply is still an
+            // A2UI surface (its text/label/meta come from the A2UI component), but it is drawn as
+            // a simple Markdown bubble with a visible "A2UI · VoiceReply" tag and replay footer
+            // instead of the old fancy mic/waveform card. Other A2UI surfaces (DraftProposal,
+            // ChoicePicker, Button/Row/Column/List) keep their native interactive rendering.
+            val view = if (root != null && root.optString("component") == "VoiceReply") {
+                voiceReplySimpleBubble(surface.id, root)
+            } else {
+                renderer.render(surface.id) ?: continue
+            }
             view.tag = "a2ui"
             val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
             if (existing == null) {
@@ -208,35 +227,95 @@ internal class TeMainScreen(
         scrollToLatest()
     }
 
-    /** Plain-text assistant replies (legacy/local models) remain readable without A2UI. */
-    fun addPlainAssistantReply(text: String, timeMs: Long = 0L) {
+    /** A2UI VoiceReply rendered in the same simple Markdown bubble as plain assistant replies. */
+    private fun voiceReplySimpleBubble(surfaceId: String, root: org.json.JSONObject): View {
+        val markdown = store.text(surfaceId, root)
+        val metaLabel = store.text(surfaceId, root, "meta")
+        val label = store.text(surfaceId, root, "label").ifBlank { "声谈" }
+        val badge = buildString {
+            append("A2UI · VoiceReply")
+            if (metaLabel.isNotBlank()) append(" · ").append(metaLabel)
+        }
+        return assistantBubble(
+            markdown = markdown,
+            timeMs = surfaceTimes[surfaceId] ?: 0L,
+            meta = surfaceMeta[surfaceId].orEmpty(),
+            a2uiBadge = badge,
+            speechText = MarkdownFormatter.plainText(markdown),
+            replayHint = "▶ 点按重播 · $label",
+        )
+    }
+
+    /**
+     * R142: one simple assistant bubble for every reply (A2UI VoiceReply or plain/legacy text).
+     * Body is rendered with [MarkdownFormatter]; footer carries replay, optional A2UI badge,
+     * client-observed turn duration and the message time. [meta] is app-produced JSON (never model
+     * output) and may be blank for legacy history.
+     */
+    private fun assistantBubble(
+        markdown: String,
+        timeMs: Long,
+        meta: String = "",
+        a2uiBadge: String = "",
+        speechText: String = "",
+        replayHint: String = "▶ 点按重播",
+    ): View {
         thread.removeView(emptyView)
         val timeLabel = MessageClock.format(timeMs)
-        // Plain replies have no VoiceReply play bar, so the card itself is a replay control
-        // (tap to speak this reply). VoiceReply cards keep their own inline play/stop bar.
-        thread.addView(LinearLayout(activity).apply {
+        val durationMs = try { org.json.JSONObject(meta.ifBlank { "{}" }).optLong("durationMs", 0L) } catch (_: Throwable) { 0L }
+        val spoken = speechText.ifBlank { MarkdownFormatter.plainText(markdown) }
+        val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
-            setPadding(dp(14), dp(13), dp(14), dp(12))
-            tag = "plain-assistant"
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+            tag = if (a2uiBadge.isNotBlank()) "a2ui-voice" else "plain-assistant"
             isClickable = true
             isFocusable = true
-            contentDescription = "回复，点按重播"
-            setOnClickListener { listener.onReplayText(text) }
+            contentDescription = buildString {
+                append("助手回复")
+                if (a2uiBadge.isNotBlank()) append("，").append(a2uiBadge)
+                if (durationMs > 0L) append("，用时 ").append(formatDuration(durationMs))
+                append("：").append(spoken.take(1600))
+                append("。点按重播")
+            }
+            setOnClickListener { listener.onReplayText(spoken) }
+            if (a2uiBadge.isNotBlank()) {
+                addView(mono(a2uiBadge, 9, palette.tealInk, true).apply {
+                    setPadding(0, 0, 0, dp(5))
+                    contentDescription = "A2UI 组件 $a2uiBadge"
+                })
+            }
             addView(TextView(activity).apply {
-                this.text = text; textSize = 20f; setTextColor(palette.onCard)
-                setLineSpacing(dp(3).toFloat(), 1f)
+                text = MarkdownFormatter.render(markdown, palette)
+                textSize = 19.5f; setTextColor(palette.onCard)
+                setLineSpacing(dp(3).toFloat(), 1.05f)
             })
             addView(LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(7), 0, 0)
-                addView(mono("▶ 点按重播", 9, palette.tealInk, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                setPadding(0, dp(8), 0, 0)
+                addView(mono(replayHint, 9, palette.tealInk, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (durationMs > 0L) addView(mono("用时 ${formatDuration(durationMs)}", 9, palette.muted, true).apply {
+                    setPadding(0, 0, dp(8), 0)
+                    contentDescription = "用时 ${formatDuration(durationMs)}"
+                })
                 if (timeLabel.isNotEmpty()) addView(mono(timeLabel, 9, palette.muted, true).apply {
                     contentDescription = "消息时间 $timeLabel"
                 })
             })
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        }
+        thread.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
         scrollToLatest()
+        return card
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val seconds = ms / 1000.0
+        return if (seconds < 10.0) String.format(java.util.Locale.US, "%.1f 秒", seconds) else "${Math.round(seconds)} 秒"
+    }
+
+    /** Plain-text assistant replies (legacy/local models) remain readable without A2UI. */
+    fun addPlainAssistantReply(text: String, timeMs: Long = 0L, meta: String = "") {
+        assistantBubble(markdown = text, timeMs = timeMs, meta = meta)
     }
 
     /**
@@ -247,23 +326,53 @@ internal class TeMainScreen(
     fun showPendingReply(text: String = "已发送，Agent 正在处理…") {
         clearPendingReply()
         thread.removeView(emptyView)
-        val view = TextView(activity).apply {
-            this.text = text
-            textSize = 16f
-            setTextColor(palette.onPageSoft)
+        val title = txt(text, 15, palette.onPage, true)
+        val detail = txt("已等待 0 秒 · 可按 B 或点「取消发送」", 12, palette.onPageSoft).apply {
+            setPadding(0, dp(5), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1.05f)
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             background = rounded(palette.card, TeTokens.R_CARD, palette.cardStroke)
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             tag = "pending-assistant"
             contentDescription = text
+            addView(title)
+            addView(detail)
         }
-        pendingReplyView = view
-        thread.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        pendingReplyView = card
+        pendingTitleView = title
+        pendingDetailView = detail
+        thread.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
         scrollToLatest()
+    }
+
+    /**
+     * R142: updates the pending bubble every second with elapsed time and (when the host supplies
+     * them) latest activity lines such as "思考中…", "执行命令：…", "工具返回（1.2 秒）".
+     * The bridge currently returns only the final reply, so today this shows elapsed time; the
+     * signature is ready for the progress stream without changing the UI again.
+     */
+    fun updatePendingProgress(elapsedSec: Long, steps: List<String> = emptyList()) {
+        val detail = pendingDetailView ?: return
+        val text = buildString {
+            append("已等待 ").append(elapsedSec).append(" 秒")
+            if (steps.isEmpty()) append(" · 可按 B 或点「取消发送」")
+            else {
+                append(" · 可按 B 或点「取消发送」\n")
+                append(steps.takeLast(8).joinToString("\n"))
+            }
+        }
+        detail.text = text
+        detail.contentDescription = text
+        pendingReplyView?.contentDescription = "${pendingTitleView?.text?.toString().orEmpty()}；$text"
     }
 
     fun clearPendingReply() {
         pendingReplyView?.let { thread.removeView(it) }
         pendingReplyView = null
+        pendingTitleView = null
+        pendingDetailView = null
         if (thread.childCount == 0) {
             thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         }

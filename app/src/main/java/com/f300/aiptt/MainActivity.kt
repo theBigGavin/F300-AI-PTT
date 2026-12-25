@@ -72,6 +72,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 "已发送给 $sendNoticeTarget，Agent 正在处理…已等待 ${seconds} 秒（可按 B 或点「取消发送」）"
             }
             screen.setNotice(status, announce = false)
+            screen.updatePendingProgress(seconds)
             handler.postDelayed(this, 1000L)
         }
     }
@@ -934,17 +935,19 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     screen.clearPendingReply()
                     if (agent == null && !config.testMode) AgentLinkTracker.markOnline() else AgentLinkTracker.markOnline()
                     val replyAt = System.currentTimeMillis()
-                    store.append(ChatMessage("assistant", reply, replyAt))
+                    val durationMs = (SystemClock.elapsedRealtime() - sendStartedAt).coerceAtLeast(0L)
                     val parsed = A2uiReplyParser.parse(reply)
+                    val meta = org.json.JSONObject().put("durationMs", durationMs).put("a2ui", parsed.structured).toString()
+                    store.append(ChatMessage("assistant", reply, replyAt, meta))
                     if (parsed.structured) {
                         val surfaceIds = A2uiReplyParser.createdSurfaceIds(parsed)
                         if (A2uiReplyParser.apply(a2uiStore, parsed)) {
-                            screen.setSurfaceTimes(surfaceIds, replyAt)
+                            screen.setSurfaceTimes(surfaceIds, replyAt, meta)
                         } else {
-                            screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } }, replyAt)
+                            screen.addPlainAssistantReply(parsed.plainText.ifBlank { parsed.speechText.ifBlank { reply } }, replyAt, meta)
                         }
                     } else {
-                        screen.addPlainAssistantReply(parsed.plainText.ifBlank { reply }, replyAt)
+                        screen.addPlainAssistantReply(parsed.plainText.ifBlank { reply }, replyAt, meta)
                     }
                     setIdleStatus()
                     render()
@@ -1069,10 +1072,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             } else {
                 val parsed = A2uiReplyParser.parse(message.content)
                 if (parsed.structured && A2uiReplyParser.apply(a2uiStore, parsed)) {
-                    screen.setSurfaceTimes(A2uiReplyParser.createdSurfaceIds(parsed), message.time)
+                    screen.setSurfaceTimes(A2uiReplyParser.createdSurfaceIds(parsed), message.time, message.meta)
                     screen.renderSurfaces()
                 } else {
-                    screen.addPlainAssistantReply(parsed.plainText.ifBlank { message.content }, message.time)
+                    screen.addPlainAssistantReply(parsed.plainText.ifBlank { message.content }, message.time, message.meta)
                 }
             }
         }
