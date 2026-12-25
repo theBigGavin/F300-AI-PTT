@@ -16,6 +16,11 @@ import java.security.spec.X509EncodedKeySpec
 @OptIn(ExperimentalEncodingApi::class)
 internal object UpdateSigning {
     const val CANONICAL_PREFIX = "f300-update-v1"
+    const val CANONICAL_PREFIX_V2 = "f300-update-v2"
+
+    /** Key id for the current release key. Manifests without keyId keep using the legacy v1 payload. */
+    const val RELEASE_KEY_ID = "release-2026"
+    const val MAX_KEY_ID_LENGTH = 64
 
     /** Public key of CN=F300 ShengTan Release (SHA-256 238906f6…c252ed). Not a secret. */
     const val RELEASE_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
@@ -27,6 +32,23 @@ JaWtpzi9mR7AQ8wb7owE5Rpxi5cdahKBvqKzoiIqNVBOe2SB65GNc2AiAZckuQqi
 iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
 8wIDAQAB
 -----END PUBLIC KEY-----"""
+
+    /**
+     * Public keys this build can verify by `keyId` (Round 134 key-rotation readiness).
+     *
+     * Rotation is staged: (1) generate the next release keypair offline; add it here under a new id
+     * in a build that still ships signed with the current key; (2) after the fleet has that build,
+     * publish manifests carrying `keyId` + v2 signature; (3) later builds may demote/remove the old
+     * key. This build intentionally contains only the current key; unknown keyIds are rejected with
+     * an explicit message rather than falling back to legacy v1 verification.
+     */
+    private val RELEASE_KEYS: Map<String, String> = mapOf(RELEASE_KEY_ID to RELEASE_PUBLIC_KEY_PEM)
+
+    /** Snapshot of the embedded keyring (tests may pass their own map to [UpdateManifestParser.parse]). */
+    fun releaseKeyRing(): Map<String, String> = RELEASE_KEYS.toMap()
+
+    fun isValidKeyId(keyId: String): Boolean =
+        keyId.length in 1..MAX_KEY_ID_LENGTH && Regex("^[A-Za-z0-9._-]+$").matches(keyId)
 
     fun canonicalPayload(
         versionCode: Int,
@@ -56,6 +78,38 @@ iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
         return lines.joinToString("\n").toByteArray(Charsets.UTF_8)
     }
 
+    /**
+     * Canonical payload for keyId-bound (v2) manifests: `f300-update-v2`, keyId, then the same
+     * fields/order as v1 (optional mirrors block appended identically). The different prefix and the
+     * bound keyId prevent a v2 manifest from being replayed as v1 (or vice versa).
+     */
+    fun canonicalPayloadV2(
+        keyId: String,
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String,
+        sha256: String,
+        size: Long,
+        notes: String,
+        mirrors: List<String> = emptyList(),
+    ): ByteArray {
+        val lines = mutableListOf(
+            CANONICAL_PREFIX_V2,
+            keyId.trim(),
+            versionCode.toString(),
+            versionName.trim(),
+            apkUrl.trim(),
+            sha256.trim().lowercase(),
+            size.toString(),
+            notes.trim(),
+        )
+        if (mirrors.isNotEmpty()) {
+            lines += "mirrors"
+            mirrors.forEach { lines += it.trim() }
+        }
+        return lines.joinToString("\n").toByteArray(Charsets.UTF_8)
+    }
+
     fun verify(
         versionCode: Int,
         versionName: String,
@@ -74,6 +128,33 @@ iNq8qfg4xl02abhTGK9A0lXXIJtSLQ5+IWNvRNwYIhlZ1iTrsphSstNaFG8NXAVN
             Signature.getInstance("SHA256withRSA").run {
                 initVerify(publicKey)
                 update(canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes, mirrors))
+                verify(signatureBytes)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Verifies a keyId-bound v2 manifest signature against [publicKeyPem] (the key selected for that id). */
+    fun verifyWithKeyId(
+        keyId: String,
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String,
+        sha256: String,
+        size: Long,
+        notes: String,
+        signatureBase64: String,
+        publicKeyPem: String,
+        mirrors: List<String> = emptyList(),
+    ): Boolean {
+        return try {
+            val signatureBytes = Base64.decode(signatureBase64.trim())
+            val der = Base64.decode(publicKeyPem.lineSequence().filterNot { it.startsWith("-----") }.joinToString("").trim())
+            val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
+            Signature.getInstance("SHA256withRSA").run {
+                initVerify(publicKey)
+                update(canonicalPayloadV2(keyId, versionCode, versionName, apkUrl, sha256, size, notes, mirrors))
                 verify(signatureBytes)
             }
         } catch (_: Throwable) {

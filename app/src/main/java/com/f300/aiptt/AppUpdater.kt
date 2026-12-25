@@ -80,6 +80,7 @@ internal object UpdateManifestParser {
         json: String,
         manifestUrl: String,
         publicKeyPem: String = UpdateSigning.RELEASE_PUBLIC_KEY_PEM,
+        keyRing: Map<String, String> = UpdateSigning.releaseKeyRing(),
     ): UpdateManifest {
         if (!UpdateSigning.isSecureHttpUrl(manifestUrl)) {
             throw IOException("更新清单地址必须使用 HTTPS（仅本机回环测试允许 HTTP）")
@@ -112,7 +113,18 @@ internal object UpdateManifestParser {
         if (size <= 0L) throw IOException("更新清单缺少有效的安装包大小")
         val signature = root.optString("signature").trim()
         if (signature.isEmpty()) throw IOException("更新清单缺少维护者签名")
-        if (!UpdateSigning.verify(versionCode, versionName, apk, sha256, size, notes, signature, publicKeyPem, mirrorsRaw)) {
+        if (root.has("keyId")) {
+            // Key-rotation-ready format: keyId selects an embedded key and the signature covers the
+            // v2 canonical payload (which includes the keyId). Never fall back to v1 for a keyId
+            // manifest, and never fall back to the default key for an unknown id.
+            val keyId = root.optString("keyId", "").trim()
+            if (!UpdateSigning.isValidKeyId(keyId)) throw IOException("更新清单中的签名密钥标识无效")
+            val selectedKey = keyRing[keyId]
+                ?: throw IOException("更新清单使用了当前版本尚未支持的签名密钥（keyId=$keyId）；请先升级到支持该密钥的版本")
+            if (!UpdateSigning.verifyWithKeyId(keyId, versionCode, versionName, apk, sha256, size, notes, signature, selectedKey, mirrorsRaw)) {
+                throw IOException("更新清单签名验证失败：内容可能被篡改或不是声谈官方发布")
+            }
+        } else if (!UpdateSigning.verify(versionCode, versionName, apk, sha256, size, notes, signature, publicKeyPem, mirrorsRaw)) {
             throw IOException("更新清单签名验证失败：内容可能被篡改或不是声谈官方发布")
         }
         val resolved = try {

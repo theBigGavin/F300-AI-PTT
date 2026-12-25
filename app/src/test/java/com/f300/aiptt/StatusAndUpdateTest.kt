@@ -1,7 +1,9 @@
 package com.f300.aiptt
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.security.KeyPair
@@ -72,10 +74,17 @@ class StatusAndUpdateTest {
         size: Long,
         notes: String,
         mirrors: List<String> = emptyList(),
+        keyId: String? = null,
+        keys: KeyPair = testKeys,
     ): String {
         val signer = Signature.getInstance("SHA256withRSA")
-        signer.initSign(testKeys.private)
-        signer.update(UpdateSigning.canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes, mirrors))
+        signer.initSign(keys.private)
+        val payload = if (keyId != null) {
+            UpdateSigning.canonicalPayloadV2(keyId, versionCode, versionName, apkUrl, sha256, size, notes, mirrors)
+        } else {
+            UpdateSigning.canonicalPayload(versionCode, versionName, apkUrl, sha256, size, notes, mirrors)
+        }
+        signer.update(payload)
         return Base64.getEncoder().encodeToString(signer.sign())
     }
 
@@ -87,16 +96,22 @@ class StatusAndUpdateTest {
         size: Long = 123456,
         notes: String = "修复界面问题",
         mirrors: List<String> = emptyList(),
-        signature: String? = sign(versionCode, versionName, apkUrl, sha256, size, notes, mirrors),
+        keyId: String? = null,
+        signerKeys: KeyPair = testKeys,
+        signature: String? = sign(versionCode, versionName, apkUrl, sha256, size, notes, mirrors, keyId, signerKeys),
     ): String = buildString {
         append("{\"versionCode\":$versionCode,\"versionName\":\"$versionName\",\"apkUrl\":\"$apkUrl\",\"sha256\":\"$sha256\",\"size\":$size,\"notes\":\"$notes\"")
         if (mirrors.isNotEmpty()) append(",\"mirrors\":[" + mirrors.joinToString(",") { "\"$it\"" } + "]")
+        if (keyId != null) append(",\"keyId\":\"$keyId\"")
         if (signature != null) append(",\"signature\":\"$signature\"")
         append("}")
     }
 
-    private fun parse(json: String, manifestUrl: String = "https://updates.example.test/shengtan/update.json") =
-        UpdateManifestParser.parse(json, manifestUrl, testPublicPem)
+    private fun parse(
+        json: String,
+        manifestUrl: String = "https://updates.example.test/shengtan/update.json",
+        keyRing: Map<String, String> = UpdateSigning.releaseKeyRing(),
+    ) = UpdateManifestParser.parse(json, manifestUrl, testPublicPem, keyRing)
 
     @Test
     fun updateManifestResolvesRelativeApkAndNormalizesFingerprint() {
@@ -227,5 +242,58 @@ class StatusAndUpdateTest {
         // Any change to a signed field must fail under the real embedded key as well.
         val tampered = json.replace("\"versionCode\": 32", "\"versionCode\": 33")
         assertThrows(IOException::class.java) { UpdateManifestParser.parse(tampered, "https://updates.example.invalid/update.json") }
+    }
+
+    @Test
+    fun keyIdManifestVerifiesWithMatchingEmbeddedKeyAndBindsKeyIdAndPrefix() {
+        val ring = mapOf("release-2026" to testPublicPem, "release-2027" to otherPublicPem)
+        val json = manifestJson(versionCode = 7, keyId = "release-2026")
+        val manifest = parse(json, keyRing = ring)
+        assertEquals(7, manifest.versionCode)
+        assertEquals("https://updates.example.test/shengtan/downloads/app.apk", manifest.apkUrl)
+
+        // Swapping only the keyId (even to another key present in the ring) breaks the bound signature.
+        assertThrows(IOException::class.java) {
+            parse(json.replace("\"keyId\":\"release-2026\"", "\"keyId\":\"release-2027\""), keyRing = ring)
+        }
+        // Any tampered signed field still fails under v2.
+        assertThrows(IOException::class.java) { parse(json.replace("修复界面问题", "修复界面"), keyRing = ring) }
+        // A v2 manifest signed by the wrong private key fails even when its keyId exists in the ring.
+        assertThrows(IOException::class.java) {
+            parse(manifestJson(versionCode = 7, keyId = "release-2026", signerKeys = otherKeys), keyRing = ring)
+        }
+        // A legacy v1 signature cannot be reused on a manifest that claims a keyId.
+        val legacySignature = sign(6, "0.2.4", "downloads/app.apk", "AB".repeat(32), 123456, "修复界面问题")
+        assertThrows(IOException::class.java) {
+            parse(manifestJson(keyId = "release-2026", signature = legacySignature), keyRing = ring)
+        }
+        // Dropping keyId from a v2 manifest makes legacy v1 verification fail (no downgrade).
+        assertThrows(IOException::class.java) {
+            parse(json.replace(",\"keyId\":\"release-2026\"", ""), keyRing = ring)
+        }
+    }
+
+    @Test
+    fun unknownKeyIdIsRejectedWithUpgradeGuidanceAndInvalidIdsAreRejected() {
+        val unknown = assertThrows(IOException::class.java) {
+            parse(manifestJson(keyId = "release-2027", signerKeys = otherKeys), keyRing = mapOf("release-2026" to testPublicPem))
+        }
+        assertTrue("unexpected message: ${unknown.message}", unknown.message!!.contains("尚未支持的签名密钥"))
+        assertTrue("missing keyId in message: ${unknown.message}", unknown.message!!.contains("release-2027"))
+        assertTrue("missing upgrade guidance: ${unknown.message}", unknown.message!!.contains("升级"))
+        // Production default keyring currently knows only the current release key id.
+        val productionUnknown = assertThrows(IOException::class.java) {
+            UpdateManifestParser.parse(manifestJson(keyId = "release-2099", signerKeys = otherKeys), "https://updates.example.invalid/update.json")
+        }
+        assertTrue(productionUnknown.message!!.contains("尚未支持的签名密钥"))
+        for (bad in listOf("", "bad id", "key/id", "密钥", "x".repeat(65))) {
+            assertThrows("invalid keyId should be rejected: '$bad'", IOException::class.java) {
+                parse(manifestJson(keyId = bad, signerKeys = otherKeys), keyRing = mapOf("release-2026" to testPublicPem))
+            }
+        }
+        assertEquals(setOf("release-2026"), UpdateSigning.releaseKeyRing().keys)
+        assertEquals(UpdateSigning.RELEASE_PUBLIC_KEY_PEM, UpdateSigning.releaseKeyRing()["release-2026"])
+        assertTrue(UpdateSigning.isValidKeyId("release-2027.1"))
+        assertFalse(UpdateSigning.isValidKeyId("release 2027"))
     }
 }

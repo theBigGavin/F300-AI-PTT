@@ -1,0 +1,10 @@
+{
+  "versionCode": 39,
+  "versionName": "0.4.2-https-keyid",
+  "apkUrl": "https://mirrors.aliyun.com/ubuntu/dists/noble/Release",
+  "sha256": "26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184",
+  "size": 254968,
+  "keyId": "release-2026",
+  "notes": "R134 keyId 轮换就绪自检（非生产更新）：v2 签名载荷绑定 keyId=release-2026；清单由 jsDelivr 公网 HTTPS 提供，apkUrl 为 Aliyun 公开文本（254,968 B），只验证发现新版本，不下载安装。",
+  "signature": "ssbDONep+EPm8eZBbrg5SixzeNUsa3N5J0YOwmZMmYZr67/7apMOeUKH9PXnio8PgxORncmnNBEFlAo/lT0+AHIONcwD6ui8AfHS+ePfRspgOgAyxGIwJvoyogXSgZTS9/bUd216FOu4Tb7poYqufaC3IEd+SWs6C2fjYuSWabIrWt3PxK6WjVvmOK7eeDAXQ/XpcQhrB55bDyiXjh/nlBmXntKcAFaKV+z5Q6CwOLcA+CHdCJB+8Sv18zbJx8rRz4SgBdjK1Ud0xt9ihRRE+AmN+BaQqQe2dLHRFje7EWb81vcowbUB/DBB0jOMQHkwvt5/6oZxRiS0uCRWX7KXqQ=="
+}

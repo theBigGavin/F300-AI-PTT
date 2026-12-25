@@ -1,0 +1,10 @@
+{
+  "versionCode": 39,
+  "versionName": "0.4.2-https-badkeyid",
+  "apkUrl": "https://mirrors.aliyun.com/ubuntu/dists/noble/Release",
+  "sha256": "26758a13cecfaff9ff274d31ea9a4633674a999bd130c09f6ecd66a4b8071184",
+  "size": 254968,
+  "keyId": "release-2099",
+  "notes": "R134 未知 keyId 拒绝自检（非生产更新）：用当前发布密钥签名但声明尚未支持的 keyId=release-2099，预期应用拒绝并提示升级，不显示版本。",
+  "signature": "fi4hzeTJ3HzEf+3pIuoCpMMmBesQOD7xjpyvv+GlprZ8aeVYBXA08JfV+H3fOGqcT7QMiCWn9Nz4a5j3mhHIPSYO2ehcMiwx0UKqTTBxpL6JmjR+mH42iwBxngIybjikG4cc2HqeR46vA2Pv8l9QDcUXsYLOtf+SC09Aei+KS/ArJRIVonMS3gGKIgEmj3Xl6gIts4fMXWzRR32rSEVcBiA+nDSycYKg4UKmM626EDnSQVAVVpyAz4jNqOwudIacb3G0NfM2I4jY/WBMtIgq/Rsin/gkrRBe9tygxOCRU+8483+A5p6MOEHAubA6mpdhVAIKrXUjkjtf77a7eE35gA=="
+}
