@@ -106,6 +106,44 @@ class AuditAnchorReporterTest {
         }
     }
 
+    @Test
+    fun detailedOutcomeCarriesHttpCodeAttemptsClassAndPinnedFlagForStatusFile() {
+        val server = OneShotHttpServer(500, 204)
+        try {
+            val outcome = AuditAnchorReporter.postDetailed("http://127.0.0.1:${server.port}/audit-anchor", "{}", "tok")
+            server.await()
+            assertTrue("204 on second attempt is success", outcome.ok)
+            assertEquals(204, outcome.httpCode)
+            assertEquals("two network attempts were made", 2, outcome.attempts)
+            assertFalse(outcome.pinnedCa)
+            assertNull(outcome.errorClass)
+            assertNull(outcome.errorDetail)
+        } finally {
+            server.close()
+        }
+        val unauthorized = OneShotHttpServer(401)
+        try {
+            val outcome = AuditAnchorReporter.postDetailed("http://127.0.0.1:${unauthorized.port}/audit-anchor", "{}")
+            unauthorized.await()
+            assertFalse(outcome.ok)
+            assertEquals(401, outcome.httpCode)
+            assertEquals("HttpStatus", outcome.errorClass)
+            assertEquals("HTTP 401", outcome.errorDetail)
+            assertEquals("401 is not retried", 1, outcome.attempts)
+        } finally {
+            unauthorized.close()
+        }
+        val refused = AuditAnchorReporter.postDetailed("http://127.0.0.1:1/audit-anchor", "{}")
+        assertFalse(refused.ok)
+        assertNull(refused.httpCode)
+        assertEquals("ConnectException", refused.errorClass)
+        assertEquals("two failed attempts before giving up", 2, refused.attempts)
+        val inactive = AuditAnchorReporter.postDetailed("http://audit.example.com/anchor", "{}")
+        assertFalse(inactive.ok)
+        assertEquals("InactiveConfiguration", inactive.errorClass)
+        assertEquals("no network attempt for inactive configuration", 0, inactive.attempts)
+    }
+
     /** Minimal one-request HTTP server on loopback using only java.net (available in Android unit tests). */
     private class OneShotHttpServer(vararg statusCodes: Int) {
         private val statuses = statusCodes.toList()

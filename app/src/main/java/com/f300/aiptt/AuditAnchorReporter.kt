@@ -96,11 +96,25 @@ internal object AuditAnchorReporter {
      * [trustedCaPem] blank uses the system trust store; non-blank pins the trusted CA bundle for the
      * HTTPS connection (ignored for loopback HTTP).
      */
-    fun post(url: String, json: String, token: String = "", trustedCaPem: String = ""): Boolean {
+    fun post(url: String, json: String, token: String = "", trustedCaPem: String = ""): Boolean =
+        postDetailed(url, json, token, trustedCaPem).ok
+
+    /**
+     * Same delivery semantics as [post] but returns a structured [AuditAnchorReportOutcome]
+     * (HTTP code or sanitized exception class/detail, attempts made, pinned-CA flag) so callers can
+     * persist `audit-anchor-report-status.json` for operators. Error details are bounded here and
+     * again by [AuditAnchorReportStatus]; no token, PEM or anchor body is ever included.
+     */
+    fun postDetailed(url: String, json: String, token: String = "", trustedCaPem: String = ""): AuditAnchorReportOutcome {
         val host = hostOf(url)
         if (!isActive(url, trustedCaPem)) {
             logWarn("post skipped host=$host reason=inactive_configuration")
-            return false
+            return AuditAnchorReportOutcome(
+                ok = false,
+                errorClass = "InactiveConfiguration",
+                errorDetail = "reporting is disabled or the URL/CA configuration is invalid",
+                attempts = 0,
+            )
         }
         val httpsUrl = url.trim().startsWith("https://", ignoreCase = true)
         val pinned = httpsUrl && trustedCaPem.isNotBlank()
@@ -109,12 +123,23 @@ internal object AuditAnchorReporter {
                 pinnedContext(trustedCaPem)
             } catch (error: Exception) {
                 logWarn("post skipped host=$host reason=pinned_ca_unusable ${error.javaClass.simpleName}")
-                return false
+                return AuditAnchorReportOutcome(
+                    ok = false,
+                    errorClass = "PinnedCaUnusable",
+                    errorDetail = error.javaClass.simpleName,
+                    attempts = 0,
+                    pinnedCa = true,
+                )
             }
         } else {
             null
         }
+        var lastHttpCode: Int? = null
+        var lastErrorClass: String? = null
+        var lastErrorDetail: String? = null
+        var attemptsMade = 0
         for (attempt in 1..MAX_ATTEMPTS) {
+            attemptsMade = attempt
             var connection: HttpURLConnection? = null
             var retryable = false
             try {
@@ -141,26 +166,60 @@ internal object AuditAnchorReporter {
                 val code = connection.responseCode
                 if (code in 200..299) {
                     logInfo("post ok host=$host http=$code attempt=$attempt pinnedCa=$pinned")
-                    return true
+                    return AuditAnchorReportOutcome(
+                        ok = true,
+                        httpCode = code,
+                        attempts = attempt,
+                        pinnedCa = pinned,
+                    )
                 }
                 retryable = code == 408 || code == 429 || code in 500..599
+                lastHttpCode = code
+                lastErrorClass = "HttpStatus"
+                lastErrorDetail = "HTTP $code"
                 logWarn("post failed host=$host http=$code retryable=$retryable attempt=$attempt pinnedCa=$pinned")
             } catch (error: Exception) {
                 // Timeout / connection reset / TLS transient etc.: eligible for the single retry.
                 retryable = true
                 val detail = (error.message ?: "").replace('\n', ' ').take(140)
+                lastHttpCode = null
+                lastErrorClass = error.javaClass.simpleName
+                lastErrorDetail = detail.ifEmpty { error.javaClass.name.take(120) }
                 logWarn("post error host=$host attempt=$attempt pinnedCa=$pinned ${error.javaClass.simpleName}: $detail")
             } finally {
                 connection?.disconnect()
             }
-            if (!retryable || attempt >= MAX_ATTEMPTS) return false
+            if (!retryable || attempt >= MAX_ATTEMPTS) {
+                return AuditAnchorReportOutcome(
+                    ok = false,
+                    httpCode = lastHttpCode,
+                    errorClass = lastErrorClass,
+                    errorDetail = lastErrorDetail,
+                    attempts = attemptsMade,
+                    pinnedCa = pinned,
+                )
+            }
             try {
                 Thread.sleep(RETRY_DELAY_MS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return false
+                return AuditAnchorReportOutcome(
+                    ok = false,
+                    httpCode = lastHttpCode,
+                    errorClass = "InterruptedException",
+                    errorDetail = lastErrorDetail ?: "retry wait interrupted",
+                    attempts = attemptsMade,
+                    pinnedCa = pinned,
+                )
             }
         }
-        return false
+        return AuditAnchorReportOutcome(
+            ok = false,
+            httpCode = lastHttpCode,
+            errorClass = lastErrorClass ?: "UnknownError",
+            errorDetail = lastErrorDetail,
+            attempts = attemptsMade,
+            pinnedCa = pinned,
+        )
     }
 }

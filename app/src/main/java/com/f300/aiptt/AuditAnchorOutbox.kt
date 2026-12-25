@@ -136,8 +136,17 @@ class AuditAnchorRetryJobService : JobService() {
         val caPem = config.auditAnchorCaPem
         if (!AuditAnchorReporter.isActive(url, caPem)) return false
         val attempt = AuditAnchorOutbox.recordAttempt(this)
+        val exportedAt = AuditAnchorReportStatus.exportedAtOf(pending)
         worker = Thread({
-            val delivered = AuditAnchorReporter.post(url, pending, config.auditAnchorToken, caPem)
+            val outcome = AuditAnchorReporter.postDetailed(url, pending, config.auditAnchorToken, caPem)
+            val attemptedAt = System.currentTimeMillis()
+            val delivered = outcome.ok
+            AuditAnchorReportStatusStore.write(
+                this,
+                AuditAnchorReportStatus.fromOutcome(
+                    outcome, exportedAt, attemptedAt, pendingRetained = !delivered, retryAttempt = attempt,
+                ),
+            )
             when {
                 delivered -> {
                     AuditAnchorOutbox.clear(this)

@@ -248,18 +248,33 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 Thread({
                     // A fresh anchor supersedes any older pending one; attempt it now and, if it
                     // still fails, keep it in the durable outbox and let JobScheduler retry later.
-                    if (AuditAnchorReporter.post(reportUrl, json, reportToken, reportCaPem)) {
+                    val outcome = AuditAnchorReporter.postDetailed(reportUrl, json, reportToken, reportCaPem)
+                    val attemptedAt = System.currentTimeMillis()
+                    if (outcome.ok) {
                         AuditAnchorOutbox.clear(appContext)
                         AuditAnchorOutbox.cancelRetry(appContext)
+                        AuditAnchorReportStatusStore.write(
+                            appContext,
+                            AuditAnchorReportStatus.fromOutcome(
+                                outcome, exportedAt, attemptedAt, pendingRetained = false, retryAttempt = 0,
+                            ),
+                        )
                     } else {
-                        AuditAnchorOutbox.save(appContext, json)
+                        val pendingSaved = AuditAnchorOutbox.save(appContext, json)
                         AuditAnchorOutbox.scheduleRetry(appContext)
+                        AuditAnchorReportStatusStore.write(
+                            appContext,
+                            AuditAnchorReportStatus.fromOutcome(
+                                outcome, exportedAt, attemptedAt, pendingRetained = pendingSaved, retryAttempt = 0,
+                            ),
+                        )
                     }
                 }, "f300-audit-anchor-report").apply { isDaemon = true }.start()
             } else if (::config.isInitialized && config.loadError == null) {
                 // Reporting explicitly disabled/removed in a valid config: drop any stale pending anchor.
                 AuditAnchorOutbox.clear(applicationContext)
                 AuditAnchorOutbox.cancelRetry(applicationContext)
+                AuditAnchorReportStatusStore.clear(applicationContext)
             }
         }
     }
