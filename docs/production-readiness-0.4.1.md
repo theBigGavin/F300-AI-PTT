@@ -543,3 +543,4 @@
 - 自绘 UI：`TeDialog`/`TeToast`/`TeUiKit.input` 替换全部 App 系统 AlertDialog/Toast/EditText（仅 WiFi 密码对话框保留）；真机切换会话弹窗节点全为 `package=aiptt`。
 - 更新：设备 config 加 `updateUrl=http://127.0.0.1:18080/update-manifest.json`（115 B/0600）；主机签名更新源 `r146-update-www`（pid 26652）+ `adb reverse tcp:18080 tcp:18080`；真机检查更新显示「已是最新版本 v0.4.1（38）」。回环源依赖 USB/主机服务，生产须 HTTPS。
 - 路线图：`docs/dsh-voice-first-roadmap-2026-12-25.md`（消息排队/编辑/删除/插话、模型选择、权限、智能团队协作、压缩上下文、附件处理、存储管理；均待实现）。证据 `round144-146-goal-dialogs-update*`。
+- **R146 干净克隆**：HEAD `48a91eb`（mainDirty=False）克隆 Gradle 5m12s、bridge 24/24、gate 43/43、elapsed 340.8s；五项首次一致，仅 debug 增量 `c78357a9…` 经 `:app:packageDebug --rerun-tasks`（39 tasks，52s）+ `build_release` 归一为 `d0bb2533…`（447,827,977 B），六项全部匹配；无停摆/人工干预；设备仍为 kiosk `e026dec4…`。
