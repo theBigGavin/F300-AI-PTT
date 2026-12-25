@@ -48,6 +48,20 @@ function Remove-DirJunction([string]$Path) {
     if (Test-Path -LiteralPath $Path) { & cmd.exe /c rmdir "`"$Path`"" | Out-Null }
 }
 
+function Stop-CloneGradle([string]$CleanDir) {
+    # A Gradle daemon/worker spawned from the clone can inherit redirected output handles and
+    # keep the wrapper (and the clone directory) busy after build_release.ps1 has finished.
+    # Stop only java.exe processes whose command line references this exact clone directory;
+    # never touch the main tree's daemon or unrelated Gradle jobs.
+    $needle = $CleanDir.TrimEnd('\')
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    foreach ($p in $procs) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+    }
+    return $procs.Count
+}
+
 if (Test-Path -LiteralPath $clean) {
     foreach ($j in '.toolchain', '.cache\onnxruntime-1.28.2', '.keystore') { Remove-DirJunction (Join-Path $clean $j) }
     Remove-Item -LiteralPath $clean -Recurse -Force
@@ -78,22 +92,50 @@ foreach ($forbidden in 'app\build', 'dist') {
 Write-Output "CLEAN-CLONE workdir=$clean"
 
 $log = Join-Path $root '.cache\clean-clone-build.log'
+$errLog = Join-Path $root '.cache\clean-clone-build.err.log'
 $gate = Join-Path $root '.cache\clean-clone-gate.json'
 $bridgeLog = Join-Path $root '.cache\clean-clone-bridge.log'
-if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+foreach ($f in @($log, $errLog)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
 $started = Get-Date
-Push-Location -LiteralPath $clean
-try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $clean 'tools\release\build_release.ps1') -GateReport $gate -BridgeReport $bridgeLog *> $log
-} finally {
-    Pop-Location
+# Start build_release as a separate process with file redirection and poll it, instead of
+# `& powershell ... *> $log` / Start-Process -Wait. The clone's Gradle daemon can inherit the
+# redirected pipe handles and keep an inline/pipeline call waiting for EOF long after the build
+# itself completed (observed in R131: ~15 min stall). File redirection + polling + stopping
+# clone-owned JVMs afterwards makes the wrapper deterministic.
+$buildArgs = @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass',
+    '-File', (Join-Path $clean 'tools\release\build_release.ps1'),
+    '-GateReport', $gate, '-BridgeReport', $bridgeLog
+)
+$buildProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $buildArgs -WorkingDirectory $clean `
+    -RedirectStandardOutput $log -RedirectStandardError $errLog -WindowStyle Hidden -PassThru
+# Cache the OS handle so ExitCode stays readable after the process exits (PowerShell's
+# Start-Process -PassThru otherwise loses it when polling HasExited instead of using -Wait).
+$null = $buildProc.Handle
+$budgetSeconds = 3600
+while (-not $buildProc.HasExited) {
+    if (((Get-Date) - $started).TotalSeconds -gt $budgetSeconds) {
+        try { Stop-Process -Id $buildProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        [void](Stop-CloneGradle $clean)
+        throw "Clean-clone build exceeded ${budgetSeconds}s; see $log"
+    }
+    Start-Sleep -Milliseconds 500
 }
-$buildExit = $LASTEXITCODE
+$buildExit = $buildProc.ExitCode
+if (Test-Path -LiteralPath $errLog) {
+    $errText = Get-Content -LiteralPath $errLog -Raw -ErrorAction SilentlyContinue
+    if ($errText) { Add-Content -LiteralPath $log -Value $errText -Encoding UTF8 }
+}
+$stopped = Stop-CloneGradle $clean
+if ($stopped -gt 0) {
+    Write-Output "CLEAN-CLONE stopped clone Gradle/JVM processes after build: $stopped"
+}
 $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
 Get-Content -LiteralPath $log | Select-String -Pattern '^RELEASE |^BRIDGE |^SHA256 |^RELEASE GATE|^RELEASE BUILD|BUILD SUCCESSFUL|BUILD FAILED' | ForEach-Object { $_.Line }
 if ($buildExit -ne 0) {
     Write-Output "CLEAN-CLONE BUILD FAILED exit=$buildExit elapsed=${elapsed}s log=$log"
     if (-not $Keep) {
+        [void](Stop-CloneGradle $clean)
         foreach ($j in '.toolchain', '.cache\onnxruntime-1.28.2', '.keystore') { Remove-DirJunction (Join-Path $clean $j) }
         Remove-Item -LiteralPath $clean -Recurse -Force
     }
@@ -117,12 +159,14 @@ Write-Output "CLEAN-CLONE compared=$compared mismatches=$($mismatches.Count) ela
 if ($mismatches.Count -gt 0) {
     $mismatches | ForEach-Object { Write-Output "MISMATCH $_" }
     if (-not $Keep) {
+        [void](Stop-CloneGradle $clean)
         foreach ($j in '.toolchain', '.cache\onnxruntime-1.28.2', '.keystore') { Remove-DirJunction (Join-Path $clean $j) }
         Remove-Item -LiteralPath $clean -Recurse -Force
     }
     exit 1
 }
 if (-not $Keep) {
+    [void](Stop-CloneGradle $clean)
     foreach ($j in '.toolchain', '.cache\onnxruntime-1.28.2', '.keystore') { Remove-DirJunction (Join-Path $clean $j) }
     Remove-Item -LiteralPath $clean -Recurse -Force
     Write-Output 'CLEAN-CLONE cleaned up'
