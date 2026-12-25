@@ -236,6 +236,14 @@
 
 **边界**：故障注入未触发真实 PackageInstaller 会话/真实 APK 安装/真实 PENDING/真实 90 s；超时用墙钟（跨进程/重启可用，但人工改时/NTP 跳变影响窗口）；Settings 关闭期间无通知，重开才呈现；延迟消费 PENDING 结果只给重查引导（无下载文件可自动重开安装器）；marker 清空后空 `<map />` 文件保留（同既有结果 store）。
 
+## 4.11 R132：`verify_clean_clone.ps1` 停摆修复与 CLEAN-CLONE PASS 6/6（2026-12-25）
+
+- 根因（R131 实测）：克隆新启动的 Gradle daemon/worker 继承重定向输出句柄，内联 `& powershell … *> $log` 在构建完成后等待管道 EOF → 额外停滞约 15 分钟，需手动终止克隆进程。
+- 修复（`84c7e00`，仅 `tools/release/verify_clean_clone.ps1`）：`Start-Process` + 独立 stdout/stderr 文件重定向并每 500 ms 轮询 `HasExited`；立即 `$null = $buildProc.Handle` 以保留 `ExitCode`；3600 s 预算；非空 stderr 合并进主日志；`Stop-CloneGradle` 仅停止命令行含克隆目录的 `java.exe`，构建后与所有清理分支调用；不再触碰主树 daemon。
+- 验证：PowerShell 解析 OK；子进程冒烟返回 exit 7；HEAD `84c7e00`（mainDirty=False）干净克隆：Gradle `BUILD SUCCESSFUL in 8m 36s`、BRIDGE 22/22、gate 43/43、**六项全部 MATCH**、`compared=6 mismatches=0 elapsed=548.9s`、clone 自动清理、**CLEAN-CLONE PASS**；无人工干预、无残留克隆 JVM。wrapper 548.9s vs Gradle 516s，仅 ~33s 额外开销。
+- 产物不变：kiosk `d663d050…`（297,284,675 B）等六项哈希与 R131 归一后一致；示例清单 canonical `4a88d7b9…1a135321` 不变。托管 CI 对 `84c7e00` run 51704210901 success。
+- 边界：仅本机 Windows/PS5.1；杀进程过滤仅 java.exe+克隆路径；超时 1h；单次 PASS。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -246,6 +254,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 128（R132）：修复 verify_clean_clone 包装器停摆（`84c7e00`；Start-Process 文件重定向+轮询+Handle 缓存+仅停克隆 JVM）；HEAD `84c7e00` 干净克隆 **CLEAN-CLONE PASS 6/6，compared=6 mismatches=0，elapsed 548.9s（构建 8m36s）**，无人工干预；产物/清单不变（kiosk `d663d050…`）；托管 CI run 51704210901 success；无产品/APK 改动）。
 - Round 126（R131）：静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复（产品改动；`UpdateInstallInFlight`+`UpdateInstallInFlightStore`；`UpdateInstallInFlightTest` 5 项；JVM 59/288；真机故障注入：新 marker 恢复 `正在后台安装更新…`+disabled、同会话跨 90 s → `后台安装等待超时（90 秒）…`+`再次尝试` 且 marker 清空、过期 marker 立即超时、PENDING 结果 → `需要确认安装`+重查引导并清空、SUCCESS 结果 → 正常更新区并清空；新 kiosk `d663d050…` 297,284,675 B 已安装；示例清单重签 canonical `4a88d7b9…1a135321`；旧 `1ec61b2f…` 被取代；真实安装会话仍未触发）。
 - Round 125（R130）：host-ci 供应链加固（Actions 锁定 commit SHA、persist-credentials:false、Python compileall + Node --check 步骤、Dependabot 仅非主更新；commit c6df410/eb273e3；run 51569537501/51570543841 completed/success，badge passing；Dependabot 3 个主版本 PR 未合并；无产品/APK 改动）。
 - Round 124（R129）：公网 HTTPS 更新运输端到端自检（纯验证；发布密钥签名的非生产自检清单 `f196d95` 经 jsDelivr 公网 HTTPS 提供：直连 → `发现 v0.4.2-https-public` → `更新包不是声谈安装包`；镜像回退 → `发现 v0.4.2-https-mirror` → `更新包不是声谈安装包（已尝试 2 个更新源）`；两次 updates 空、版本 38/base SHA 不变；清理后 boot 226、kiosk 未变、LOCKED、无新崩溃；无产品/APK 改动）。
