@@ -104,4 +104,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_fr
 - 实测（R136）：`Watch -WatchIntervalSeconds 5` → 强杀受管 frpc（pid 21172，10:51:18）→ watchdog 10:51:21 检测并调用 Start → 10:51:23 新 frpc pid 30264 上线、`restarts=1/lastStartExit=0`、隧道 `/health` 恢复 200（中断约 5 s）。`Unwatch` 只停 watchdog、frpc 继续 200；`Stop` 在 watchdog 运行时 `watchdogStopped=1` 同时停两者，12 s 后无重新拉起且 `/health` 失败；再次 `Watch` 恢复（watchdog pid 25308 / frpc 27592 / interval 10）。
 - 边界：若 **watchdog 进程自身被结束或主机重启**，且未启用登录自启，则无人监督/不会自动恢复；本轮未注册自启，也未做真实系统重启验证。watchdog 只负责重启受管 frpc，不修复 frps/网络/凭据/证书问题；频繁重启仍应查看 `agent-frpc-watchdog.log` 与最新 `agent-dsh-*.log`。分发签名/AV 问题仍在。
 
+**R136 长期观察更正（11:01 复核）**：上述「再次 `Watch` 恢复」只证明 watchdog 存活期间的进程强杀可自愈。将受监督实例持续观察 7 分钟后发现：10:56:14 watchdog 心跳停止、10:56:17 受管 frpc 也消失且 `agent-dsh-20261225-105226.err.log` 记录 `^C`，两者同时被 console Ctrl+C/关闭类信号终止，期间 watchdog 来不及重启、`/health` 在 11:01 失败；历史 err 日志（12-24 15:28、12-23 18:10）也有 `^C`。**结论：`Watch` 不是完整的长期保活方案**；需改为无 console/服务/登录自启的启动方式并定位 Ctrl+C 来源，且未注册自启。11:02:24 已再次 `Watch`（watchdog 26540 / frpc 13556），11:02:31 `/health` 200；长期存活尚未证明。详见 `verification/audit-2026-12-21/round136-frpc-watchdog/postcheck-1101-observation.txt`。
+
 注意：Microsoft Defender 会把官方 frp 0.72.1 Windows zip 报为威胁（误报），正式分发需代码签名/白名单或改用自研隧道 SDK；详见 `docs/production-readiness-0.4.1.md` §4.1 产品化缺口。
