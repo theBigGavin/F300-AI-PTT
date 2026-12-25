@@ -1,6 +1,10 @@
 package com.f300.aiptt
 
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Structured result of one audit-anchor delivery attempt (Round 133).
@@ -74,6 +78,36 @@ internal object AuditAnchorReportStatus {
         JSONObject(anchorJson).optLong("exportedAt", 0L).takeIf { it > 0L }
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Short operator-facing line shown under the audit integrity row in Settings (and mirrored to
+     * its contentDescription). Never includes token/PEM/URL/anchor body: only the status fields.
+     * Example: `审计上报：成功 · HTTP 200 · 10-25 10:09:04 · 固定 CA`
+     *          `审计上报：失败 · 10-25 10:09:39 · SSLHandshakeException: Trust anchor … · 待补发`
+     */
+    fun describe(status: Status, timeZone: TimeZone = TimeZone.getDefault()): String {
+        val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).apply { this.timeZone = timeZone }.format(Date(status.attemptedAt))
+        if (status.ok) {
+            val parts = mutableListOf("成功")
+            status.httpCode?.let { parts += "HTTP $it" }
+            parts += time
+            if (status.pinnedCa) parts += "固定 CA"
+            if (status.attempts > 1) parts += "尝试 ${status.attempts} 次"
+            if (status.retryAttempt > 0) parts += "后台重试 #${status.retryAttempt}"
+            return "审计上报：" + parts.joinToString(" · ")
+        }
+        val parts = mutableListOf("失败", time)
+        val combined = listOfNotNull(
+            status.errorClass?.trim()?.takeIf { it.isNotEmpty() },
+            status.errorDetail?.trim()?.takeIf { it.isNotEmpty() },
+        ).joinToString(": ")
+        if (combined.isNotEmpty()) {
+            parts += if (combined.length > 56) combined.take(56).trimEnd() + "…" else combined
+        }
+        if (status.pendingRetained) parts += "待补发"
+        if (status.retryAttempt > 0) parts += "后台重试 #${status.retryAttempt}"
+        return "审计上报：" + parts.joinToString(" · ")
     }
 
     fun toJson(status: Status): String {

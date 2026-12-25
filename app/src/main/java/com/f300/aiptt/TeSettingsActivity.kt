@@ -427,8 +427,8 @@ class TeSettingsActivity : Activity() {
         updateSub = update.second; updateButton = update.third
         rows.addView(update.first)
         addView(rows)
-        auditSub = ui.txt("审计完整性：检查中…", 11f, palette.muted).apply {
-            setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(3)); maxLines = 3
+    auditSub = ui.txt("审计完整性：检查中…", 11f, palette.muted).apply {
+        setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(3)); maxLines = 6
             contentDescription = "Kiosk 审计完整性状态"
         }
         addView(auditSub)
@@ -749,14 +749,21 @@ class TeSettingsActivity : Activity() {
             signer = AndroidKeyStoreAuditSigner,
             requireMac = AndroidKeyStoreAuditSigner.hasKey(),
         )
-        auditSub.text = KioskAuditAnchor.statusLine(
+        val auditText = KioskAuditAnchor.statusLine(
             result.ok, result.reason, result.chainedLines, result.macProtectedLines, result.macVerified, result.head,
         )
+        // Latest remote-reporting outcome (R133 status file, R137 on-device display): shown only when
+        // reporting is active/has attempted, never includes token/PEM/URL/anchor body.
+        val reportLine = runCatching {
+            AuditAnchorReportStatusStore.read(this)?.let { AuditAnchorReportStatus.describe(it) }
+        }.getOrNull()
+        auditSub.text = if (reportLine != null) "$auditText\n$reportLine" else auditText
         // The short fingerprint on screen is for out-of-band recording; the full head + MAC start
         // sequence stay available to accessibility/exact comparison without exposing secrets.
-        auditSub.contentDescription = KioskAuditAnchor.contentDescription(
+        val auditDescription = KioskAuditAnchor.contentDescription(
             result.ok, result.reason, result.head, result.macFromSeq, result.chainedLines, result.macProtectedLines,
         )
+        auditSub.contentDescription = if (reportLine != null) "$auditDescription；$reportLine" else auditDescription
         auditSub.setTextColor(if (result.ok) positiveTeal else palette.danger)
         // Machine-readable anchor for external custody/collection (MDM/adb pull/ticket). Best effort:
         // an unavailable external directory must never break the Settings screen.

@@ -43,4 +43,15 @@ internal object AuditAnchorReportStatusStore {
         } catch (_: Exception) {
         }
     }
+
+    /** Reads the latest status file for display; null when reporting was never attempted/disabled or unreadable. */
+    fun read(context: Context): AuditAnchorReportStatus.Status? {
+        return try {
+            val file = statusFile(context) ?: return null
+            if (!file.isFile) return null
+            AuditAnchorReportStatus.fromJson(file.readText(Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

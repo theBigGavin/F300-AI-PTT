@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 /**
  * Round 133: pure model for `audit-anchor-report-status.json`, written next to `audit-anchor.json`
@@ -118,5 +119,56 @@ class AuditAnchorReportStatusTest {
         assertNull(AuditAnchorReportStatus.fromJson("not json"))
         assertNull(AuditAnchorReportStatus.fromJson("""{"schema":"other/1","ok":true}"""))
         assertNull(AuditAnchorReportStatus.fromJson("""{"ok":true}"""))
+    }
+
+    @Test
+    fun describeSuccessShowsHttpCodeTimePinnedCaAndRetryInfo() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val base = AuditAnchorReportStatus.Status(
+            exportedAt = 1L, attemptedAt = 0L, ok = true, httpCode = 200, errorClass = null, errorDetail = null,
+            attempts = 1, pinnedCa = true, pendingRetained = false, retryAttempt = 0,
+        )
+        assertEquals("审计上报：成功 · HTTP 200 · 01-01 00:00:00 · 固定 CA", AuditAnchorReportStatus.describe(base, utc))
+        val retried = base.copy(httpCode = 204, attempts = 2, pinnedCa = false, retryAttempt = 3)
+        assertEquals(
+            "审计上报：成功 · HTTP 204 · 01-01 00:00:00 · 尝试 2 次 · 后台重试 #3",
+            AuditAnchorReportStatus.describe(retried, utc),
+        )
+    }
+
+    @Test
+    fun describeFailureTruncatesDetailAndShowsPendingAndRetryFlags() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val fail = AuditAnchorReportStatus.Status(
+            exportedAt = 1L, attemptedAt = 0L, ok = false, httpCode = null,
+            errorClass = "SSLHandshakeException",
+            errorDetail = "java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
+            attempts = 2, pinnedCa = false, pendingRetained = true, retryAttempt = 1,
+        )
+        val text = AuditAnchorReportStatus.describe(fail, utc)
+        assertTrue(text, text.startsWith("审计上报：失败 · 01-01 00:00:00 · SSLHandshakeException: "))
+        assertTrue("long detail is truncated with an ellipsis: $text", text.contains("…"))
+        assertTrue(text.endsWith("· 待补发 · 后台重试 #1"))
+        assertFalse("tail beyond the cap is hidden: $text", text.contains("not found."))
+        assertFalse(text.contains("token", ignoreCase = true))
+        assertFalse(text.contains("BEGIN"))
+        val gaveUp = fail.copy(pendingRetained = false, retryAttempt = 5)
+        val ended = AuditAnchorReportStatus.describe(gaveUp, utc)
+        assertFalse("gave-up status must not claim pending", ended.contains("待补发"))
+        assertTrue(ended.contains("后台重试 #5"))
+        val httpFail = AuditAnchorReportStatus.Status(
+            1L, 0L, false, 503, "HttpStatus", "HTTP 503", 2, false, pendingRetained = true, retryAttempt = 0,
+        )
+        assertEquals("审计上报：失败 · 01-01 00:00:00 · HttpStatus: HTTP 503 · 待补发", AuditAnchorReportStatus.describe(httpFail, utc))
+    }
+
+    @Test
+    fun describeUsesTheProvidedTimeZoneAndHandlesMissingErrorFields() {
+        val fail = AuditAnchorReportStatus.Status(
+            exportedAt = null, attemptedAt = 0L, ok = false, httpCode = null, errorClass = null, errorDetail = null,
+            attempts = 2, pinnedCa = false, pendingRetained = true, retryAttempt = 0,
+        )
+        assertEquals("审计上报：失败 · 01-01 00:00:00 · 待补发", AuditAnchorReportStatus.describe(fail, TimeZone.getTimeZone("UTC")))
+        assertEquals("审计上报：失败 · 01-01 08:00:00 · 待补发", AuditAnchorReportStatus.describe(fail, TimeZone.getTimeZone("Asia/Shanghai")))
     }
 }
