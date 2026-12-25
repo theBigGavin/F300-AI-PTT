@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `1ec61b2f21c200642dca582c9b249b2145e251d5dc69ccd5a23a1f78bb8de9c0`（R126 新最终构建，297,284,675 B；旧 R124 `bccfd8ce…`/R123 `a237bebf…` 等已被取代）
-- 设备当前安装：kiosk `1ec61b2f…`，`lastUpdateTime=2026-12-24 17:43:23`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`（R127 18:07 有意重启 225→226），Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `d663d050f6b691cd830b42f4441786ef99e49c6e4d8ff6710375147743931891`（R131 新最终构建，297,284,675 B；旧 R126 `1ec61b2f…`/R124 `bccfd8ce…` 等已被取代）
+- 设备当前安装：kiosk `d663d050…`，`lastUpdateTime=2026-12-24 19:06:27`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -32,6 +32,7 @@
 | 审计锚点真实公网 HTTPS（R125） | 设备 R124 `bccfd8ce…`：`https://echo.zuplo.io/post`（GTS R4→GlobalSign Root CA）→ 两次启动均无待发/无重试任务、锚点 exportedAt 更新 → 真实公网 HTTPS POST 2xx 成功；`https://ntfy.sh`、`https://httpbin.org/post`（LE YE1/YE2→Root YE→ISRG X2/X1）主机同请求 200，但设备 DNS 解析后 TLS 失败 → 待发 400 B + attempts=1 + 持久重试任务保留。设备 148 个系统根含 GlobalSign/DigiCert/USERTrust，**无 ISRG/GTS/Amazon 等新根**。生产管理端需用 Android 7.1 可验证的链或应用内 CA 固定；outbox 失败关闭行为符合设计 | `round125-real-https-audit.json`、`round125-https/` |
 | 审计锚点 CA 固定（R126） | `auditAnchorCaPem`（私有 config.json 可选 PEM CA；仅信任该 CA、保持主机名校验）；`AuditAnchorReporter` 用其建 SSLContext；`F300AuditAnchor` 成功/失败诊断日志（不含 token/正文/PEM）。JVM `AuditAnchorTlsPinnedTest` 5 项（真实 TLS：CA 固定成功、错误 CA/默认库拒绝、无效 CA 不连接）；总 58 suites/283 tests。真机 kiosk `1ec61b2f…`：本机 TLS 服务+测试 CA（SAN 127.0.0.1）下两次 POST 400 B 送达，`Authorization: Bearer r126-demo-token`、头/正文/exportedAt 全部正确、无待发/任务；去掉 CA 后 TLS 失败、服务器 0 新请求、待发 400 B+重试任务保留、logcat 明确 `Trust anchor for certification path not found`。结论：私有 CA/自签管理端可用固定 CA 接入；生产管理端可用受控 CA 或兼容公网链 | `round126-audit-ca-pinning.json`、`round126-tls/` |
 | 审计锚点待发跨真实重启补发（R127） | 端点不可达时启动 → 待发 400 B + PERSISTED 任务（min 5s/backoff 10s）→ `adb reboot`（boot 225→226，Kiosk 自动恢复）→ 重启后端点仍不可达：onResume 新锚点 exportedAt 1798106888357 覆盖待发，JobScheduler 于 18:08:16/18:08:26 自动重试 refused → 18:08:42 服务器+reverse 就绪 → 18:08:47 `post ok`、18:08:49 服务器收到 400 B `exportedAt=1798106888357`（与待发/本地一致）→ 待发清除、任务取消；无需用户操作。清理后 boot 226、kiosk 未变、无待发/任务、审计/config 未动。边界：送达的是重启后新锚点；Kiosk 自动启动重排任务，未隔离“未被重排的持久任务独立触发” | `round127-reboot-outbox.json`、`round127-outbox/` |
+| 静默安装进行中状态/90 秒超时（R131） | 静默安装启动落盘私有标记（仅起始时间+目标版本），Settings 销毁/进程重启后再开可恢复等待并继续 90 s 墙钟超时；任何持久化结果优先并清 marker。JVM `UpdateInstallInFlightTest` 5 项（严格 >90 s 边界、倒计时钳制、文案、marker 内容）；总 59 suites/288 tests。真机故障注入（R131 kiosk `d663d050…`）：新 marker → `正在后台安装更新…` + `正在安装…` disabled；同一会话跨 90 s → `后台安装未完成 / 后台安装等待超时（90 秒）… / 再次尝试`、marker 清空；过期 marker 立即超时；PENDING 结果 → `需要确认安装` + 重查引导、清空；SUCCESS 结果 → 正常更新区、清空。**边界：故障注入非真实安装会话；真实 PENDING/90 s/断电仍未实触发** | `round131-silent-install-resume.json`、`round131-silent-install-resume/` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
 | Kiosk/安全 | PIN PBKDF2 哈希、错误锁定/跨重启冷却、re-arm；审计单调锚点+哈希链+Android Keystore HMAC+应用内校验；root 重算/降级均被设备检测；恢复后绿色 | `round80-keystore-hmac-kiosk-audit.json`、`round80-settings-*` |
@@ -215,6 +216,26 @@
 - 托管验证（API 本轮限流 → 公开 Actions HTML 内嵌数据 + badge）：badge `host-ci - passing`；加固提交 run **51569537501**、Dependabot 微调 run **51570543841** 均 `WORKFLOW_RUN_STATUS_COMPLETED / WORKFLOW_RUN_CONCLUSION_SUCCESS`；Dependabot PR 运行 51569896014、51570034375、51570043165 亦 completed/success。
 - 边界：未取 API job/step 明细；固定在较旧主版本线；branch protection 未配置；托管 CI 仍仅主机侧测试/语法检查。无产品/APK 改动。
 
+## 4.10 R131：静默安装进行中状态持久化与跨重建 90 秒超时恢复（产品改动，2026-12-24 19:00–19:15）
+
+**问题**：`silentInstallInProgress`/`silentInstallStartedAt` 原为 `TeSettingsActivity` 字段；安装期间离开设置页或 Activity 被销毁后，90 秒超时与等待状态随 Activity 丢失；若 PackageInstaller 结果迟到或不返回，重新打开设置页没有提示。
+
+**实现**：新增 `UpdateInstallInFlight`（`TIMEOUT_MS=90_000L`、严格 `>`、`remainingMs`、安装/超时节文案）+ `UpdateInstallInFlightStore`（私有 prefs `update_install_inflight`：`startedAtWallMs`、`versionName`、`versionCode`；无秘密）+ `SilentInstallMarker`。`TeSettingsActivity`：启动成功写 marker（墙钟），`onResume` 先消费持久化结果（SUCCEEDED/PENDING/FAILED 任意结果都清 marker），否则 `resumeSilentInstallIfAny()`：超时 → 清 marker 并显示原超时失败文案；未超时 → 恢复 `正在后台安装更新…`、原起始时间、disabled 按钮并继续轮询；`pollSilentInstall` 消费结果/超时均清 marker；`onDestroy` 保留 marker。新增 `UpdateInstallInFlightTest` 5 项；JVM **59 suites / 288 tests**，bridge 22/22，gate 43/43。
+
+**真机故障注入（R131 kiosk `d663d050…`；root 写入私有 prefs，非真实 PackageInstaller 会话）**：
+
+| 注入 | 设置页表现 | 清理 |
+|---|---|---|
+| 新 marker（`0.4.2-self-test`/BUILD 39）冷启动打开 | `正在后台安装更新…`；详情 `静默安装 v0.4.2-self-test（BUILD 39）…保留本机数据…`；`正在安装…` disabled | marker 保留（进行中） |
+| 同会话等待跨过 90 s（host 计时 98.9 s 检查） | `后台安装未完成`；`后台安装等待超时（90 秒）；更新包仍保存在本机，可点右侧按钮重新尝试。`；`再次尝试` enabled | marker 清空为 `<map />` |
+| 95 s 前开始的过期 marker 冷启动打开 | 立即显示同一超时提示 | 立即清空 |
+| 持久化 `STATUS_PENDING_USER_ACTION(-1)`（`0.4.2-pending-test`/39）+ 新 marker | `需要确认安装`；`系统要求手动确认本次安装（v0.4.2-pending-test / BUILD 39）。请点「重新检查」重新获取更新后再次安装。`；`重新检查` | 结果+marker 均清空 |
+| 持久化 `STATUS_SUCCESS(0)` + 新 marker | 正常更新区 `v0.4.1 / BUILD 38` + `检查更新`；无过期提示 | 结果+marker 均清空 |
+
+清理后最终：boot 226、kiosk `d663d050…`、LOCKED、锚点 exportedAt 1798110739509、审计 3056B+189B 链与 47B config 未动、无待发、外部文件仅 `audit-anchor.json`+`updates/`（空）、隧道 `/health` 200、LED 绿色、无新崩溃、host frpc 20888。次晨 08:36 设备同构建/同 boot 在线。
+
+**边界**：故障注入未触发真实 PackageInstaller 会话/真实 APK 安装/真实 PENDING/真实 90 s；超时用墙钟（跨进程/重启可用，但人工改时/NTP 跳变影响窗口）；Settings 关闭期间无通知，重开才呈现；延迟消费 PENDING 结果只给重查引导（无下载文件可自动重开安装器）；marker 清空后空 `<map />` 文件保留（同既有结果 store）。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -225,6 +246,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 126（R131）：静默安装进行中状态持久化与跨 Settings 重建/进程重启的 90 秒超时恢复（产品改动；`UpdateInstallInFlight`+`UpdateInstallInFlightStore`；`UpdateInstallInFlightTest` 5 项；JVM 59/288；真机故障注入：新 marker 恢复 `正在后台安装更新…`+disabled、同会话跨 90 s → `后台安装等待超时（90 秒）…`+`再次尝试` 且 marker 清空、过期 marker 立即超时、PENDING 结果 → `需要确认安装`+重查引导并清空、SUCCESS 结果 → 正常更新区并清空；新 kiosk `d663d050…` 297,284,675 B 已安装；示例清单重签 canonical `4a88d7b9…1a135321`；旧 `1ec61b2f…` 被取代；真实安装会话仍未触发）。
 - Round 125（R130）：host-ci 供应链加固（Actions 锁定 commit SHA、persist-credentials:false、Python compileall + Node --check 步骤、Dependabot 仅非主更新；commit c6df410/eb273e3；run 51569537501/51570543841 completed/success，badge passing；Dependabot 3 个主版本 PR 未合并；无产品/APK 改动）。
 - Round 124（R129）：公网 HTTPS 更新运输端到端自检（纯验证；发布密钥签名的非生产自检清单 `f196d95` 经 jsDelivr 公网 HTTPS 提供：直连 → `发现 v0.4.2-https-public` → `更新包不是声谈安装包`；镜像回退 → `发现 v0.4.2-https-mirror` → `更新包不是声谈安装包（已尝试 2 个更新源）`；两次 updates 空、版本 38/base SHA 不变；清理后 boot 226、kiosk 未变、LOCKED、无新崩溃；无产品/APK 改动）。
 - Round 123（R128）：托管 CI GitHub Actions `host-ci.yml` 上线并验证首次运行成功（commit `3ed90e4`，run 51564912233，completed/success，约 24s；Python invite 4 项 + scorer 6 项 + bridge 22/22）；无产品/APK 改动，kiosk `1ec61b2f…` 未变）。

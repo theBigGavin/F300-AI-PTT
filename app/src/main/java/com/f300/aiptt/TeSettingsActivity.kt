@@ -25,8 +25,6 @@ import android.widget.TextView
 import java.io.File
 import java.util.Locale
 
-private const val SILENT_INSTALL_TIMEOUT_MS = 90_000L
-
 /**
  * TE-native settings page. All controls are wired to the same preferences/services as the legacy
  * page: theme round-trip, Agent management entry, Matcha/Piper preview, network, Kiosk and updates.
@@ -73,7 +71,7 @@ class TeSettingsActivity : Activity() {
     private var updateError = false
     private var silentInstallInProgress = false
     private var persistedInstallNoticeShown = false
-    private var silentInstallStartedAt = 0L
+    private var silentInstallStartedWallMs = 0L
     private var silentInstallManifest: UpdateManifest? = null
     private val positiveTeal: Int
         get() = palette.tealInk
@@ -162,6 +160,8 @@ class TeSettingsActivity : Activity() {
                 )
             }
         }
+        showPersistedInstallNoticeIfAny()
+        resumeSilentInstallIfAny()
         if (silentInstallInProgress) {
             pollSilentInstall()
             if (silentInstallInProgress) {
@@ -169,7 +169,6 @@ class TeSettingsActivity : Activity() {
                 handler.postDelayed(silentInstallPoll, 200)
             }
         }
-        showPersistedInstallNoticeIfAny()
     }
 
     /**
@@ -179,12 +178,45 @@ class TeSettingsActivity : Activity() {
      */
     private fun showPersistedInstallNoticeIfAny() {
         if (persistedInstallNoticeShown || silentInstallInProgress || awaitingInstallerReturn) return
-        val notice = UpdateInstallNotice.forPersisted(UpdateInstallResultStore.read(this)) ?: return
+        val record = UpdateInstallResultStore.read(this) ?: return
         persistedInstallNoticeShown = true
         UpdateInstallResultStore.clear(this)
+        // Any recorded result (SUCCEEDED/PENDING_USER_ACTION/FAILED) ends the in-flight wait.
+        UpdateInstallInFlightStore.clear(this)
+        val notice = UpdateInstallNotice.forPersisted(record) ?: return
         updateState = UpdateUiState.ERROR_CHECK
         refreshUpdateInfo(notice.title, notice.detail, error = true)
         setUpdateButton(notice.button)
+    }
+
+    /**
+     * Resumes a silent install that was started before this Settings instance existed (BACK/HOME,
+     * process death or activity recreation). If the 90-second window has already elapsed without a
+     * PackageInstaller result, surface the same timeout failure the in-activity poll would show;
+     * otherwise restore the waiting state and keep polling. A persisted result always wins and is
+     * consumed by [showPersistedInstallNoticeIfAny] first.
+     */
+    private fun resumeSilentInstallIfAny() {
+        if (persistedInstallNoticeShown || silentInstallInProgress || awaitingInstallerReturn) return
+        if (UpdateInstallResultStore.read(this) != null) return
+        val marker = UpdateInstallInFlightStore.read(this) ?: return
+        val now = System.currentTimeMillis()
+        updateState = UpdateUiState.READY
+        if (UpdateInstallInFlight.isTimedOut(marker.startedAtWallMs, now)) {
+            UpdateInstallInFlightStore.clear(this)
+            showSilentInstallFailure(UpdateInstallInFlight.DETAIL_TIMEOUT)
+            return
+        }
+        silentInstallInProgress = true
+        silentInstallStartedWallMs = marker.startedAtWallMs
+        silentInstallManifest = null
+        refreshUpdateInfo(
+            UpdateInstallInFlight.TITLE_INSTALLING,
+            UpdateInstallInFlight.installingDetail(marker.versionName, marker.versionCode),
+        )
+        setUpdateButton(UpdateInstallInFlight.BUTTON_INSTALLING)
+        updateButton.isEnabled = false
+        updateButton.alpha = 0.5f
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -919,14 +951,14 @@ class TeSettingsActivity : Activity() {
             val start = DeviceOwnerInstaller.start(this, file, manifest.versionName, manifest.versionCode)
             if (start.started) {
                 silentInstallInProgress = true
-                silentInstallStartedAt = SystemClock.elapsedRealtime()
+                silentInstallStartedWallMs = System.currentTimeMillis()
+                UpdateInstallInFlightStore.save(this, silentInstallStartedWallMs, manifest.versionName, manifest.versionCode)
                 silentInstallManifest = manifest
                 refreshUpdateInfo(
-                    "正在后台安装更新…",
-                    "更新包已校验；正在通过设备所有者通道静默安装 v${manifest.versionName}（BUILD ${manifest.versionCode}）。" +
-                        "安装完成后声谈会重启并保留本机数据，请保持电量充足、不要断电。",
+                    UpdateInstallInFlight.TITLE_INSTALLING,
+                    UpdateInstallInFlight.installingDetail(manifest.versionName, manifest.versionCode),
                 )
-                setUpdateButton("正在安装…")
+                setUpdateButton(UpdateInstallInFlight.BUTTON_INSTALLING)
                 updateButton.isEnabled = false
                 updateButton.alpha = 0.5f
                 handler.removeCallbacks(silentInstallPoll)
@@ -972,6 +1004,7 @@ class TeSettingsActivity : Activity() {
             // The in-activity poll has consumed this result; clear it so reopening Settings does
             // not replay the same notice via showPersistedInstallNoticeIfAny().
             UpdateInstallResultStore.clear(this)
+            UpdateInstallInFlightStore.clear(this)
             when (UpdateInstallResult.phaseFor(record.statusCode)) {
                 UpdateInstallPhase.SUCCEEDED -> {
                     silentInstallInProgress = false
@@ -1006,9 +1039,10 @@ class TeSettingsActivity : Activity() {
                 }
             }
         }
-        if (SystemClock.elapsedRealtime() - silentInstallStartedAt > SILENT_INSTALL_TIMEOUT_MS) {
+        if (UpdateInstallInFlight.isTimedOut(silentInstallStartedWallMs, System.currentTimeMillis())) {
             silentInstallInProgress = false
-            showSilentInstallFailure("后台安装等待超时（90 秒）；更新包仍保存在本机，可点右侧按钮重新尝试。")
+            UpdateInstallInFlightStore.clear(this)
+            showSilentInstallFailure(UpdateInstallInFlight.DETAIL_TIMEOUT)
         }
     }
 
