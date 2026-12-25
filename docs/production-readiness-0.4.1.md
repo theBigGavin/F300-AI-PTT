@@ -286,6 +286,13 @@
 
 **边界**：当前构建仍只内置 `release-2026` 一把生产钥；**未生成、未登记下一把生产私钥，轮换未实际执行**（属发布管理与密钥保管决策）；keyring 编译内置，无远程下发/CRL/HSM/机队版本遥测；旧版客户端只懂 v1/当前钥，切新钥前必须先发含新公钥的版本；真机仅验证「发现新版本」，未下载/安装真实 0.4.2 APK。
 
+## 4.14 R135：签名工具与已提交清单的托管回归测试（2026-12-25）
+
+- 新增 `tools/release/test_sign_update_manifest.py`（4 项）：v1 canonical 冻结；v2 keyId 绑定与 mirrors 尾段一致；CLI 用临时 RSA-2048 + openssl 实测 v1/v2 签名、篡改失败、输入 keyId 自动 v2、非法/空 keyId 拒绝；`deploy/update/test-manifests/*.json` 4 份 + `update-manifest-0.4.1.example.json` 共 5 份已提交清单全部对 `UpdateSigning.kt` 内嵌 `RELEASE_PUBLIC_KEY_PEM` 验签通过。
+- `host-ci.yml` 新增步骤 `Python unit tests (release manifest signer + committed manifests)`（共 9 步）；本地 `Ran 4 tests in 2.793s OK`。
+- 托管：提交 `cb74263` 的 **run 51711687638**（host-ci #21，02:45:23Z→02:45:54Z，约 31 s）`completed/success`（REST run detail 200；jobs/steps 接口限流；新步骤命令已本地验证）。
+- 无产品/APK 改动；kiosk `638e2e5a…` 与 R134 干净克隆 PASS（`6988af3`）继续适用；无设备操作。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -296,6 +303,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 131（R135）：签名工具/已提交清单托管回归（`tools/release/test_sign_update_manifest.py` 4 项；host-ci 新步骤；本地 4 OK；run 51711687638 completed/success；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
 - Round 130（R134）：更新清单 keyId 绑定 v2 签名 + 密钥轮换 Runbook（产品/发布安全改动；`UpdateSigning` keyring/`canonicalPayloadV2`/`verifyWithKeyId`，`AppUpdater` keyId 选择/拒绝/无降级，`sign_update_manifest.py --key-id`；StatusAndUpdateTest 10 项、JVM 60/297；真机 R134 kiosk `638e2e5a…`：`0.4.2-https-keyid` → 发现新版本、`release-2099` → 提示升级拒绝、旧 v1 仍接受；示例清单 canonical `8154e516…eb512e86e4`；旧 `36456f05…` 被取代；未来私钥未生成/轮换未执行；R134 干净克隆待跑）。
 - Round 129（R133）：审计上报状态文件 `audit-anchor-report-status.json` + `postDetailed`（产品改动；新 `AuditAnchorReportStatus`/`AuditAnchorReportStatusStore`；JVM 60/295；真机 R133 kiosk `36456f05…`：固定 CA 成功状态 `ok=true,httpCode=200,attempts=1,pinnedCa=true`；去 CA 失败状态 `ok=false,SSLHandshakeException,attempts=2,pendingRetained=true`，后台重试后同文件 `retryAttempt=1`、POST 数仍 2；恢复原配置后状态文件清除；示例清单 canonical `d9e81db6…ee867762`；旧 `d663d050…` 被取代；R133 干净克隆待跑）。
 - Round 128（R132）：修复 verify_clean_clone 包装器停摆（`84c7e00`；Start-Process 文件重定向+轮询+Handle 缓存+仅停克隆 JVM）；HEAD `84c7e00` 干净克隆 **CLEAN-CLONE PASS 6/6，compared=6 mismatches=0，elapsed 548.9s（构建 8m36s）**，无人工干预；产物/清单不变（kiosk `d663d050…`）；托管 CI run 51704210901 success；无产品/APK 改动）。
