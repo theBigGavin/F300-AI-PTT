@@ -629,6 +629,192 @@ function buildA2uiEnvelope(reply, { provider, model, sessionId }) {
   return { f300: PROTOCOL, speak: reply, messages: [surface] };
 }
 
+// ---------------------------------------------------------------------------
+// R143: live turn progress (thinking / tool calls / elapsed) for the F300 pending bubble
+// ---------------------------------------------------------------------------
+
+/** In-memory progress for in-flight and recently finished turns, keyed by X-F300-Turn-Id. */
+const progressTurns = new Map();
+const PROGRESS_TTL_MS = 5 * 60_000;
+const PROGRESS_KEEP_MAX = 32;
+
+function normalizeTurnId(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9_.:-]{8,80}$/.test(trimmed) ? trimmed : '';
+}
+
+function progressCleanup(now) {
+  for (const [key, item] of progressTurns) {
+    if (item.finishedAt > 0 ? now - item.finishedAt > PROGRESS_TTL_MS : now - item.startedAt > 30 * 60_000) {
+      progressTurns.delete(key);
+    }
+  }
+  while (progressTurns.size > PROGRESS_KEEP_MAX) {
+    const oldest = progressTurns.keys().next().value;
+    if (oldest === undefined) break;
+    progressTurns.delete(oldest);
+  }
+}
+
+function clipText(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+/** Short, safe rendering of tool arguments (shell command, path, query, …). */
+function summarizeToolArgs(rawArgs) {
+  let value = rawArgs;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return clipText(value, 160); }
+  }
+  if (!isRecord(value)) return clipText(value ?? '', 160);
+  for (const key of ['command', 'cmd', 'script', 'code', 'path', 'file_path', 'filePath', 'query', 'pattern', 'url', 'prompt']) {
+    if (typeof value[key] === 'string' && value[key].trim() !== '') return clipText(value[key], 160);
+  }
+  try { return clipText(JSON.stringify(value), 160); } catch { return ''; }
+}
+
+function summarizeToolResult(data) {
+  if (!isRecord(data)) return clipText(data ?? '', 140);
+  if (data.error !== undefined && data.error !== null) return '失败：' + clipText(typeof data.error === 'string' ? data.error : JSON.stringify(data.error), 120);
+  for (const key of ['output', 'result', 'content', 'text', 'stdout', 'message']) {
+    if (typeof data[key] === 'string' && data[key].trim() !== '') return clipText(data[key], 140);
+  }
+  if (data.ok === false) return '失败';
+  return data.ok === true ? '完成' : '';
+}
+
+/**
+ * Folds DSH session events committed for one turn into a bounded activity trace for the F300
+ * pending bubble: thinking excerpts (reasoning blocks), tool-call/job lines (with command preview),
+ * tool results and elapsed time. Only the newest 20 steps are returned; raw system prompts and
+ * credentials are never included. Returns no steps for an empty event list.
+ */
+function progressFromEvents(events, startedAt, finishedAt) {
+  const steps = [];
+  let thinking = '';
+  let phase = 'thinking';
+  let toolCalls = 0;
+  let lastText = '';
+  const add = (kind, label, detail, at) => {
+    const line = { kind, label: clipText(label, 60), detail: clipText(detail, 180), at: Number.isFinite(Number(at)) ? Number(at) : 0 };
+    steps.push(line);
+    if (steps.length > 20) steps.shift();
+  };
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!isRecord(event)) continue;
+    const type = typeof event.type === 'string' ? event.type : '';
+    const data = isRecord(event.data) ? event.data : {};
+    const at = Number(event.time ?? data.time ?? 0);
+    if (type === 'turn/start') {
+      phase = 'thinking';
+      add('status', '开始处理', '', at);
+    } else if (type === 'step/start') {
+      phase = 'thinking';
+      if (steps.length === 0 || steps[steps.length - 1].kind !== 'thinking') add('thinking', '思考中…', '', at);
+    } else if (type === 'job/registered') {
+      const toolCall = isRecord(data.toolCall) ? data.toolCall : {};
+      const name = clipText(data.label ?? toolCall.name ?? data.kind ?? '工具', 60);
+      const detail = summarizeToolArgs(toolCall.arguments ?? toolCall.args ?? data.arguments ?? '');
+      add('tool_call', name, detail, at);
+      toolCalls += 1;
+      phase = 'tool';
+    } else if (type === 'tool/call') {
+      const name = clipText(data.name ?? data.tool ?? data.label ?? '工具', 60);
+      add('tool_call', name, summarizeToolArgs(data.arguments ?? data.args ?? ''), at);
+      toolCalls += 1;
+      phase = 'tool';
+    } else if (type === 'tool/result') {
+      const name = clipText(data.name ?? data.tool ?? data.label ?? '工具', 60);
+      add('tool_result', name, summarizeToolResult(data), at);
+      phase = 'thinking';
+    } else if (type === 'assistant/message' || type === 'assistant/attempt') {
+      const message = isRecord(data.message) ? data.message : {};
+      const blocks = Array.isArray(message.content) ? message.content : [];
+      for (const block of blocks) {
+        if (!isRecord(block)) continue;
+        if ((block.type === 'reasoning' || block.type === 'thinking') && typeof block.text === 'string' && block.text.trim() !== '') {
+          thinking = clipText(block.text, 600);
+          const last = steps[steps.length - 1];
+          if (last && last.kind === 'thinking') last.detail = clipText(block.text, 160);
+          else add('thinking', '思考', clipText(block.text, 160), at);
+        } else if (block.type === 'tool-call') {
+          const name = clipText(block.name ?? '工具', 60);
+          add('tool_call', name, summarizeToolArgs(block.arguments ?? block.args ?? ''), at);
+          toolCalls += 1;
+          phase = 'tool';
+        } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
+          lastText = block.text.trim();
+          if (type === 'assistant/message') phase = 'replying';
+        }
+      }
+    } else if (type === 'turn/end') {
+      phase = 'done';
+    }
+  }
+  if (steps.length === 0 && (thinking !== '' || lastText !== '')) add('thinking', '思考', clipText(thinking || lastText, 160), 0);
+  const end = finishedAt > 0 ? finishedAt : Date.now();
+  return {
+    phase,
+    thinking,
+    toolCalls,
+    steps,
+    startedAt,
+    finishedAt: finishedAt > 0 ? finishedAt : 0,
+    elapsedMs: Math.max(0, end - startedAt),
+    updatedAt: Date.now(),
+  };
+}
+
+/** Polls the agent's committed events while a turn is running and keeps a bounded snapshot. */
+function startProgressPoller(turnId, entry, handle, baselineEvents, startedAt, isClosing = () => false) {
+  const record = {
+    turnId,
+    status: 'running',
+    phase: 'thinking',
+    thinking: '',
+    toolCalls: 0,
+    steps: [],
+    startedAt,
+    finishedAt: 0,
+    elapsedMs: 0,
+    updatedAt: startedAt,
+    sessionId: handle.agent.id,
+  };
+  progressTurns.set(turnId, record);
+  progressCleanup(Date.now());
+  let busy = false;
+  const timer = setInterval(async () => {
+    try {
+      if (busy || record.finishedAt > 0 || (typeof isClosing === 'function' && isClosing())) return;
+      busy = true;
+      const all = await handle.agent.session.readEvents();
+      const current = Array.isArray(all) && baselineEvents > 0 ? all.slice(baselineEvents) : (Array.isArray(all) ? all : []);
+      const snapshot = progressFromEvents(current, startedAt, 0);
+      Object.assign(record, snapshot, { status: 'running', sessionId: handle.agent.id });
+    } catch { /* progress is best-effort; the final reply is unaffected */ } finally {
+      busy = false;
+    }
+  }, 350);
+  timer.unref?.();
+  return {
+    record,
+    finish(status, finalEvents) {
+      try { clearInterval(timer); } catch { /* ignore */ }
+      if (record.finishedAt > 0) return;
+      const finishedAt = Date.now();
+      let snapshot;
+      try {
+        snapshot = progressFromEvents(Array.isArray(finalEvents) ? finalEvents : [], startedAt, finishedAt);
+      } catch {
+        snapshot = { phase: 'done', thinking: '', toolCalls: 0, steps: [], startedAt, finishedAt, elapsedMs: Math.max(0, finishedAt - startedAt), updatedAt: Date.now() };
+      }
+      Object.assign(record, snapshot, { status, finishedAt, updatedAt: finishedAt, sessionId: handle.agent.id });
+    },
+  };
+}
+
 function modelInfo(selection, source) {
   return {
     id: MODEL_ALIAS,
@@ -1567,6 +1753,9 @@ async function runCompletion(prompt, entry, res, options = {}) {
           baselineEvents = 0;
         }
       }
+      if (entry.progressTurnId && entry.progress === undefined) {
+        entry.progress = startProgressPoller(entry.progressTurnId, entry, handle, baselineEvents, entry.progressStartedAt || Date.now(), () => closing);
+      }
 
       if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
 
@@ -1662,6 +1851,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
       };
       const resetHeader = requestedSessionId !== '' && !resumed ? { 'X-F300-Session-Reset': '1' } : {};
       const sent = sendJson(res, 200, response, { ...sessionHeaders(activeSessionId), ...resetHeader });
+      entry.progress?.finish('done', currentEvents);
       logInfo(`completed session=${activeSessionId} resumed=${resumed} model=${actualProvider}/${actualModel} sent=${sent}`);
       return { status: 200, sessionId: activeSessionId };
     } finally {
@@ -1701,6 +1891,9 @@ async function runCompletion(prompt, entry, res, options = {}) {
         handle: undefined,
         sessionId: undefined,
         done,
+        progressTurnId: normalizeTurnId(req.headers['x-f300-turn-id']),
+        progressStartedAt: Date.now(),
+        progress: undefined,
       };
       entry.abort = (kind) => {
         if (entry.abortKind !== null) return;
@@ -1752,6 +1945,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
           }
         }
         active.delete(entry);
+        entry.progress?.finish(entry.abortKind !== null ? 'cancelled' : 'error', []);
         entry.done.resolve();
       }
     }
@@ -1826,6 +2020,18 @@ async function runCompletion(prompt, entry, res, options = {}) {
       if (pathname === '/shengtan/sessions') {
         requireBearer(req);
         await handleSessionsRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/progress') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/progress.', 'invalid_request_error')), { Allow: 'GET' });
+          return;
+        }
+        requireBearer(req);
+        const turnId = normalizeTurnId(requestUrl.searchParams.get('turnId') || '');
+        progressCleanup(Date.now());
+        const item = turnId !== '' ? progressTurns.get(turnId) : undefined;
+        sendJson(res, 200, { status: 'ok', turn: item ?? null }, { 'Cache-Control': 'no-store' });
         return;
       }
       if (pathname === '/v1/chat/completions') {

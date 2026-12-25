@@ -50,6 +50,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         userText: String,
         sessionId: String = "",
         workspaceId: String = "",
+        turnId: String = "",
     ): ChatResult {
         if (config.testMode) {
             return ChatResult("本机测试回复，不是 AI 内容。离线识别和播报流程已走到这里。你刚才说的是：$userText")
@@ -81,6 +82,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
             .post(body.toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
         if (sessionId.isNotBlank()) builder.header("X-F300-Session-Id", sessionId.trim())
         if (workspaceId.isNotBlank()) builder.header("X-F300-Workspace-Id", workspaceId.trim())
+        if (turnId.isNotBlank()) builder.header("X-F300-Turn-Id", turnId.trim())
         val request = builder.build()
         val call = client.newCall(request)
         activeCall = call
@@ -102,6 +104,32 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
             }
         } finally {
             if (activeCall === call) activeCall = null
+        }
+    }
+
+    /**
+     * R143: best-effort fetch of the live turn activity (thinking / tool calls / elapsed) that the
+     * bridge collects from DSH session events while the chat request is still in flight. Returns
+     * null for older bridges (404) or any network/parse error; callers simply keep showing elapsed.
+     */
+    internal fun fetchProgress(config: AppConfig, turnId: String): TurnProgress? {
+        if (config.testMode || turnId.isBlank()) return null
+        return try {
+            var root = config.baseUrl.trimEnd('/')
+            if (root.endsWith("/chat/completions")) root = root.removeSuffix("/chat/completions")
+            if (root.endsWith("/v1")) root = root.removeSuffix("/v1")
+            val request = Request.Builder()
+                .url("$root/shengtan/progress?turnId=" + java.net.URLEncoder.encode(turnId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank()) null else TurnProgress.fromJson(body)
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

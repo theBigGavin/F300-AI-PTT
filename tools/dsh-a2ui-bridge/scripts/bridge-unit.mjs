@@ -1251,6 +1251,69 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
   return { slowTurnCompleted: true, noForcedCancel: true };
 });
 
+await test('progress endpoint exposes thinking/tool steps and elapsed for a turn started with X-F300-Turn-Id', async () => {
+  const token = 'p'.repeat(32);
+  const events = [
+    { type: 'turn/start', seq: 1, time: 1000, data: { turn: 1 } },
+    { type: 'step/start', seq: 2, time: 1100, data: { turn: 1, step: 1 } },
+    { type: 'assistant/attempt', seq: 3, time: 1200, data: { message: { role: 'assistant', content: [{ type: 'reasoning', text: '我先检查设置页的代码' }] } } },
+    { type: 'assistant/message', seq: 4, time: 1500, data: { message: { role: 'assistant', content: [{ type: 'tool-call', id: 't1', name: 'bash', arguments: '{"command":"grep -n WiFi TeSettingsActivity.kt"}' }] } } },
+    { type: 'tool/result', seq: 5, time: 1800, data: { name: 'bash', output: '找到 3 处', ok: true } },
+    { type: 'assistant/message', seq: 6, time: 2200, data: { message: { role: 'assistant', content: [{ type: 'text', text: '完成，已找到 3 处。' }] } } },
+    { type: 'turn/end', seq: 7, time: 2500, data: { turn: 1, reason: { kind: 'completed' } } },
+  ];
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-progress-none.json') },
+    createAgent() {
+      const idle = deferred();
+      return {
+        agent: {
+          id: 'session-00000000-0000-0000-0000-0000000000aa',
+          // Keep the turn in flight long enough for the R143 progress poller to tick at least once;
+          // an exception inside its interval callback must never escape (it previously crashed the host).
+          followup() { setTimeout(() => idle.resolve(), 520); },
+          whenIdle: () => idle.promise,
+          cancel() { idle.resolve(); },
+          session: { async readEvents() { return events; } },
+        },
+        async dispose() {},
+      };
+    },
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const turnId = 'turn-00000000-0000-0000-0000-0000000000aa';
+    const chatPromise = postChat(bridge.url, { model: 'dsh-a2ui', messages: [{ role: 'user', content: '检查 WiFi 设置' }] }, { headers: { ...auth, 'X-F300-Turn-Id': turnId } });
+    await sleep(430);
+    const running = await (await fetch(`${bridge.url}/shengtan/progress?turnId=${turnId}`, { headers: auth })).json();
+    assert.equal(running.turn?.status, 'running', `progress poller should tick while the turn is in flight: ${JSON.stringify(running)}`);
+    assert.ok(running.turn.steps.length > 0, 'running snapshot should already contain activity steps');
+    const chat = await chatPromise;
+    assert.equal(chat.status, 200, chat.text);
+    const unauth = await fetch(`${bridge.url}/shengtan/progress?turnId=${turnId}`);
+    assert.equal(unauth.status, 401);
+    const response = await fetch(`${bridge.url}/shengtan/progress?turnId=${turnId}`, { headers: auth });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.status, 'ok');
+    assert.equal(body.turn.status, 'done');
+    assert.equal(body.turn.phase, 'done');
+    assert.ok(body.turn.elapsedMs >= 0);
+    assert.ok(body.turn.toolCalls >= 1, `toolCalls should be counted: ${JSON.stringify(body.turn)}`);
+    assert.ok(body.turn.thinking.includes('我先检查设置页的代码'));
+    const lines = body.turn.steps.map((s) => `${s.kind}:${s.label}:${s.detail}`);
+    assert.ok(lines.some((line) => line.startsWith('thinking:') && line.includes('我先检查设置页的代码')), lines.join(' | '));
+    assert.ok(lines.some((line) => line.startsWith('tool_call:bash:') && line.includes('grep -n WiFi TeSettingsActivity.kt')), lines.join(' | '));
+    assert.ok(lines.some((line) => line.startsWith('tool_result:bash:') && line.includes('找到 3 处')), lines.join(' | '));
+    const unknown = await (await fetch(`${bridge.url}/shengtan/progress?turnId=turn-unknown-1234`, { headers: auth })).json();
+    assert.equal(unknown.status, 'ok');
+    assert.equal(unknown.turn, null);
+  } finally {
+    await bridge.stop();
+  }
+  return { progressDoneTrace: true, toolCalls: 1, unauth401: true, unknownTurnNull: true };
+});
+
 await test('session transcript API returns attached user/assistant text with auth, truncation and unknown-session handling', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'f300-bridge-transcript-'));
   const token = 't'.repeat(32);

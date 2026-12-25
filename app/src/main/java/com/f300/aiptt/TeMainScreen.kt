@@ -93,6 +93,7 @@ internal class TeMainScreen(
     private var pendingReplyView: View? = null
     private var pendingTitleView: TextView? = null
     private var pendingDetailView: TextView? = null
+    private var pendingSteps: List<String> = emptyList()
 
     /** Composer authority: same pure editing semantics as the original IM shell. */
     private var composer = ComposerState()
@@ -139,6 +140,7 @@ internal class TeMainScreen(
         pendingReplyView = null
         pendingTitleView = null
         pendingDetailView = null
+        pendingSteps = emptyList()
         voicePlayback = null
         renderedSurfaces.clear()
         renderedRevisions.clear()
@@ -263,6 +265,12 @@ internal class TeMainScreen(
         thread.removeView(emptyView)
         val timeLabel = MessageClock.format(timeMs)
         val durationMs = try { org.json.JSONObject(meta.ifBlank { "{}" }).optLong("durationMs", 0L) } catch (_: Throwable) { 0L }
+        val traceLines = ArrayList<String>()
+        try {
+            val arr = org.json.JSONObject(meta.ifBlank { "{}" }).optJSONArray("trace")
+            if (arr != null) for (i in 0 until minOf(arr.length(), 20)) arr.optString(i).takeIf { it.isNotBlank() }?.let { traceLines.add(it) }
+        } catch (_: Throwable) {
+        }
         val spoken = speechText.ifBlank { MarkdownFormatter.plainText(markdown) }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -290,6 +298,16 @@ internal class TeMainScreen(
                 textSize = 19.5f; setTextColor(palette.onCard)
                 setLineSpacing(dp(3).toFloat(), 1.05f)
             })
+            if (traceLines.isNotEmpty()) {
+                addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(7), 0, 0)
+                    addView(mono("过程", 9, palette.muted, true))
+                    traceLines.takeLast(8).forEach { line ->
+                        addView(mono(line, 10, palette.onPageSoft).apply { setPadding(0, dp(2), 0, 0) })
+                    }
+                })
+            }
             addView(LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, 0)
@@ -326,6 +344,7 @@ internal class TeMainScreen(
     fun showPendingReply(text: String = "已发送，Agent 正在处理…") {
         clearPendingReply()
         thread.removeView(emptyView)
+        pendingSteps = emptyList()
         val title = txt(text, 15, palette.onPage, true)
         val detail = txt("已等待 0 秒 · 可按 B 或点「取消发送」", 12, palette.onPageSoft).apply {
             setPadding(0, dp(5), 0, 0)
@@ -355,12 +374,14 @@ internal class TeMainScreen(
      */
     fun updatePendingProgress(elapsedSec: Long, steps: List<String> = emptyList()) {
         val detail = pendingDetailView ?: return
+        if (steps.isNotEmpty()) pendingSteps = steps
+        val lines = pendingSteps
         val text = buildString {
             append("已等待 ").append(elapsedSec).append(" 秒")
-            if (steps.isEmpty()) append(" · 可按 B 或点「取消发送」")
+            if (lines.isEmpty()) append(" · 可按 B 或点「取消发送」")
             else {
                 append(" · 可按 B 或点「取消发送」\n")
-                append(steps.takeLast(8).joinToString("\n"))
+                append(lines.takeLast(8).joinToString("\n"))
             }
         }
         detail.text = text
@@ -373,6 +394,7 @@ internal class TeMainScreen(
         pendingReplyView = null
         pendingTitleView = null
         pendingDetailView = null
+        pendingSteps = emptyList()
         if (thread.childCount == 0) {
             thread.addView(emptyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         }

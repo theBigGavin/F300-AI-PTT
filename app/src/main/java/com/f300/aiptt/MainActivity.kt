@@ -44,6 +44,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private val asrExecutor = VoiceThreads.single("f300-asr", Process.THREAD_PRIORITY_FOREGROUND)
     private val ttsExecutor = VoiceThreads.single("f300-tts-loader", Process.THREAD_PRIORITY_FOREGROUND)
     private val aiExecutor = VoiceThreads.single("f300-ai-network", Process.THREAD_PRIORITY_BACKGROUND)
+    private val progressExecutor = VoiceThreads.single("f300-ai-progress", Process.THREAD_PRIORITY_BACKGROUND)
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var asrClient: AsrClient
     private lateinit var ttsClient: TtsClient
@@ -60,6 +61,32 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var sending = false
     private var sendNoticeTarget = ""
     private var sendStartedAt = 0L
+    private var activeTurnId = ""
+    private var progressConfig: AppConfig? = null
+    private var progressFetching = false
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !sending) return
+            val turnId = activeTurnId
+            val cfg = progressConfig
+            if (turnId.isNotBlank() && cfg != null && !progressFetching) {
+                progressFetching = true
+                val ticket = requestTicket
+                progressExecutor.execute {
+                    val snapshot = aiClient.fetchProgress(cfg, turnId)
+                    handler.post {
+                        progressFetching = false
+                        if (isDestroyed || ticket != requestTicket || !sending) return@post
+                        if (snapshot != null) {
+                            val seconds = ((SystemClock.elapsedRealtime() - sendStartedAt) / 1000L).coerceAtLeast(0L)
+                            screen.updatePendingProgress(seconds, snapshot.lines())
+                        }
+                    }
+                }
+            }
+            handler.postDelayed(this, 500L)
+        }
+    }
     private val sendTicker = object : Runnable {
         override fun run() {
             if (isDestroyed || !sending) return
@@ -463,6 +490,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         aiClient.cancel()
         requestTicket++
         handler.removeCallbacks(sendTicker)
+        handler.removeCallbacks(progressTicker)
+        activeTurnId = ""
+        progressConfig = null
+        progressFetching = false
         sending = false
         screen.setSending(false)
         if (::config.isInitialized && !config.testMode) AgentLinkTracker.markIdle()
@@ -893,7 +924,17 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val targetName = agent?.name?.takeIf { it.isNotBlank() } ?: if (config.testMode) "本机测试" else "AI 接口"
         sendNoticeTarget = targetName
         sendStartedAt = SystemClock.elapsedRealtime()
+        val turnId = "turn-" + java.util.UUID.randomUUID().toString()
+        activeTurnId = turnId
+        progressConfig = agent?.let {
+            config.copy(
+                baseUrl = it.apiBaseUrl, apiKey = it.apiToken, model = it.defaultModel.ifBlank { "dsh-a2ui" },
+                testMode = false, loadError = null,
+            )
+        }
+        progressFetching = false
         handler.removeCallbacks(sendTicker)
+        handler.removeCallbacks(progressTicker)
         notice = "已发送给 $targetName，Agent 正在处理…已等待 0 秒（可按 B 或点「取消发送」）"
         // Optimistic confirmation: the user message is accepted and shown in the conversation
         // immediately; only the Agent reply is awaited. The draft is cleared now (not after the
@@ -908,6 +949,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         setIdleStatus()
         render()
         handler.postDelayed(sendTicker, 1000L)
+        if (agent != null) handler.postDelayed(progressTicker, 600L)
         aiExecutor.execute {
             try {
                 val reply = if (agent != null) {
@@ -921,15 +963,22 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                         agentConfig, history, text,
                         sessionId = storedSession,
                         workspaceId = if (storedSession.isBlank()) storedWorkspace else "",
+                        turnId = turnId,
                     )
                     if (result.sessionId.isNotBlank()) sessionStore.saveSession(agent.agentId, result.sessionId)
                     result.reply
                 } else {
                     aiClient.chat(config, history, text)
                 }
+                val finalProgress = if (agent != null) aiClient.fetchProgress(progressConfig ?: config, turnId) else null
+                val traceLines = finalProgress?.lines(12).orEmpty()
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     handler.removeCallbacks(sendTicker)
+                    handler.removeCallbacks(progressTicker)
+                    activeTurnId = ""
+                    progressConfig = null
+                    progressFetching = false
                     sending = false
                     screen.setSending(false)
                     screen.clearPendingReply()
@@ -937,7 +986,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     val replyAt = System.currentTimeMillis()
                     val durationMs = (SystemClock.elapsedRealtime() - sendStartedAt).coerceAtLeast(0L)
                     val parsed = A2uiReplyParser.parse(reply)
-                    val meta = org.json.JSONObject().put("durationMs", durationMs).put("a2ui", parsed.structured).toString()
+                    val metaObj = org.json.JSONObject().put("durationMs", durationMs).put("a2ui", parsed.structured)
+                    if (traceLines.isNotEmpty()) {
+                        metaObj.put("trace", org.json.JSONArray().apply { traceLines.forEach { put(it) } })
+                    }
+                    val meta = metaObj.toString()
                     store.append(ChatMessage("assistant", reply, replyAt, meta))
                     if (parsed.structured) {
                         val surfaceIds = A2uiReplyParser.createdSurfaceIds(parsed)
@@ -958,6 +1011,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 handler.post {
                     if (isDestroyed || ticket != requestTicket) return@post
                     handler.removeCallbacks(sendTicker)
+                    handler.removeCallbacks(progressTicker)
+                    activeTurnId = ""
+                    progressConfig = null
+                    progressFetching = false
                     sending = false
                     screen.setSending(false)
                     screen.clearPendingReply()
@@ -1162,6 +1219,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             ttsExecutor.shutdownNow()
             asrExecutor.shutdownNow()
             aiExecutor.shutdownNow()
+            progressExecutor.shutdownNow()
             super.onDestroy()
             return
         }
@@ -1180,6 +1238,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (::asrClient.isInitialized) asrClient.close()
         asrExecutor.shutdown()
         aiExecutor.shutdownNow()
+        progressExecutor.shutdownNow()
         super.onDestroy()
     }
 
