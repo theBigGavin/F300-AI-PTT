@@ -1,16 +1,16 @@
 {
   "schema": "dsh-shengtan-a2ui-bridge/unit-evidence/1",
-  "testedAt": "2026-12-25T18:15:05.094Z",
+  "testedAt": "2026-12-25T18:25:05.139Z",
   "runtime": "v24.22.3",
   "kind": "in-process mock DSH services (no model calls)",
-  "total": 29,
-  "passed": 29,
+  "total": 31,
+  "passed": 31,
   "failed": 0,
   "results": [
     {
       "name": "real reply with quotes/newlines/Markdown/backslashes/emoji becomes valid compact a2ui/1 JSON; usage is real and converted to OpenAI accounting",
       "ok": true,
-      "elapsedMs": 70,
+      "elapsedMs": 72,
       "detail": {
         "reply": "**声谈** 回复：\n\"第一行\" \\ slash / 🚀  \n第二行 with `code`",
         "usage": {
@@ -33,7 +33,7 @@
     {
       "name": "provider turn error returns OpenAI-style error without echoing raw upstream detail, and still disposes handle",
       "ok": true,
-      "elapsedMs": 13,
+      "elapsedMs": 11,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -43,7 +43,7 @@
     {
       "name": "completed turn without non-blank assistant text returns 502 empty_assistant_reply (no fabricated fallback)",
       "ok": true,
-      "elapsedMs": 9,
+      "elapsedMs": 8,
       "detail": {
         "status": 502,
         "code": "empty_assistant_reply"
@@ -52,7 +52,7 @@
     {
       "name": "timeout cancels the real agent activity with hook cause, returns 504, disposes handle, and server stays healthy",
       "ok": true,
-      "elapsedMs": 177,
+      "elapsedMs": 185,
       "detail": {
         "status": 504,
         "code": "upstream_timeout",
@@ -66,7 +66,7 @@
     {
       "name": "maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session",
       "ok": true,
-      "elapsedMs": 28,
+      "elapsedMs": 29,
       "detail": {
         "first": 200,
         "excessWhileBusy": 429,
@@ -77,9 +77,9 @@
     {
       "name": "dispose with an in-flight request cancels agent, disposes handle, closes listener/socket, releases port, and rejects new health",
       "ok": true,
-      "elapsedMs": 12,
+      "elapsedMs": 10,
       "detail": {
-        "stopElapsedMs": 1,
+        "stopElapsedMs": 2,
         "inFlightOutcome": 503,
         "cancelCause": {
           "kind": "hook",
@@ -104,7 +104,7 @@
     {
       "name": "optional per-device Bearer token protects chat completions while health stays reachable",
       "ok": true,
-      "elapsedMs": 13,
+      "elapsedMs": 12,
       "detail": {
         "healthWithoutAuth": 200,
         "missingToken": 401,
@@ -125,7 +125,7 @@
     {
       "name": "bounded conversation context prepends prior user/assistant text and decodes a2ui speech",
       "ok": true,
-      "elapsedMs": 7,
+      "elapsedMs": 6,
       "detail": {
         "status": 200,
         "historyMessagesIncluded": 4,
@@ -136,7 +136,7 @@
     {
       "name": "pairing invite endpoint returns a dense QR only to the allowed DSH origin and loopback Host",
       "ok": true,
-      "elapsedMs": 65,
+      "elapsedMs": 67,
       "detail": {
         "allowedOrigin": 200,
         "evilOrigin": 403,
@@ -148,7 +148,7 @@
     {
       "name": "pairing invite reports not configured without exposing secrets",
       "ok": true,
-      "elapsedMs": 6,
+      "elapsedMs": 4,
       "detail": {
         "status": 503,
         "code": "pairing_not_configured",
@@ -158,7 +158,7 @@
     {
       "name": "pairing setup route writes credentials 0600-equivalent and generated apiToken bootstraps Bearer",
       "ok": true,
-      "elapsedMs": 99,
+      "elapsedMs": 86,
       "detail": {
         "setupAuth": "required",
         "evilOrigin": 403,
@@ -170,7 +170,7 @@
     {
       "name": "pairing setup seeds authToken once and rotateApiToken revokes old Bearer clients",
       "ok": true,
-      "elapsedMs": 118,
+      "elapsedMs": 119,
       "detail": {
         "seededOldToken": true,
         "oldTokenAfterRotate": 401,
@@ -181,7 +181,7 @@
     {
       "name": "managed frpc writes a generated config from pairing credentials and skips a missing binary safely",
       "ok": true,
-      "elapsedMs": 23,
+      "elapsedMs": 19,
       "detail": {
         "configGenerated": true,
         "missingBinarySkipped": true,
@@ -201,7 +201,7 @@
     {
       "name": "X-F300-Session-Id resumes the stored DSH session, sends only the new user text and reports only this turn usage",
       "ok": true,
-      "elapsedMs": 6,
+      "elapsedMs": 7,
       "detail": {
         "resumed": true,
         "sessionSame": true,
@@ -212,7 +212,7 @@
     {
       "name": "failed resume falls back to a fresh session with bounded history and X-F300-Session-Reset",
       "ok": true,
-      "elapsedMs": 12,
+      "elapsedMs": 10,
       "detail": {
         "fallbackCreated": true,
         "boundedPrompt": true,
@@ -222,7 +222,7 @@
     {
       "name": "workspace/session APIs list and create workspaces, list titles, and X-F300-Workspace-Id routes new sessions to the chosen workspace",
       "ok": true,
-      "elapsedMs": 20,
+      "elapsedMs": 18,
       "detail": {
         "workspacesListed": true,
         "workspaceCreated": true,
@@ -233,7 +233,7 @@
     {
       "name": "timeoutMs=0 (default semantics) lets a slow Agent turn finish without forced failure or cancellation",
       "ok": true,
-      "elapsedMs": 314,
+      "elapsedMs": 309,
       "detail": {
         "slowTurnCompleted": true,
         "noForcedCancel": true
@@ -242,7 +242,7 @@
     {
       "name": "model summary returns current DSH default selection with writable state and Bearer auth",
       "ok": true,
-      "elapsedMs": 7,
+      "elapsedMs": 8,
       "detail": {
         "modelSummary": true,
         "writable": true,
@@ -252,7 +252,7 @@
     {
       "name": "model catalog and switch validate provider/model/effort, persist the DSH default, and reject unavailable choices",
       "ok": true,
-      "elapsedMs": 20,
+      "elapsedMs": 18,
       "detail": {
         "catalogGroups": 2,
         "validationRejected": 4,
@@ -263,7 +263,7 @@
     {
       "name": "model switch refuses to override a pinned bridge route and reports the effective route",
       "ok": true,
-      "elapsedMs": 10,
+      "elapsedMs": 9,
       "detail": {
         "pinned": true,
         "refused": true
@@ -272,7 +272,7 @@
     {
       "name": "model switch reports persistence failure without claiming success, and missing catalog is explicit",
       "ok": true,
-      "elapsedMs": 18,
+      "elapsedMs": 14,
       "detail": {
         "saveFailureReported": true,
         "internalDetailHidden": true,
@@ -280,9 +280,30 @@
       }
     },
     {
+      "name": "team collaboration API reads and toggles the live root, reports persistence honestly, and validates requests with Bearer auth",
+      "ok": true,
+      "elapsedMs": 23,
+      "detail": {
+        "read": true,
+        "toggled": true,
+        "reflush": true,
+        "unconfirmedReported": true,
+        "errorsHidden": true
+      }
+    },
+    {
+      "name": "team collaboration endpoint reports missing DSH service explicitly and rejects unsupported methods",
+      "ok": true,
+      "elapsedMs": 7,
+      "detail": {
+        "missingService503": true,
+        "method405": true
+      }
+    },
+    {
       "name": "host storage summary returns read-only DSH attachment counts with Bearer auth",
       "ok": true,
-      "elapsedMs": 35,
+      "elapsedMs": 24,
       "detail": {
         "storageSummary": true,
         "auth401": true
@@ -291,7 +312,7 @@
     {
       "name": "goal control API starts, pauses, resumes, completes and clears a live session goal with Bearer auth",
       "ok": true,
-      "elapsedMs": 34,
+      "elapsedMs": 21,
       "detail": {
         "goalStartPauseResumeCompleteClear": true,
         "auth401": true,
@@ -302,7 +323,7 @@
     {
       "name": "progress endpoint exposes thinking/tool steps and elapsed for a turn started with X-F300-Turn-Id",
       "ok": true,
-      "elapsedMs": 544,
+      "elapsedMs": 533,
       "detail": {
         "progressDoneTrace": true,
         "toolCalls": 1,
@@ -313,7 +334,7 @@
     {
       "name": "session transcript API returns attached user/assistant text with auth, truncation and unknown-session handling",
       "ok": true,
-      "elapsedMs": 13,
+      "elapsedMs": 12,
       "detail": {
         "transcriptTextOnly": true,
         "auth": true,

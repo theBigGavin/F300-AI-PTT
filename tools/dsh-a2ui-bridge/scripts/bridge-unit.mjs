@@ -37,7 +37,7 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null }) {
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null }) {
   const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map(), savedSelections: [] };
   let currentSelection = { ...selection };
   const ctx = {
@@ -46,6 +46,7 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
       if (name === 'sessionQuery') return sessionQuery;
       if (name === 'goals') return goals;
       if (name === 'modelController') return modelController;
+      if (name === 'agentTeams') return agentTeams;
       return undefined;
     },
     logger: {
@@ -1450,6 +1451,160 @@ await test('model switch reports persistence failure without claiming success, a
     await missing.stop();
   }
   return { saveFailureReported: true, internalDetailHidden: true, missingCatalog503: true };
+});
+
+await test('team collaboration API reads and toggles the live root, reports persistence honestly, and validates requests with Bearer auth', async () => {
+  const token = 't'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-0000000000dd';
+  const otherId = 'session-00000000-0000-0000-0000-0000000000ee';
+  const liveAgent = { id: agentId };
+  let enabled = false;
+  let mode = 'normal';
+  let rejectAsNonRoot = false;
+  const calls = [];
+  const teams = {
+    isEnabled(agent) {
+      if (agent !== liveAgent) throw new Error('not live');
+      return enabled;
+    },
+    async setEnabled(agent, next) {
+      if (agent !== liveAgent) throw new Error('not live');
+      calls.push(next);
+      if (rejectAsNonRoot) {
+        const error = new Error('change Team mode from the root Session');
+        error.code = 'TEAM_LEAD_REQUIRED';
+        throw error;
+      }
+      if (mode === 'no-apply') {
+        const error = new Error('projection corrupt');
+        error.code = 'TEAM_STATE_CORRUPT';
+        throw error;
+      }
+      enabled = next;
+      if (mode === 'fail-once-after-apply') {
+        mode = 'normal';
+        const error = new Error('flush failed');
+        error.code = 'TEAM_PERSISTENCE_UNCONFIRMED';
+        throw error;
+      }
+    },
+  };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-team-none.json') },
+    agentTeams: teams,
+    liveAgents: new Map([[agentId, liveAgent]]),
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  const getTeam = (id) => fetch(`${bridge.url}/shengtan/team?sessionId=${encodeURIComponent(id)}`, { headers: auth });
+  const postTeam = (body, headers = auth) => fetch(`${bridge.url}/shengtan/team`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/team?sessionId=${agentId}`)).status, 401);
+    assert.equal((await postTeam({ sessionId: agentId, enabled: true }, {})).status, 401);
+    const missing = await getTeam('');
+    assert.equal(missing.status, 400);
+    assert.equal((await missing.json()).error.code, 'invalid_session');
+    const offline = await getTeam(otherId);
+    assert.equal(offline.status, 200);
+    const offlineBody = await offline.json();
+    assert.equal(offlineBody.status, 'ok');
+    assert.equal(offlineBody.live, false);
+    assert.equal(offlineBody.enabled, null);
+    assert.match(offlineBody.message, /未在主机上实时运行/);
+
+    const initial = await getTeam(agentId);
+    assert.equal(initial.status, 200);
+    const initialBody = await initial.json();
+    assert.equal(initialBody.live, true);
+    assert.equal(initialBody.enabled, false);
+    assert.match(initialBody.message, /已关闭/);
+    assert.equal(calls.length, 0);
+
+    const invalid = await postTeam({ sessionId: agentId, enabled: 'yes' });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, 'invalid_enabled');
+    assert.equal(calls.length, 0);
+
+    const turnedOn = await postTeam({ sessionId: agentId, enabled: true });
+    assert.equal(turnedOn.status, 200);
+    const onBody = await turnedOn.json();
+    assert.equal(onBody.status, 'ok');
+    assert.equal(onBody.enabled, true);
+    assert.equal(onBody.changed, true);
+    assert.equal(onBody.persisted, true);
+    assert.match(onBody.message, /已开启/);
+    assert.match(onBody.message, /共享任务板/);
+    assert.deepEqual(calls, [true]);
+    assert.equal((await (await getTeam(agentId)).json()).enabled, true);
+
+    const reflush = await postTeam({ sessionId: agentId, enabled: true });
+    assert.equal(reflush.status, 200);
+    const reflushBody = await reflush.json();
+    assert.equal(reflushBody.changed, false);
+    assert.equal(reflushBody.persisted, true);
+    assert.equal(reflushBody.enabled, true);
+    assert.deepEqual(calls, [true, true], 'retrying the same selection must still call DSH flush');
+
+    mode = 'fail-once-after-apply';
+    const unconfirmed = await postTeam({ sessionId: agentId, enabled: false });
+    assert.equal(unconfirmed.status, 200, 'an appended selection remains active even when durable flush fails');
+    const unconfirmedBody = await unconfirmed.json();
+    assert.equal(unconfirmedBody.status, 'ok');
+    assert.equal(unconfirmedBody.enabled, false);
+    assert.equal(unconfirmedBody.changed, true);
+    assert.equal(unconfirmedBody.persisted, false);
+    assert.match(unconfirmedBody.message, /生效为关闭/);
+    assert.match(unconfirmedBody.message, /暂未确认写入/);
+    assert.equal((await (await getTeam(agentId)).json()).enabled, false);
+
+    const retried = await postTeam({ sessionId: agentId, enabled: false });
+    assert.equal(retried.status, 200);
+    const retriedBody = await retried.json();
+    assert.equal(retriedBody.enabled, false);
+    assert.equal(retriedBody.changed, false);
+    assert.equal(retriedBody.persisted, true);
+    assert.equal(calls.length, 4);
+
+    mode = 'no-apply';
+    const failed = await postTeam({ sessionId: agentId, enabled: true });
+    assert.equal(failed.status, 503);
+    const failedBody = await failed.json();
+    assert.equal(failedBody.status, 'error');
+    assert.equal(failedBody.error.code, 'team_toggle_failed');
+    assert.ok(!JSON.stringify(failedBody).includes('projection corrupt'), 'internal DSH error detail must not leak');
+    assert.equal((await (await getTeam(agentId)).json()).enabled, false, 'state must be unchanged when DSH rejects before applying');
+
+    mode = 'normal';
+    rejectAsNonRoot = true;
+    const nonRoot = await postTeam({ sessionId: agentId, enabled: true });
+    assert.equal(nonRoot.status, 409);
+    assert.equal((await nonRoot.json()).error.code, 'team_lead_required');
+    assert.equal((await (await getTeam(agentId)).json()).enabled, false);
+  } finally {
+    await bridge.stop();
+  }
+  return { read: true, toggled: true, reflush: true, unconfirmedReported: true, errorsHidden: true };
+});
+
+await test('team collaboration endpoint reports missing DSH service explicitly and rejects unsupported methods', async () => {
+  const token = 'u'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-0000000000ff';
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-team-missing.json') },
+    liveAgents: new Map([[agentId, { id: agentId }]]),
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const response = await fetch(`${bridge.url}/shengtan/team?sessionId=${agentId}`, { headers: auth });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, 'team_unavailable');
+    const method = await fetch(`${bridge.url}/shengtan/team`, { method: 'DELETE', headers: auth });
+    assert.equal(method.status, 405);
+  } finally {
+    await bridge.stop();
+  }
+  return { missingService503: true, method405: true };
 });
 
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {

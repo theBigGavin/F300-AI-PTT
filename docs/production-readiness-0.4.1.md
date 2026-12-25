@@ -598,3 +598,7 @@
 ## R157 增量（2026-12-26）
 
 声谈已可在 F300 原生设置「DSH 助手 → 模型选择」通过声谈自绘 toast 菜单查看并切换 DSH 默认模型，真机 tokvault↔eyuai 往返成功；桥接 29/29、JVM 65 suites/320 tests、gate 43/43；kiosk `8294894f…`（297,366,763 B）已安装、base SHA 一致。该能力仍是内部受控试用增量，不改变上文正式发布 Go/No-Go 与生产 HTTPS 源、密钥轮换、法务等未关闭项；当前切换的是 DSH 全局默认（后续新 Agent），不含按会话模型、权限/审批、团队协作、上下文压缩与附件下载。证据 `verification/audit-2026-12-21/round157-model-selection*`。
+
+## R158 增量（2026-12-26，goal round 1）
+
+F300 设置 → DSH 助手新增可点按的「智能团队协作」开关，真机成功关闭并恢复开启实时根会话的 DSH Agent Teams 模式，桥接读回与 UI/Toast 一致；仅点按原生控件，无输入法/语音命令。JVM 66 suites/323 tests、bridge 31/31、gate 43/43；新 kiosk `ad4377fb…`（297,366,763 B）已装且 base SHA 一致。正式发布 Go/No-Go 与生产 HTTPS 源、密钥轮换、法务等风险不变；不表示已验证实际多代理任务运行。

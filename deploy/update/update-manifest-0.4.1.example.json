@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "8294894fb08e0515d263534aa60e1b8c05f5fe1e7b0c3e1b8fd64da13172b4fd",
+  "sha256": "ad4377fb95cb2ed390b018ab8d0678f6370ad3c18882a6b6b041ab3271b1d04a",
   "size": 297366763,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R157）：设置新增 DSH 助手 → 模型选择，声谈自绘 toast 菜单读取 DSH 模型目录并保存默认模型（下一次语音对话生效）；其余同 R153。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "f36CIR3gyBSfSoUTy9QAK8vOaZUWsxRVLSpv5iEGb3shQMtokD7CzG0xkNz06GbKCUYUWNk3xPkh9CLtoAKrsnbgybm71/TVF0t1+9pt0cttuU4/LbmnVs5UYsQqWht8vy51NMKuc4vruZEzEY2R17u+gE7fISwGfqC6nbm1bCDUIAjAjl5VnZPR9NH8t+cIXvlWxDiC7xf6WzrISVYpBQ5nvxTILcreRGfdQGW40S6O/NTirlUS8+l9FjJQuTZOgDQGYh/ZcfreogDU166rmOUMkT81qz+mj8joaJBzTr+cxOBeWmJdzVWKS0j3YbZv77NjadSMvr9pIpgVm7UjFg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R158）：设置 → DSH 助手新增「智能团队协作」开关（读取/切换当前实时根会话的 DSH Agent Teams 模式，点按操作、声谈轻提示、如实显示未确认持久化）；模型选择同 R157。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "zNE5xf4Gq1+u0dX4mUgtoxhQ6WzNLTh95iyDvKA4dVKYVY/gEIE0F58OlNxHdKQkUMmQpnXsghEnKWdz3QBjFtqrtdyvUTy7dH3zdGsUXKCNfF4kwm6GsS3tgbY4yrjh1vcWeZbWimfrADtmOOjSY4Vswh/YoZvvAkzsbUfdpYCKYAltl64kjkNCyux7XYbUOciaX8k120gZIhMWgNU/n3X1Aw0fz9kjl6fq3K6Nepg8yKuAjZ6ES+DU1/gmjhH2STO7rKanvRX0TRKkDG/OCHlAk/oXkI0icae5jRQ3D4o+vcMMo6CPXEhAUqrBqnLlNmjN561EsBDxTtRJSal6kw=="
 }

@@ -175,3 +175,12 @@
 - **更新源**：示例清单 canonical `8cd34290…`，演示清单 canonical `7c655c85…`，均指向 R157 kiosk；本机回环源 HTTP 200、APK SHA 一致；F300 检查更新显示已是最新 v0.4.1（38）。回环源依赖 USB `adb reverse` + 主机 Python 服务，不是生产 HTTPS 源。
 - **待办**：上下文压缩、权限/审批、团队协作开关、附件下载/卡片、历史消息编辑/删除；R149 队列/插话真实麦克风 PTT 仍待人工确认；按会话模型选择未做（当前是 DSH 全局默认）。证据 `round157-model-selection*`（本地 ignored）。R157 干净克隆/归一已完成（见下）。
 - **R157 干净克隆与归一**：HEAD `dcef2f1b3170fd07ea7177854a9d4187660577a9`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 13s`、bridge **29/29**、gate **43/43**、compared=6、elapsed=279.8s；五项首次一致，仅 debug 主树增量 `2673bf7b…`（448,380,781 B）≠ 克隆 `d5149872…`（447,860,785 B），`:app:packageDebug --rerun-tasks`（47s）+ `build_release.ps1` 归一为 `d51498726facfde7450d8f4aba68887b5fbe7e48b1063b2e0ffa9446c1571093`（447,860,785 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round157-model-selection/r157-*`。
+
+## R158 声谈 × DSH 智能团队协作开关（2026-12-26，goal round 1）
+
+- **桥接**：`GET/POST /shengtan/team`（Bearer）读取/切换实时根会话的 DSH Agent Teams 模式；实际调用 `agentTeams.isEnabled(agent)` / `setEnabled(agent, enabled)` 并读回确认。关闭只影响后续步骤工具/提示，不删除任务、子代理、会话。正确处理离线、缺失服务、非根、无效参数；若选择已生效但 flush 失败返回 `persisted:false` 的中文警告，重试同值而不反向切换。`bridge-unit` **31/31**。
+- **F300**：设置 → DSH 助手新增「智能团队协作」状态开关（青绿已开启/中性已关闭/重试/离线条），纯点按声谈原生控件，结果 `TeToast`。`DshTeamControlTest` 3 项；全量 JVM **66 suites / 323 tests**；gate **43/43**；Gradle `BUILD SUCCESSFUL in 2m 8s`。
+- **真实验证**：绑定实时根会话初始开启；F300 点按 → 行/按钮变已关闭、toast 确认、桥接读回 `enabled=false,persisted=true`；再点按 → 恢复已开启且桥接读回一致，保留原始状态。模型菜单/接口回归正常；DSH 无新崩溃。
+- **产物**：kiosk `ad4377fb95cb2ed390b018ab8d0678f6370ad3c18882a6b6b041ab3271b1d04a`（297,366,763 B，设备已装、base SHA 一致）；release `c9477c84…`（297,366,743 B）；standalone `cce22d0e…`（297,366,743 B）；debug 主树增量 `82702a06…`（448,404,272 B，待归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
+- **更新源**：示例 canonical `7f2d0bd4…`、演示 canonical `8b82e89d…`，均指向 R158 kiosk；回环源 HTTP 200、APK SHA 一致；F300 检查更新显示最新 v0.4.1（38）。签名临时私钥已删除。
+- **边界/待办**：只验证开关，不含实际团队任务运行；未确认持久化仅 mock 故障注入；仅实时根会话可切换。上下文压缩、权限/审批、附件下载/卡片、消息编辑/删除仍未实现；R149 真实麦克风 PTT 仍待人工确认。R158 干净克隆/归一见后续收尾提交。

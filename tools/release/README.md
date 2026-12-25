@@ -863,3 +863,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 产物：kiosk `8294894f…`（297,366,763 B）、release `11d505db…`、standalone `4591ae01…`（297,366,743 B）、debug `d5149872…`（447,860,785 B，克隆归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
 - 清单：`deploy/update/update-manifest-0.4.1.example.json` 换签 R157 kiosk，canonical `8cd34290f4332c4818c32454a4ee488b2be8dfd2c141fdb1c6ef06b4fc5d14d6`；演示回环清单 canonical `7c655c85814da89b3faa01f67c114d100b1100281ab4162f1f0ae54d55f4721f`，本机源 HTTP 200 且 APK SHA 一致；F300 检查更新显示最新 38。签名临时密钥已删除。证据 `round157-model-selection*`（ignored，本地归档）。干净克隆/归一已完成（见下）。
 - **R157 干净克隆与归一**：HEAD `dcef2f1b3170fd07ea7177854a9d4187660577a9`（mainDirty=False）；克隆 Gradle `BUILD SUCCESSFUL in 4m 13s`、bridge **29/29**、gate PASS 43/43、compared=6、elapsed=279.8s；五项首次一致，仅 debug 主树增量 `2673bf7b…` 与克隆 `d5149872…` 不一致，`:app:packageDebug --rerun-tasks`（`BUILD SUCCESSFUL in 47s`）归一为 `d51498726facfde7450d8f4aba68887b5fbe7e48b1063b2e0ffa9446c1571093`（447,860,785 B），随后 `build_release.ps1` 重验 gate PASS 43/43、bridge 29/29，六项全部匹配克隆；无停摆、clone 自动清理。证据 `round157-model-selection/r157-clean-clone-first-pass.log`、`r157-normalize-debug.log`、`r157-build-release2.log`。
+
+## R158 智能团队协作开关（2026-12-26，goal round 1）
+
+- 产品：桥接 `GET/POST /shengtan/team`（Bearer；agentTeams.isEnabled/setEnabled 读回确认；离线/缺失/非根/未确认持久化分别如实反馈）；App `DshTeamControl.kt` + `DshTeamControlTest` 3 项，`OpenAiClient.fetchTeamState/setTeamEnabled`，设置 → DSH 助手新增点按状态开关 + TeToast。模型选择（R157）保持正常。
+- 验证：全量 JVM **66 suites/323 tests/0 failures**；bridge **31/31**；release gate **43/43**；Gradle `BUILD SUCCESSFUL in 2m 8s`。F300 R157→R158 覆盖安装成功（40s），实拉 base.apk SHA 与 dist kiosk 一致；真机点按关→开往返，行/按钮/toast/桥接读回一致，最终恢复原开启态；DSH 无新崩溃。
+- 产物：kiosk `ad4377fb…`（297,366,763 B，已装）、release `c9477c84…`、standalone `cce22d0e…`（297,366,743 B）、debug `82702a06…`（448,404,272 B，待归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
+- 清单：示例清单换签 R158 kiosk，canonical `7f2d0bd47c1c15f8b081301139b66dd3f0caffdccb5aea3f0e5977c47b0b4ae4`；演示回环清单 canonical `8b82e89d129390a5ebae4b530b59d64c805878495985bac5a714468d78de595a`；本机源 HTTP 200 且 APK SHA 一致，F300 更新检查最新 38；临时签名密钥已删除。证据 `round158-team-collaboration*`（ignored，本地归档）。干净克隆/归一见后续收尾提交。

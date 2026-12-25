@@ -55,6 +55,10 @@ class TeSettingsActivity : Activity() {
     /** R157: DSH model selection row (toast menu driven, no IME). */
     private lateinit var modelSub: TextView
     private lateinit var modelButton: TextView
+    /** R158: DSH Agent Teams switch for the live bound session. */
+    private lateinit var teamSub: TextView
+    private lateinit var teamButton: TextView
+    private lateinit var sessionStore: AgentSessionStore
     private lateinit var appUpdater: AppUpdater
     private val handler = Handler(Looper.getMainLooper())
     private val dshExecutor = VoiceThreads.single("f300-dsh-model", Process.THREAD_PRIORITY_BACKGROUND)
@@ -64,6 +68,14 @@ class TeSettingsActivity : Activity() {
     private var modelBusy = false
     private var modelError = ""
     private var modelLoadTicket = 0
+    private var teamState: Boolean? = null
+    private var teamLive = true
+    private var teamPersisted = true
+    private var teamLoading = false
+    private var teamBusy = false
+    private var teamTarget: Boolean? = null
+    private var teamError = ""
+    private var teamLoadTicket = 0
     private val previewPlayer = SpeechPlayer()
     private lateinit var previewTtsClient: TtsClient
     private lateinit var ttsLed: TtsLedController
@@ -125,6 +137,7 @@ class TeSettingsActivity : Activity() {
         palette = TePalettes.of(this)
         ui = TeUiKit(this, palette)
         runtime = TeAgentRuntime.shared(applicationContext)
+        sessionStore = AgentSessionStore(applicationContext)
         previewTtsClient = TtsClient(applicationContext)
         ttsLed = TtsLedController(File(filesDir, TtsLedController.STATE_FILE), { AppPreferences.ttsLedReactive(this) })
         ttsLed.idle()
@@ -162,6 +175,7 @@ class TeSettingsActivity : Activity() {
         renderKioskState()
         renderAgentSummary()
         if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
+        if (::teamSub.isInitialized && !teamLoading && !teamBusy) loadTeamState()
         if (AppPreferences.kioskEnabled(this)) {
             KioskController.enter(this)
             scheduleKioskRefresh()
@@ -323,9 +337,9 @@ class TeSettingsActivity : Activity() {
         }
     }
 
-    // 02 DSH controls (R157: model switching via ShengTan toast menu; future commands join here)
+    // 02 DSH controls (R157 model switching; R158 team collaboration; future commands join here)
     private fun buildDshSection(): LinearLayout =
-        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型与指令 · 点按切换，下一次语音对话生效").apply {
+        moduleCard("settings-dsh", "02", palette.teal, "DSH 助手", "模型与团队协作 · 点按切换，无需输入法").apply {
             val rows = LinearLayout(this@TeSettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, ui.dp(8), 0, 0)
@@ -334,6 +348,10 @@ class TeSettingsActivity : Activity() {
             modelSub = model.second
             modelButton = model.third
             rows.addView(model.first)
+            val team = deviceRow("link", "智能团队协作", "正在读取实时会话的团队协作开关…", "读取中…") { onTeamToggle() }
+            teamSub = team.second
+            teamButton = team.third
+            rows.addView(team.first)
             addView(rows)
         }
 
@@ -619,6 +637,171 @@ class TeSettingsActivity : Activity() {
                     if (response.errorCode == "model_not_available" || response.errorCode == "model_save_unconfirmed") {
                         modelCatalog = null
                         loadModelCatalog()
+                    }
+                }
+            }
+        }
+    }
+
+    // R158: DSH "使用智能体团队" switch. Tap-only app-drawn row; feedback is TeToast, never TTS.
+    private fun setTeamButton(label: String, enabled: Boolean, active: Boolean = false) {
+        if (!::teamButton.isInitialized) return
+        teamButton.text = label
+        teamButton.isEnabled = enabled
+        teamButton.alpha = if (enabled) 1f else 0.5f
+        teamButton.setTextColor(if (active && enabled) positiveTeal else palette.onCard)
+    }
+
+    private fun loadTeamState() {
+        if (teamLoading || teamBusy) return
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            teamState = null
+            teamLive = false
+            teamPersisted = true
+            teamError = ""
+            renderTeamState()
+            return
+        }
+        teamLoading = true
+        teamError = ""
+        val ticket = ++teamLoadTicket
+        renderTeamState()
+        dshExecutor.execute {
+            val response = aiClient.fetchTeamState(cfg, sid)
+            handler.post {
+                if (isDestroyed || ticket != teamLoadTicket) return@post
+                teamLoading = false
+                if (response.ok) {
+                    teamLive = response.live
+                    if (response.live && response.enabled != null) {
+                        teamState = response.enabled
+                        teamPersisted = response.persisted
+                        teamError = ""
+                    } else {
+                        teamState = null
+                        teamPersisted = true
+                        teamError = ""
+                    }
+                } else {
+                    teamLive = true
+                    teamState = null
+                    teamPersisted = true
+                    teamError = response.errorMessage.ifBlank { "无法读取团队协作状态。" }
+                }
+                renderTeamState()
+            }
+        }
+    }
+
+    private fun renderTeamState() {
+        if (!::teamSub.isInitialized) return
+        val state = teamState
+        when {
+            teamLoading -> {
+                teamSub.text = "正在读取实时会话的团队协作开关…"
+                teamSub.setTextColor(palette.muted)
+                teamButton.contentDescription = "正在读取智能团队协作状态"
+                setTeamButton("读取中…", false)
+            }
+            teamBusy -> {
+                teamSub.text = "正在${if (teamTarget == true) "开启" else "关闭"}智能团队协作…"
+                teamSub.setTextColor(palette.muted)
+                teamButton.contentDescription = "正在切换智能团队协作"
+                setTeamButton("切换中…", false)
+            }
+            !teamLive -> {
+                teamSub.text = "当前会话未实时运行 · 先在声谈完成一次语音对话后再切换"
+                teamSub.setTextColor(palette.muted)
+                teamButton.contentDescription = "智能团队协作不可用，当前会话未实时运行"
+                setTeamButton("不可用", false)
+            }
+            state != null && !teamPersisted -> {
+                teamSub.text = "已${if (state) "开启" else "关闭"}，但主机暂未确认写入 · 点按重试保存"
+                teamSub.setTextColor(palette.danger)
+                teamButton.contentDescription = "智能团队协作${if (state) "已开启" else "已关闭"}但未确认持久化，点按重试保存"
+                setTeamButton("重试", true)
+            }
+            state == true -> {
+                teamSub.text = "已开启 · 当前实时会话的后续步骤可使用共享任务板与子代理协作"
+                teamSub.setTextColor(palette.muted)
+                teamButton.contentDescription = "智能团队协作已开启，点按关闭"
+                setTeamButton("已开启", true, active = true)
+            }
+            state == false -> {
+                teamSub.text = "已关闭 · 后续步骤不提供团队工具与协作提示，已有任务与子代理保留"
+                teamSub.setTextColor(palette.muted)
+                teamButton.contentDescription = "智能团队协作已关闭，点按开启"
+                setTeamButton("已关闭", true)
+            }
+            else -> {
+                teamSub.text = "读取失败：$teamError"
+                teamSub.setTextColor(palette.danger)
+                teamButton.contentDescription = "重试读取智能团队协作状态"
+                setTeamButton("重试", true)
+            }
+        }
+    }
+
+    private fun onTeamToggle() {
+        if (teamBusy) {
+            TeToast.show(this, "正在切换智能团队协作，请稍候…")
+            return
+        }
+        if (teamLoading) {
+            TeToast.show(this, "正在读取团队协作状态，请稍候…")
+            return
+        }
+        if (!teamLive) {
+            TeToast.show(this, "当前会话未在主机实时运行，先在声谈完成一次语音对话后再切换。", 3600L)
+            loadTeamState()
+            return
+        }
+        val current = teamState
+        if (current == null) {
+            TeToast.show(this, "正在重新读取智能团队协作状态…")
+            loadTeamState()
+            return
+        }
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            TeToast.show(this, "当前会话尚未建立，请先进行一次语音对话。", 3400L)
+            return
+        }
+        // An unconfirmed flush already took effect in DSH: tapping "重试" must send the same
+        // value (DSH flushes again without a duplicate mode event), not flip it back.
+        val target = if (!teamPersisted) current else !current
+        val wasPersisted = teamPersisted
+        teamBusy = true
+        teamTarget = target
+        renderTeamState()
+        TeToast.show(this, "正在${if (target) "开启" else "关闭"}智能团队协作…", 2200L)
+        dshExecutor.execute {
+            val response = aiClient.setTeamEnabled(cfg, sid, target)
+            handler.post {
+                if (isDestroyed) return@post
+                teamBusy = false
+                teamTarget = null
+                if (response.ok && response.live && response.enabled != null) {
+                    teamLive = true
+                    teamState = response.enabled
+                    teamPersisted = response.persisted
+                    teamError = ""
+                    renderTeamState()
+                    val fallback = if (response.enabled) "智能团队协作已开启。" else "智能团队协作已关闭。"
+                    TeToast.show(this, response.message.ifBlank { fallback }, if (response.persisted) 3800L else 4800L)
+                } else {
+                    teamPersisted = wasPersisted
+                    teamError = response.errorMessage.ifBlank { "请稍后重试。" }
+                    renderTeamState()
+                    TeToast.show(this, "切换智能团队协作失败：$teamError", 4400L)
+                    if (response.errorCode == "team_state_unconfirmed" || response.errorCode == "team_state_unavailable") {
+                        teamState = null
+                        loadTeamState()
                     }
                 }
             }
@@ -1375,6 +1558,7 @@ class TeSettingsActivity : Activity() {
         previewTtsClient.close()
         handler.removeCallbacksAndMessages(null)
         modelLoadTicket++
+        teamLoadTicket++
         dshExecutor.shutdownNow()
         super.onDestroy()
     }

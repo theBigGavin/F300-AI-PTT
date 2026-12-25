@@ -1632,6 +1632,147 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // R158: DSH Agent Teams switch for the live root session.
+  // Uses the documented agentTeams.isEnabled()/setEnabled(agent, enabled) API.
+  // The selection is a `team/mode` event in the Session log; no task, child
+  // agent or conversation history is deleted when the switch is turned off.
+  // -------------------------------------------------------------------------
+
+  function teamService() {
+    const service = optionalHostService('agentTeams');
+    if (!service || typeof service.isEnabled !== 'function' || typeof service.setEnabled !== 'function') return undefined;
+    return service;
+  }
+
+  function teamError(res, status, code, message) {
+    sendJson(res, status, { status: 'error', error: { code, message } }, { 'Cache-Control': 'no-store' });
+  }
+
+  function teamModeMessage(enabled, persisted) {
+    const state = enabled ? '已开启' : '已关闭';
+    const detail = enabled
+      ? '当前实时会话的后续步骤可使用共享任务板与子代理协作。'
+      : '后续步骤不再提供团队工具与协作提示；已有任务与子代理保留。';
+    return persisted ? `智能团队协作${state}。${detail}` : `智能团队协作已${enabled ? '生效为开启' : '生效为关闭'}，但主机暂未确认写入；请稍后重试保存。`;
+  }
+
+  async function handleTeamRequest(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET or POST for /shengtan/team.' } }, { Allow: 'GET, POST' });
+      return;
+    }
+    requireBearer(req);
+    let body = null;
+    if (req.method === 'POST') {
+      try {
+        body = await readJsonBody(req, config.maxBodyBytes);
+      } catch (error) {
+        if (error instanceof BridgeError && error.status === 413) req.resume();
+        throw error;
+      }
+    }
+    const sessionId = req.method === 'GET'
+      ? normalizeSessionId(url.searchParams.get('sessionId') || '')
+      : normalizeSessionId(isRecord(body) ? body.sessionId : '');
+    if (sessionId === '') {
+      teamError(res, 400, 'invalid_session', '缺少有效的 sessionId。');
+      return;
+    }
+    const teams = teamService();
+    if (!teams) {
+      teamError(res, 503, 'team_unavailable', '当前 DSH 未提供智能团队协作服务。');
+      return;
+    }
+    const agent = liveAgentFor(sessionId);
+    if (!agent) {
+      sendJson(res, 200, {
+        status: 'ok',
+        live: false,
+        enabled: null,
+        message: '当前会话未在主机上实时运行，暂时无法读取或切换智能团队协作。',
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    let before;
+    try {
+      before = teams.isEnabled(agent) === true;
+    } catch (error) {
+      logWarn(`team state read failed code=${safeErrorCode(error)}`);
+      teamError(res, 503, 'team_state_unavailable', '无法读取当前会话的智能团队协作状态，请稍后重试。');
+      return;
+    }
+    if (req.method === 'GET') {
+      sendJson(res, 200, {
+        status: 'ok',
+        live: true,
+        enabled: before,
+        persisted: true,
+        message: teamModeMessage(before, true),
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    if (!isRecord(body) || typeof body.enabled !== 'boolean') {
+      teamError(res, 400, 'invalid_enabled', 'enabled 必须是布尔值 true 或 false。');
+      return;
+    }
+    const requested = body.enabled;
+    let failure = null;
+    try {
+      await teams.setEnabled(agent, requested);
+    } catch (error) {
+      failure = error;
+    }
+    let actual = null;
+    try {
+      actual = teams.isEnabled(agent) === true;
+    } catch {
+      actual = null;
+    }
+    if (failure === null && actual === requested) {
+      const changed = before !== actual;
+      sendJson(res, 200, {
+        status: 'ok',
+        live: true,
+        enabled: actual,
+        requested,
+        changed,
+        persisted: true,
+        message: teamModeMessage(actual, true),
+      }, { 'Cache-Control': 'no-store' });
+      if (changed) logInfo(`team mode session=${sessionId} enabled=${actual}`);
+      return;
+    }
+    if (failure !== null && actual === requested) {
+      // DSH documents that a selection already appended remains active even when the durable
+      // flush fails. Report that the switch took effect but is not yet confirmed durable; a
+      // retry of the same value flushes again without appending a duplicate mode event.
+      logWarn(`team mode active but persistence unconfirmed code=${safeErrorCode(failure)}`);
+      sendJson(res, 200, {
+        status: 'ok',
+        live: true,
+        enabled: actual,
+        requested,
+        changed: before !== actual,
+        persisted: false,
+        message: teamModeMessage(actual, false),
+      }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    if (failure !== null) {
+      const rawCode = isRecord(failure) && typeof failure.code === 'string' ? failure.code : '';
+      logWarn(`team mode switch failed code=${safeErrorCode(failure)}`);
+      if (rawCode === 'TEAM_LEAD_REQUIRED') {
+        teamError(res, 409, 'team_lead_required', '只有实时会话的根 Agent 可以切换智能团队协作。');
+      } else {
+        teamError(res, 503, 'team_toggle_failed', '切换智能团队协作失败，当前状态未改变，请稍后重试。');
+      }
+      return;
+    }
+    logWarn('team mode switch was not reflected by isEnabled()');
+    teamError(res, 503, 'team_state_unconfirmed', 'DSH 未确认智能团队协作的切换结果，请稍后刷新状态。');
+  }
+
   async function handleSessionsRequest(req, res, url) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
@@ -2565,6 +2706,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/goal') {
         await handleGoalRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/team') {
+        await handleTeamRequest(req, res, requestUrl);
         return;
       }
       if (pathname === '/shengtan/storage' && req.method === 'GET') {

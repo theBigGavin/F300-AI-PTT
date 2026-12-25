@@ -243,6 +243,64 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /** R158: read DSH's team collaboration switch for the live bound session (GET /shengtan/team). */
+    internal fun fetchTeamState(config: AppConfig, sessionId: String): DshTeamResponse {
+        if (config.testMode) {
+            return DshTeamResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取团队协作状态。")
+        }
+        if (sessionId.isBlank()) {
+            return DshTeamResponse(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/team?sessionId=" + java.net.URLEncoder.encode(sessionId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshTeamJson.parse(body)
+                } else {
+                    DshTeamJson.errorResponse(body, "http_${response.code}", "无法读取团队协作状态（HTTP ${response.code}）。")
+                }
+            }
+        } catch (error: Throwable) {
+            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * R158: request DSH to save the team collaboration mode on the exact live root session.
+     * The bridge reports whether the selection took effect and whether its flush was confirmed.
+     */
+    internal fun setTeamEnabled(config: AppConfig, sessionId: String, enabled: Boolean): DshTeamResponse {
+        if (config.testMode) {
+            return DshTeamResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法切换团队协作。")
+        }
+        if (sessionId.isBlank()) {
+            return DshTeamResponse(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        }
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim()).put("enabled", enabled)
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/team")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshTeamJson.parse(body)
+                } else {
+                    DshTeamJson.errorResponse(body, "http_${response.code}", "切换团队协作失败（HTTP ${response.code}）。")
+                }
+            }
+        } catch (error: Throwable) {
+            DshTeamResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
     /** R153: read-only host DSH attachment stats (GET /shengtan/storage); null when unavailable. */
     internal fun fetchHostStorage(config: AppConfig): JSONObject? {
         if (config.testMode) return null

@@ -14,6 +14,8 @@
 | `GET /shengtan/models` | Bearer。DSH 默认模型状态与实时可路由目录：`{status:"ok", selection, effective, pinned, writable, readOnly, catalog:{groups:[{id,name,models:[{id,name,description?,reasoning?}]}],failures:[...]}}`。可选 DSH 服务缺失时 503 `models_unavailable` / `model_unavailable`。 |
 | `POST /shengtan/model` | Bearer。请求体 `{provider, model, reasoningEffort?}`；按实时目录校验模型，按该模型的声明校验推理强度（非推理模型带强度会被拒绝）。调用 `ctx.agentDefaultModel.saveSelection()` 后重读 `currentSelection()` 确认。桥接 `config.provider/model` 固定路由时拒绝切换；失败/未确认返回 `model_save_failed` / `model_save_unconfirmed`，不会报成功。只影响之后新建的 Agent，已有会话保持已捕获路由。 |
 | `GET /shengtan/model` | Bearer。保留 R156 摘要：当前保存选择、实际生效路由、`writable`、`readOnly`、`pinned`。 |
+| `GET /shengtan/team?sessionId=…` | Bearer。对绑定的实时根会话读取 `ctx.get('agentTeams').isEnabled(liveAgent)`：`{status:"ok",live:true,enabled,persisted:true,message}`；离线 → `{live:false,enabled:null}`。服务缺失 503 `team_unavailable`。 |
+| `POST /shengtan/team` | Bearer。请求体 `{sessionId, enabled:boolean}`。调用 `agentTeams.setEnabled(liveAgent, enabled)` 后重读状态。选择以追加式 `team/mode` 事件保存；关闭只影响后续步骤，不删除任务/子代理。非法参数 400 `invalid_enabled`；非根 409 `team_lead_required`；一般失败 503 `team_toggle_failed` 不泄露内部详情。若选择已立即生效但 DSH 持久化 flush 失败，返回 200 `persisted:false` 并明确警告，重试同一值会再次 flush，不会重复追加模式事件。 |
 
 ### 示例
 
