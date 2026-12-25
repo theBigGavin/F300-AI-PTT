@@ -568,3 +568,8 @@
 - 真机仅验证空闲界面不受影响与 goal active/armed 144/256；真实 PTT 的排队/插话运行态未实测（无合成麦克风），需人工语音确认。
 - 其余 DSH 功能（编辑/删除、模型、权限、团队、压缩、附件下载/卡片）仍仅路线图设计。证据 `round149-voice-queue-interject*`。
 - **R149 干净克隆**：HEAD `415ca5c`（mainDirty=False）；克隆构建 4m9s、bridge 24/24、gate 43/43、elapsed 274.3s；五项首次一致，仅 debug 增量 `48c1bc7e…`（448,359,789 B）经 `:app:packageDebug --rerun-tasks`+`build_release` 归一为 `f3c2138e…`（447,844,401 B），六项全部匹配；无停摆/人工干预。设备 kiosk 仍 `3df9cebf…`，但队列/插话真实 PTT 运行态仍未实测。
+
+## R150 验证轮（2026-12-26，goal round 145）
+
+- 全量 JVM **64 suites / 316 tests / 0 failures**；bridge **24/24**；F300 检查更新在 R149 清单下显示「已是最新版本 v0.4.1（38）」，源 sha `3df9cebf…`；MainActivity t147、LOCKED；goal active/armed 145/256 rev34。
+- 无产品代码改动；R149 干净克隆记录保持。R149 队列/插话真实 PTT 运行态及剩余 DSH 功能仍待完成。证据 `round150-verification*`。
