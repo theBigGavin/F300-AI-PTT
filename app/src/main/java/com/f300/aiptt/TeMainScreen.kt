@@ -51,8 +51,9 @@ internal class TeMainScreen(
          */
         fun onUndo() {}
         fun onSurfaceAction(surfaceId: String, event: A2uiEvent)
-        /** R144: on-screen goal bar (voice-first goal mode: start/pause/resume/complete/clear). */
+        /** R144-R147: goal operations are driven by the on-screen toast command menu. */
         fun onGoalAction(action: String) {}
+        fun onGoalMenu() {}
         fun onGoalVoiceHint() {}
     }
 
@@ -71,6 +72,7 @@ internal class TeMainScreen(
     private val agentView = TextView(activity)
     private val goalStatusView = TextView(activity)
     private val goalButtonsRow = LinearLayout(activity)
+    private lateinit var goalAction: TePixelIconView
     private var goalExpanded = false
     private var goalBarState: GoalState? = null
     private var goalBarLive: Boolean = true
@@ -115,7 +117,6 @@ internal class TeMainScreen(
         root.addView(statusBar())
         root.addView(header())
         root.addView(agentLine())
-        root.addView(goalBarView())
         threadScroll.addView(thread, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(threadScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(actions())
@@ -504,24 +505,30 @@ internal class TeMainScreen(
     private fun applyGoalView() {
         val state = goalBarState
         val live = goalBarLive
-        val base = when {
-            !live -> "◎ 目标 · 会话未实时运行"
-            state == null -> "◎ 目标 · 未启动"
-            else -> state.barLine()
+        if (!::goalAction.isInitialized) return
+        goalAction.contentDescription = when {
+            !live -> "目标模式：当前会话未实时运行；点按打开指令菜单"
+            state == null -> "目标模式：未启动；点按打开指令菜单"
+            else -> "目标模式：${state.phaseLabel}，第 ${state.roundsStarted}/${state.maxGoalRounds} 轮，${state.objective}；点按打开指令菜单"
         }
-        val chevron = if (goalExpanded) " ▴" else " ▾"
-        goalStatusView.text = if (live) base + chevron else base
-        goalStatusView.contentDescription = "目标模式状态：$base" + (if (goalExpanded) "；已展开，可点按暂停、继续、完成、清除" else "；点按展开操作")
-        goalStatusView.setTextColor(
-            when {
-                !live || state == null -> palette.onPageSoft
-                state.phase == "paused" -> palette.onPage
-                state.phase == "blocked" -> palette.danger
-                else -> palette.tealInk
-            },
-        )
-        goalButtonsRow.visibility = if (goalExpanded || !live) View.VISIBLE else View.GONE
-        if (goalExpanded || !live) rebuildGoalButtons(state, live)
+        when {
+            live && state?.phase == "active" -> {
+                goalAction.setIcon("chip", palette.inkOnSignal)
+                goalAction.background = pressed(palette.tealHi, palette.teal, TeTokens.R_CARD, palette.insetStroke, palette.insetStroke)
+            }
+            live && state?.phase == "paused" -> {
+                goalAction.setIcon("chip", palette.inkOnSignal)
+                goalAction.background = pressed(palette.orangeHi, palette.orange, TeTokens.R_CARD, palette.orangeLo, palette.orangeLo)
+            }
+            live && state?.phase == "blocked" -> {
+                goalAction.setIcon("chip", palette.danger)
+                goalAction.background = pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
+            }
+            else -> {
+                goalAction.setIcon("chip", palette.onPageSoft)
+                goalAction.background = pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
+            }
+        }
     }
 
     // ---- wall clock in the status strip -----------------------------------------------------
@@ -763,6 +770,16 @@ internal class TeMainScreen(
             setOnClickListener { listener.onNewChat() }
         }
         addView(newChatAction, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
+        // R147: goal mode is one icon button in the agent row — no row, no text chip, no reserved
+        // height. Tap opens the ShengTan toast command menu; colour shows active (teal) / paused.
+        goalAction = TePixelIconView(activity).apply {
+            setIcon("chip", palette.onPageSoft)
+            background = pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke, palette.cardStroke)
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            contentDescription = "目标模式：未启动；点按打开指令菜单"
+            setOnClickListener { listener.onGoalMenu() }
+        }
+        addView(goalAction, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
         addView(agentView.apply {
             textSize = 11f; setTextColor(palette.onPage); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)

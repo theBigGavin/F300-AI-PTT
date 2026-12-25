@@ -2,8 +2,8 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "e026dec4619e8092f451889477a63ae555b5ae2149a6f4edc2c9f69f24466e45",
+  "sha256": "f5d900a3f7e26b2a11849d88e7774dca71af414bf5922353162cc1d58c918fd9",
   "size": 297333943,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建）：目标模式语音/点按控制与可收起目标条；声谈自绘对话框/轻提示/输入框（WiFi 密码输入除外）；实时思考/工具/用时进度；内置 WiFi 连接页；统一简单气泡 + Markdown + A2UI 徽标。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "PIn2ORMbNZkkAO0u3wKGiPzxoNh5+lLNEubqkVtx2ukg8IO/zVQP4HIthxN9bBnFxZrMtK0eYXpPR2mVo+z6SJ7SL9qJDShw7kvocJU5Y5TLyZZOeUp64Xf2Cx2Ws4va2UKC3IbOPUuIP3pY0Vbf27W7L3sj3HQnWQEDcKagT3KK7Q8lzH3HUXz0Bzdj+kcUkFyshI+TVnTi9iFtzN3p1ed4QOyRIRWFFyEVfkfGxxr+Af7684UmEYZR1jH3/N1V+TghiNoCAQ2R9MN4F+xedCDMhfYWdFxbKI+zzJ/gHkPO4349Sb6uCwVl2jJZEZ2tYw6Yv+UmQEuXG12o86nCTQ=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R147）：目标模式图标按钮 + 声谈 toast 指令菜单（暂停/继续/完成/清除/新建目标），不再语音拦截指令；其余同 R146（声谈自绘对话框/轻提示/输入框、实时进度、内置 WiFi 等）。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "0gVe/uPau4OecHZm4jkSXyAHzv7OD1JjSDGbqAOya6RiBDSwEP8mdYiLCRnlGAlBk5tohbuD/ffXcAuFPExpi97UA1z2nSUVQuxbF96xEwQooFOlLogMcrKMBtsVM44aAbMN3xmMp4QZ70akVNfbVYzCJo6HVHOjKuasDGjhY4znpsiGXPjx+l30S2nnzbjiupGt3VjP2otbRrPgkfLMBHTa92sL71mrh7x5wOn/aXEPvRhXAPv9NPJ2HrLmBx7dyxm9e6XyF9UDHU/ElGhPF8KmZUreBfKq7BzBooEEwRLDtqM1mroIORAiKd0hKEISyfyiH1263ecDpj9/oA9Z0A=="
 }

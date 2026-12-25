@@ -199,7 +199,7 @@ internal class TeDialog(context: Context, private val heading: String, private v
         }
         val button = ui.txt(label, 15f, color, true).apply {
             gravity = Gravity.CENTER
-            minHeight = ui.dp(48)
+            minimumHeight = ui.dp(48)
             setPadding(ui.dp(8), 0, ui.dp(8), 0)
             background = when {
                 primary -> ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
@@ -305,5 +305,84 @@ internal object TeToast {
         current?.let { (it.parent as? ViewGroup)?.removeView(it) }
         current = null
         currentActivity = null
+    }
+}
+
+/**
+ * R147: ShengTan "toast menu" — a floating action menu anchored under the tapped icon button.
+ * Commands (goal start/pause/resume/complete/clear, and future DSH commands) are tap-driven:
+ * one compact icon opens this menu; every option is a large app-drawn row. No voice command
+ * interception and no system PopupMenu/AlertDialog.
+ */
+internal class TeMenu(private val activity: Activity, private val heading: String, private val subtitle: String = "") : Dialog(activity) {
+    private val ui: TeUiKit = TeUiKit(activity, TePalettes.of(activity))
+    private val palette: TePalette = ui.palette
+    private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
+    init {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        setCancelable(true)
+        setCanceledOnTouchOutside(true)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window?.setDimAmount(0.28f)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.rounded(palette.card, 16, palette.cardStroke, 2)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(10))
+            elevation = ui.dp(12).toFloat()
+        }
+        card.addView(ui.mono("声谈 // 指令菜单", 9, palette.orangeInk, true).apply { letterSpacing = 0.08f })
+        card.addView(ui.txt(heading, 15.5f, palette.onCard, true).apply { setPadding(0, ui.dp(4), 0, 0); maxLines = 2 })
+        if (subtitle.isNotBlank()) {
+            card.addView(ui.txt(subtitle, 12f, palette.onCardSoft).apply {
+                setPadding(0, ui.dp(3), 0, ui.dp(4)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        card.addView(rows, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        val root = FrameLayout(activity).apply {
+            setPadding(ui.dp(52), ui.dp(176), ui.dp(12), ui.dp(12))
+            addView(card, FrameLayout.LayoutParams(ui.dp(300), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        }
+        setContentView(root)
+    }
+
+    /** Adds a full-width menu row. Returns the row so callers may tweak it. */
+    fun option(label: String, hint: String = "", primary: Boolean = false, destructive: Boolean = false, onClick: () -> Unit): LinearLayout {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ui.dp(48)
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+            background = when {
+                primary -> ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+                destructive -> ui.pressed(palette.inset, palette.cardStroke, TeTokens.R_KEY, palette.cardStroke)
+                else -> ui.pressed(palette.inset, palette.cardStroke, TeTokens.R_KEY, palette.cardStroke)
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = if (hint.isBlank()) label else "$label，$hint"
+            addView(ui.txt(label, 15f, when {
+                primary -> palette.inkOnSignal
+                destructive -> palette.danger
+                else -> palette.onCard
+            }, true))
+            if (hint.isNotBlank()) addView(ui.txt(hint, 11.5f, if (primary) palette.inkOnSignal else palette.onCardSoft).apply {
+                setPadding(0, ui.dp(2), 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; alpha = if (primary) 0.82f else 1f
+            })
+            setOnClickListener { onClick() }
+        }
+        rows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = if (rows.childCount == 0) 0 else ui.dp(6)
+        })
+        return row
+    }
+
+    override fun show() {
+        super.show()
+        window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        window?.setGravity(Gravity.TOP or Gravity.END)
+        window?.setDimAmount(0.28f)
+        TeDialogs.scale(this, context)
     }
 }

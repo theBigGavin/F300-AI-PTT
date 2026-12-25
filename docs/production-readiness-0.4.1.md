@@ -544,3 +544,11 @@
 - 更新：设备 config 加 `updateUrl=http://127.0.0.1:18080/update-manifest.json`（115 B/0600）；主机签名更新源 `r146-update-www`（pid 26652）+ `adb reverse tcp:18080 tcp:18080`；真机检查更新显示「已是最新版本 v0.4.1（38）」。回环源依赖 USB/主机服务，生产须 HTTPS。
 - 路线图：`docs/dsh-voice-first-roadmap-2026-12-25.md`（消息排队/编辑/删除/插话、模型选择、权限、智能团队协作、压缩上下文、附件处理、存储管理；均待实现）。证据 `round144-146-goal-dialogs-update*`。
 - **R146 干净克隆**：HEAD `48a91eb`（mainDirty=False）克隆 Gradle 5m12s、bridge 24/24、gate 43/43、elapsed 340.8s；五项首次一致，仅 debug 增量 `c78357a9…` 经 `:app:packageDebug --rerun-tasks`（39 tasks，52s）+ `build_release` 归一为 `d0bb2533…`（447,827,977 B），六项全部匹配；无停摆/人工干预；设备仍为 kiosk `e026dec4…`。
+
+## 4.24 R147：指令改为声谈 toast 菜单、目标收起为图标按钮（2026-12-26）
+
+- 最终 kiosk **`f5d900a3f7e26b2a11849d88e7774dca71af414bf5922353162cc1d58c918fd9`**（297,333,943 B，installed 00:30:34；替代 R146 `e026dec4…`）；JVM 63/314、bridge 24/24、gate 43/43。
+- 按用户校正：移除语音指令拦截与 TTS 控制确认；目标操作改由 agent 行 48dp 目标图标打开 `TeMenu` 声谈 toast 菜单（暂停/继续/完成/清除/新建目标/刷新），反馈 TeToast + 图标颜色。
+- 目标收起后只占一个图标按钮，不占整行/不显示文字 chip；真机 R147 验证 agent 行仅 新建 [78,123][139,184]、目标图标 [146,123][207,184]、Agent 药丸 [239,123][458,184]，无 `◎ 目标` 节点；点图标→菜单→继续目标→bridge active/armed rev34。
+- 演示更新源换签 R147 清单（canonical `be2dbf01…`，示例 canonical `10d67e37…`）；回环依赖不变。
+- 完整 DSH 功能（队列/编辑/删除/插话/模型/权限/团队/压缩/附件/存储）仍仅路线图设计。证据 `round147-goal-icon-toast-menu*`。

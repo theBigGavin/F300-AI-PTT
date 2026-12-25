@@ -945,98 +945,125 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     /**
-     * R144: voice-first goal control. Spoken commands ("启动目标，…", "暂停目标", "继续目标",
-     * "完成目标", "清除目标", "目标状态") are executed locally through the bridge goal API and
-     * never sent to the model. The user gets a visible user bubble, a local confirmation bubble,
-     * a spoken confirmation and the live goal bar update. No IME/keyboard involved.
+     * R147: commands are tap-driven. The goal icon in the agent row opens this ShengTan toast
+     * menu (floating card); options are 暂停/继续/完成/清除/新建目标/刷新. No voice-first command
+     * interception and no TTS for control confirmations — feedback is a ShengTan toast + icon state.
      */
-    private fun sendGoalVoiceCommand(command: GoalVoiceCommand, rawText: String, agent: AgentRecord?) {
-        if (agent == null) {
-            showError("尚未绑定 Agent，无法控制目标。")
+    override fun onGoalMenu() {
+        if (goalBusy) {
+            TeToast.show(this, "正在处理上一个目标操作，请稍候…")
             return
         }
-        if (command.action == GoalVoiceAction.START && command.objective.isBlank()) {
-            notice = "请说：启动目标，加上你想让声谈完成的事。例如：启动目标，完成生产就绪度检查。"
-            speak("请说，启动目标，加上你想完成的事。")
-            render()
+        if (sending || recording || recognizing || newChatConfirming || goalPolling) {
+            TeToast.show(this, "当前正在对话，请稍候再打开目标菜单。")
             return
         }
-        val sid = sessionStore.sessionId(agent.agentId)
-        if (sid.isBlank()) {
-            showError("当前会话尚未建立，请先进行一次语音对话后再控制目标。")
-            return
+        val state = goalState
+        val live = goalLive
+        val draft = screen.composerSnapshot().text.trim()
+        val title = when {
+            !live -> "目标 · 会话未实时运行"
+            state == null -> "目标 · 未启动"
+            else -> "目标 · ${state.phaseLabel} · 第 ${state.roundsStarted}/${state.maxGoalRounds} 轮"
         }
-        val cfg = config.copy(
-            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
-            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
-        )
-        val now = System.currentTimeMillis()
-        store.append(ChatMessage("user", rawText, now))
-        screen.addUserMessage(rawText, now)
-        screen.clearComposer()
-        undoStack.clear()
-        goalBusy = true
-        notice = "正在${command.action.label}目标…"
-        screen.showPendingReply("正在${command.action.label}目标…")
-        setIdleStatus()
-        render()
-        goalExecutor.execute {
-            val resp = aiClient.controlGoal(cfg, sid, command.action.wire, command.objective, 256)
-            handler.post {
-                goalBusy = false
-                if (isDestroyed) return@post
-                screen.clearPendingReply()
-                val replyAt = System.currentTimeMillis()
-                val meta = org.json.JSONObject().put("durationMs", 0L).put("a2ui", false).toString()
-                if (resp.ok) {
-                    goalState = resp.goal
-                    goalLive = resp.live
-                    val confirmation = resp.message.ifBlank { "目标状态已更新。" }
-                    store.append(ChatMessage("assistant", confirmation, replyAt, meta))
-                    screen.addPlainAssistantReply(confirmation, replyAt, meta)
-                    screen.setGoalState(goalState, goalLive, "", expanded = false)
-                    notice = ""
-                    speak(confirmation)
-                } else {
-                    val error = resp.errorMessage.ifBlank { "目标控制失败，请稍后重试。" }
-                    store.append(ChatMessage("assistant", error, replyAt, meta))
-                    screen.addPlainAssistantReply(error, replyAt, meta)
-                    screen.setGoalState(goalState, goalLive, "", expanded = false)
-                    notice = error
-                    speak(error)
-                }
-                setIdleStatus()
-                render()
+        val detail = when {
+            !live -> "先进行一次语音对话，建立实时会话后才能控制目标。"
+            state == null -> "启动后 DSH 会按轮次自动推进，最多 256 轮。"
+            state.blockedReason.isNotBlank() -> "目标：${state.objective} · 阻塞：${state.blockedReason}"
+            else -> "目标：${state.objective}"
+        }
+        val menu = TeMenu(this, title, detail)
+        fun add(label: String, hint: String = "", primary: Boolean = false, destructive: Boolean = false, action: String) {
+            menu.option(label, hint, primary, destructive) {
+                menu.dismiss()
+                runGoalControl(action)
             }
         }
+        when {
+            !live -> add("刷新目标状态", "重新读取 DSH 目标", primary = true, action = "status")
+            state == null -> {
+                val draftUsable = draft.length in 2..2000
+                if (draftUsable) menu.option("以当前草稿启动目标", draft.take(48), primary = true) {
+                    menu.dismiss()
+                    runGoalControl("start", draft)
+                }
+                menu.option("新建目标…", "填写目标内容，最多 2000 字", primary = !draftUsable) {
+                    menu.dismiss()
+                    showGoalStartDialog(draft)
+                }
+                add("刷新目标状态", "重新读取 DSH 目标", action = "status")
+            }
+            state.phase == "active" -> {
+                add("暂停目标", "暂停自动推进，保留当前进度", primary = true, action = "pause")
+                add("完成目标", "标记目标已完成", action = "complete")
+                add("清除目标", "移除目标（不可恢复）", destructive = true, action = "clear")
+                add("刷新状态", "重新读取 DSH 目标", action = "status")
+            }
+            state.phase == "paused" -> {
+                add("继续目标", "恢复自动推进", primary = true, action = "resume")
+                add("完成目标", "标记目标已完成", action = "complete")
+                add("清除目标", "移除目标（不可恢复）", destructive = true, action = "clear")
+                add("刷新状态", "重新读取 DSH 目标", action = "status")
+            }
+            state.phase == "complete" || state.phase == "blocked" -> {
+                menu.option("新建目标…", "当前目标已结束，可启动新目标", primary = true) {
+                    menu.dismiss()
+                    showGoalStartDialog("")
+                }
+                add("清除目标", "移除目标（不可恢复）", destructive = true, action = "clear")
+                add("刷新状态", "重新读取 DSH 目标", action = "status")
+            }
+            else -> add("刷新目标状态", "重新读取 DSH 目标", primary = true, action = "status")
+        }
+        menu.option("关闭", "", primary = false, destructive = false) { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun showGoalStartDialog(prefill: String) {
+        val initial = if (prefill.length in 2..2000) prefill else ""
+        TeDialogs.input(
+            activity = this,
+            title = "新建目标",
+            message = "目标会由 DSH 按轮次自动推进，最多 256 轮；完成后目标图标会恢复常态。",
+            initial = initial,
+            hint = "例如：解决生产就绪度问题",
+            inputType = android.text.InputType.TYPE_CLASS_TEXT,
+            positive = "启动目标",
+            validate = { value ->
+                val t = value.trim()
+                when {
+                    t.length < 2 -> "请填写目标内容（至少 2 个字）。"
+                    t.length > 2000 -> "目标内容过长（最多 2000 字）。"
+                    else -> null
+                }
+            },
+            onPositive = { value -> runGoalControl("start", value.trim()) },
+        )
+    }
+
+    /** R147: one menu row -> bridge goal action; feedback is a ShengTan toast, never TTS. */
+    override fun onGoalAction(action: String) {
+        runGoalControl(action)
     }
 
     override fun onGoalVoiceHint() {
-        onGoalAction("voice_hint")
+        onGoalMenu()
     }
 
-    /** R144: on-screen goal bar buttons (pause / resume / complete / clear / refresh / voice hint). */
-    override fun onGoalAction(action: String) {
-        if (action == "voice_hint") {
-            if (goalBusy || sending || recording || recognizing) return
-            notice = "请按住左侧 PTT 说：启动目标，加上你想让声谈完成的事。例如：启动目标，完成生产就绪度检查。"
-            speak("请按住说话键，说：启动目标，加上你想完成的事。")
-            render()
-            return
-        }
-        if (goalBusy || sending || recording || recognizing || newChatConfirming) {
-            notice = "正在处理，请稍候…"
-            render()
+    private fun runGoalControl(action: String, objective: String = "") {
+        if (goalBusy) { TeToast.show(this, "正在处理上一个目标操作，请稍候…"); return }
+        if (sending || recording || recognizing || newChatConfirming) {
+            TeToast.show(this, "当前正在对话，请稍候再操作目标。")
             return
         }
         val agent = runtime.current()
         if (agent == null) {
-            showError("尚未绑定 Agent，无法控制目标。")
+            TeToast.show(this, "尚未绑定 Agent，无法控制目标。")
             return
         }
         val sid = sessionStore.sessionId(agent.agentId)
         if (sid.isBlank()) {
-            showError("当前会话尚未建立，请先进行一次语音对话后再控制目标。")
+            TeToast.show(this, "当前会话尚未建立，请先进行一次语音对话。", 3200L)
             return
         }
         val cfg = config.copy(
@@ -1045,6 +1072,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         )
         goalBusy = true
         notice = when (action) {
+            "start" -> "正在启动目标…"
             "pause" -> "正在暂停目标…"
             "resume" -> "正在继续目标…"
             "complete" -> "正在完成目标…"
@@ -1053,19 +1081,20 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
         render()
         goalExecutor.execute {
-            val resp = aiClient.controlGoal(cfg, sid, action)
+            val resp = aiClient.controlGoal(cfg, sid, action, objective, 256)
             handler.post {
                 goalBusy = false
                 if (isDestroyed) return@post
                 if (resp.ok) {
                     goalState = resp.goal
                     goalLive = resp.live
-                    screen.setGoalState(goalState, goalLive, "", expanded = false)
-                    notice = resp.message.ifBlank { "目标状态已更新。" }
-                    if (resp.message.isNotBlank()) speak(resp.message)
+                    screen.setGoalState(goalState, goalLive)
+                    notice = ""
+                    TeToast.show(this, resp.message.ifBlank { "目标状态已更新。" }, 3200L)
                 } else {
-                    notice = resp.errorMessage.ifBlank { "目标控制失败，请稍后重试。" }
-                    screen.setGoalState(goalState, goalLive, "", expanded = false)
+                    screen.setGoalState(goalState, goalLive)
+                    notice = ""
+                    TeToast.show(this, "目标操作失败：${resp.errorMessage.ifBlank { "请稍后重试。" }}", 3800L)
                 }
                 setIdleStatus()
                 render()
@@ -1088,13 +1117,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             render()
             return
         }
-        // R144: spoken goal commands are handled locally (voice-first, no keyboard/IME needed):
-        // "启动目标，…" / "暂停目标" / "继续目标" / "完成目标" / "清除目标" / "目标状态".
-        val goalCommand = GoalVoiceCommandParser.parse(text)
-        if (goalCommand != null) {
-            sendGoalVoiceCommand(goalCommand, text, agent)
-            return
-        }
+        // R147: no voice-first command interception. Goal/command operations are tap-driven via
+        // the toast menu opened from the goal icon; spoken text always goes to normal conversation.
         val history = store.messages()
         val ticket = ++requestTicket
         sending = true

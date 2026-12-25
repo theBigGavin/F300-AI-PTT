@@ -1,14 +1,14 @@
 # 声谈 × DSH：语音优先的完整体验路线（2026-12-25，R144–R146 起）
 
-> 原则：F300 上**不要求用户用输入法**。主路径是「按住 PTT 说话 → 声谈解析意图/转写 → 大按钮/语音确认」；屏幕只展示状态、步骤与可点按的少量动作；WiFi 密码是唯一保留的系统输入例外。每个能力都要显示「正在发生什么」，不用用户干等。
+> 原则（2026-12-26 用户校正）：**对话内容用语音，指令/命令操作用点按菜单**——不再做语音指令拦截，不用 TTS 播报控制确认。F300 上主对话不要求输入法；所有命令类操作从紧凑图标/按钮打开声谈自绘 **toast 指令菜单**（`TeMenu`）完成，反馈为声谈轻提示（`TeToast`）+ 图标状态。WiFi 密码与目标内容填写保留输入框。每个能力都要显示「正在发生什么」，不用用户干等。
 
 ## 已落地（R144–R146）
 
 | 能力 | 交互（无输入法） | 实现/验证 |
 |---|---|---|
-| Goal 启动 | 按住 PTT 说「启动目标，加上目标内容」→ 确认后本地执行，不发给模型；或点目标条展开 →「语音启动目标」提示 | `GoalVoiceCommandParser`（start/pause/resume/complete/clear/status）+ bridge `POST /shengtan/goal` action=start |
-| Goal 暂停/继续/完成/清除 | 语音「暂停目标」「继续目标」「完成目标」「清除目标」；或点目标条展开后点按大按钮 | 同一 bridge 端点调用 `ctx.get('goals')` 的 pause/resume/complete/clear；状态存 DSH session log；`bridge-unit` 24/24、`GoalControlTest` 4/4 |
-| Goal 状态可见 | 主界面单行目标 chip：`◎ 目标 · 进行中 · 第 N/256 轮 · 目标摘要 ▾`；2.5 s 刷新 | 真机已验证显示当前 goal（第 142/256 轮）；点按展开显示 暂停/完成/清除；**操作后/完成/清空后自动收起**，默认收起，不遮挡可读区 |
+| Goal 启动 | **R147 改为菜单驱动**：点 agent 行里的目标图标 → toast 指令菜单 →「以当前草稿启动目标」或「新建目标…」填写目标 → 启动；不再语音拦截 | bridge `POST /shengtan/goal` action=start；`TeMenu` + `runGoalControl` |
+| Goal 暂停/继续/完成/清除 | 点目标图标 → toast 菜单点按 暂停/继续/完成/清除；反馈 TeToast + 图标颜色（进行中青绿 / 已暂停橙）；**不语音播报、不拦截语音** | bridge `goals` pause/resume/complete/clear；R147 真机验证：暂停态图标 → 菜单点「继续目标」→ 图标变进行中，bridge active/armed rev34；`bridge-unit` 24/24 |
+| Goal 状态可见 | **R147：收起后只是 agent 行里的一个 48dp 图标按钮**（无整行、无文字 chip、不占阅读高度）；颜色表达状态，点按弹 toast 菜单显示目标/阶段/轮次/操作；2.5 s 刷新 | 真机 R147：目标图标 [146,123][207,184] 与新建/Agent 同行；主界面无「◎ 目标」节点；菜单为声谈纸卡「声谈 // 指令菜单」；操作后菜单关闭，图标即时更新 |
 | 声谈自绘 UI | 切换/新建/解绑/退出 Kiosk 等确认与选项、轻提示、输入框全部改为声谈纸卡风格（`声谈 // DSH` 眉题、48dp 大按钮、内联错误）；仅 WiFi 密码保留系统对话框 | `TeDialog`/`TeDialogs`/`TeToast`/`TeUiKit.input`；真机验证切换会话弹窗所有节点 `package=aiptt`；`Toast.makeText` 清零，`AlertDialog` 仅剩 WiFi 密码处 |
 | 更新检查 | 设置 → 软件更新 → 检查更新 | 设备 `config.json` 增加 `updateUrl`；本机签名更新源（回环 HTTP + `adb reverse tcp:18080 tcp:18080` + host `r146-update-www`）；真机显示「已是最新版本 v0.4.1（当前构建 38 已是更新源最新 v0.4.1/38）」；生产需 HTTPS 源 |
 
