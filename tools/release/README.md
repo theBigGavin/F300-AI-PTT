@@ -887,3 +887,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 产物：kiosk `cf4242e1…`（297,383,147 B，installed 03:26:13，base SHA 一致）、release `66772f79…`、standalone `0fb84af4…`（297,383,127 B）、debug `3ff55ec3…`（447,893,553 B，克隆归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
 - 清单：示例 canonical `cea7d402ca9e2af8b85cc40a1ab16b7313846de89dd9fab31f91e424814ac0bf`，演示 canonical `b6f6fc5d73e42a46d83da5030b8473a3c5a4b164b0fc011a1c167fb0582cfc6b`；回环源 HTTP 200、APK SHA 一致；F300 更新检查最新 38；临时签名密钥已删除。证据 `round160-permission-presets*`（ignored，本地归档）。干净克隆/归一已完成（见下）。
 - **R160 干净克隆与归一**：HEAD `5d415d5`（mainDirty=False）；克隆 Gradle `BUILD SUCCESSFUL in 4m 52s`、bridge **36/36**、gate PASS 43/43、compared=6、elapsed=321.8s；五项首次一致，仅 debug 主树增量 `db6705a8…` 与克隆 `3ff55ec3…` 不一致，`:app:packageDebug --rerun-tasks`（`BUILD SUCCESSFUL in 1m 3s`）归一为 `3ff55ec327c71e185676f4e4eb4c6130360aff06af8c18916b8c9c8e1319ffa2`（447,893,553 B），随后 `build_release.ps1` 重验 bridge 36/36、gate PASS 43/43，六项全部匹配克隆；无停摆、clone 自动清理。证据 `round160-permission-presets/r160-clean-clone-first-pass.log`、`r160-normalize-debug.log`、`r160-build-release2.log`。
+
+## R161 主机附件浏览、校验保存、本机清理闭环（2026-12-26，goal round 4）
+
+- 产品：桥接只读对象库 `GET /shengtan/attachments` + 精确 ID 下载 `/shengtan/attachments/{id}`；App `DshAttachment.kt` + 4 测试，OpenAiClient 列表/下载校验，StorageManager 原子保存/幂等/防穿越，存储管理最近8行元数据+显式保存+已保存不可点+会话附件即时统计清理。发现并修复已保存按钮 setOnClickListener 重置 clickable 的无障碍缺陷（首版 kiosk 2222389a…已被替代）。
+- 验证：全量 JVM **69 suites/334 tests/0 failures**；bridge **38/38**；gate **43/43**；最终 Gradle `BUILD SUCCESSFUL in 2m 49s`。真实主机97对象/14,365,963 B；F300保存两个真实PNG→241.0KB/2文件→清理回0B/0文件，主机保持97对象/14,365,963B；下载探针SHA与内容ID一致。
+- 最终产物：kiosk `491e76c5…`（297,399,531 B，installed04:04:39、base SHA一致）、release `25b66f6b…`、standalone `109c7d47…`（297,399,511 B）、debug `2f28773b…`（448,476,313 B，待归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
+- 清单：示例 canonical `85be2db22c1a10b8824bd85472acc52800b2a6fc4af030ff9c710b6f0793bcc2`，演示 canonical `037d43ff3b05617eaaa19f9cafca528005c52d59a298823f53a9c66b664bc79e`；回环源200/APK SHA一致，F300检查更新最新38；临时签名私钥已删除。证据 `round161-host-attachments*`（ignored，本地归档）。干净克隆/归一见后续收尾提交。仅原始图片对象浏览/保存/清理；聊天附件卡片、通用文件引用、预览分享未实现。

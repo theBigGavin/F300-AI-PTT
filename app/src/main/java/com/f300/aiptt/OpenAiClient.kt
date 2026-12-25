@@ -8,6 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -436,6 +437,84 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /** R161: list recent raw image objects in the host DSH attachment library (metadata only). */
+    internal fun fetchHostAttachments(config: AppConfig, limit: Int = 10, offset: Int = 0): HostAttachmentListResponse {
+        if (config.testMode) {
+            return HostAttachmentListResponse(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取主机附件。")
+        }
+        val safeLimit = limit.coerceIn(1, 50)
+        val safeOffset = offset.coerceAtLeast(0)
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/attachments?limit=$safeLimit&offset=$safeOffset")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    DshAttachmentJson.parseList(body)
+                } else {
+                    DshAttachmentJson.errorResponse(body, "http_${response.code}", "无法读取主机附件列表（HTTP ${response.code}）。")
+                }
+            }
+        } catch (_: Throwable) {
+            HostAttachmentListResponse(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接，请稍后重试。")
+        }
+    }
+
+    /**
+     * R161: download one content-addressed host image object. The F300 verifies SHA-256 equals
+     * the requested id and enforces a 32 MiB cap before any caller may write it to local storage.
+     * Only explicit user taps call this; listing/downloading never deletes or executes host data.
+     */
+    internal fun downloadHostAttachment(config: AppConfig, id: String): HostAttachmentDownload {
+        if (config.testMode) {
+            return HostAttachmentDownload(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法下载主机附件。")
+        }
+        if (!DshAttachmentFormat.isValidId(id)) {
+            return HostAttachmentDownload(ok = false, errorCode = "invalid_attachment_id", errorMessage = "附件标识格式无效。")
+        }
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/attachments/$id")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            controlClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    val (code, message) = DshAttachmentJson.errorCodeFromBody(body)
+                    return HostAttachmentDownload(
+                        ok = false,
+                        errorCode = code.ifBlank { "http_${response.code}" },
+                        errorMessage = message.ifBlank { "下载主机附件失败（HTTP ${response.code}）。" },
+                    )
+                }
+                val body = response.body ?: return HostAttachmentDownload(ok = false, errorCode = "empty_body", errorMessage = "主机附件响应为空。")
+                val declared = body.contentLength()
+                if (declared > MAX_ATTACHMENT_BYTES) {
+                    return HostAttachmentDownload(ok = false, errorCode = "attachment_too_large", errorMessage = "附件超过 32 MB 安全上限，未下载。")
+                }
+                val bytes = body.bytes()
+                if (bytes.isEmpty()) return HostAttachmentDownload(ok = false, errorCode = "empty_attachment", errorMessage = "附件内容为空，未保存。")
+                if (bytes.size > MAX_ATTACHMENT_BYTES) {
+                    return HostAttachmentDownload(ok = false, errorCode = "attachment_too_large", errorMessage = "附件超过 32 MB 安全上限，未保存。")
+                }
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                val hex = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (hex != id) {
+                    return HostAttachmentDownload(ok = false, errorCode = "integrity_error", errorMessage = "附件副本校验失败（内容摘要不一致），未保存。")
+                }
+                val mediaType = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                    ?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+                HostAttachmentDownload(ok = true, bytes = bytes, mediaType = mediaType)
+            }
+        } catch (_: Throwable) {
+            HostAttachmentDownload(ok = false, errorCode = "network", errorMessage = "下载主机附件失败，请检查连接后重试。")
+        }
+    }
+
     /** R153: read-only host DSH attachment stats (GET /shengtan/storage); null when unavailable. */
     internal fun fetchHostStorage(config: AppConfig): JSONObject? {
         if (config.testMode) return null
@@ -474,6 +553,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         const val DEFAULT_READ_TIMEOUT_MS = 0
         private const val CONTROL_TIMEOUT_SECONDS = 20L
         private const val COMPACTION_TIMEOUT_SECONDS = 610L
+        private const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         @JvmStatic

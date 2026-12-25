@@ -6,10 +6,11 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { apply } from '../index.js';
+import { apply, inspectAttachmentObjects, readAttachmentObject } from '../index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const results = [];
@@ -2005,6 +2006,130 @@ await test('permission endpoints report missing DSH service explicitly and rejec
     await bridge.stop();
   }
   return { missingService503: true, method405: true };
+});
+
+await test('attachment object inventory infers image metadata, sorts/paginates safely, and exact-id reads refuse traversal', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shengtan-attachments-'));
+  const objectsDir = path.join(root, 'objects');
+  const png = Buffer.alloc(40);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+  png.writeUInt32BE(13, 8);
+  png.write('IHDR', 12, 'ascii');
+  png.writeUInt32BE(480, 16);
+  png.writeUInt32BE(800, 20);
+  const png2 = Buffer.from(png);
+  png2.writeUInt32BE(320, 16);
+  png2.writeUInt32BE(240, 20);
+  const gif = Buffer.from('GIF89a\x0c\x00\x22\x00trailing', 'binary');
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
+  const webp = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 rest', 'binary');
+  const unknown = Buffer.from('not a recognized image format');
+  const files = [
+    ['png-newest', png, 5000],
+    ['gif', gif, 4000],
+    ['jpeg', jpeg, 3000],
+    ['unknown-file', unknown, 2000],
+    ['png-older', png2, 1000],
+    ['webp', webp, 500],
+  ].map(([label, bytes, seconds]) => ({ label, bytes, seconds, id: createHash('sha256').update(bytes).digest('hex') }));
+  try {
+    for (const file of files) {
+      await mkdir(path.join(objectsDir, file.id.slice(0, 2)), { recursive: true });
+      const full = path.join(objectsDir, file.id.slice(0, 2), file.id);
+      await writeFile(full, file.bytes);
+      utimesSync(full, new Date(file.seconds * 1000), new Date(file.seconds * 1000));
+    }
+    const byLabel = Object.fromEntries(files.map((file) => [file.label, file]));
+    const all = inspectAttachmentObjects(objectsDir, { limit: 20, offset: 0 });
+    assert.equal(all.total, 6);
+    assert.equal(all.totalBytes, files.reduce((sum, file) => sum + file.bytes.length, 0));
+    assert.deepEqual(all.items.map((item) => item.id), ['png-newest', 'gif', 'jpeg', 'unknown-file', 'png-older', 'webp'].map((label) => byLabel[label].id));
+    const first = all.items[0];
+    assert.equal(first.mediaType, 'image/png');
+    assert.equal(first.kind, 'image');
+    assert.equal(first.width, 480);
+    assert.equal(first.height, 800);
+    assert.equal(first.bytes, png.length);
+    assert.equal(first.modifiedAt, 5_000_000);
+    assert.ok(!Object.hasOwn(first, 'filePath'), 'filesystem paths must never cross the bridge');
+    const gifItem = all.items[1];
+    assert.equal(gifItem.mediaType, 'image/gif');
+    assert.equal(gifItem.width, 12);
+    assert.equal(gifItem.height, 34);
+    assert.equal(all.items[2].mediaType, 'image/jpeg');
+    assert.equal(all.items[2].width, null);
+    assert.equal(all.items[3].mediaType, 'application/octet-stream');
+    assert.equal(all.items[3].kind, 'file');
+    assert.equal(all.items[5].mediaType, 'image/webp');
+    const page = inspectAttachmentObjects(objectsDir, { limit: 2, offset: 1 });
+    assert.equal(page.total, 6);
+    assert.equal(page.limit, 2);
+    assert.equal(page.offset, 1);
+    assert.deepEqual(page.items.map((item) => item.id), [byLabel.gif.id, byLabel.jpeg.id]);
+    const clamped = inspectAttachmentObjects(objectsDir, { limit: 999, offset: -5 });
+    assert.equal(clamped.limit, 50);
+    assert.equal(clamped.offset, 0);
+    assert.deepEqual(inspectAttachmentObjects(path.join(root, 'missing')), { total: 0, totalBytes: 0, limit: 20, offset: 0, items: [] });
+
+    const object = readAttachmentObject(objectsDir, byLabel['png-newest'].id);
+    assert.ok(object);
+    assert.equal(object.mediaType, 'image/png');
+    assert.equal(object.extension, 'png');
+    assert.deepEqual(object.buffer, png);
+    assert.equal(readAttachmentObject(objectsDir, '../objects'), null);
+    assert.equal(readAttachmentObject(objectsDir, '0123456789abcdef'.repeat(4)), null);
+    assert.equal(readAttachmentObject(objectsDir, byLabel.jpeg.id).extension, 'jpg');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+  return { inventory: 6, sortedRecentFirst: true, pagination: true, pngDimensions: [480, 800], pathsHidden: true, traversalRefused: true };
+});
+
+await test('attachment HTTP API requires Bearer, lists bounded metadata, and downloads exact verified bytes', async () => {
+  const token = 'a'.repeat(32);
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-attachments-none.json') } });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/attachments`)).status, 401);
+    const listResponse = await fetch(`${bridge.url}/shengtan/attachments?limit=3`, { headers: auth });
+    assert.equal(listResponse.status, 200);
+    const list = await listResponse.json();
+    assert.equal(list.status, 'ok');
+    assert.equal(list.readOnly, true);
+    assert.equal(list.limit, 3);
+    assert.ok(Number.isInteger(list.total) && list.total >= 0);
+    assert.ok(list.items.length <= 3);
+    assert.ok(list.totalBytes >= 0);
+    if (list.total > 0) assert.equal(list.items.length, Math.min(3, list.total));
+    for (const item of list.items) {
+      assert.match(item.id, /^[0-9a-f]{64}$/);
+      assert.ok(Number.isInteger(item.bytes) && item.bytes >= 0);
+      assert.ok(Number.isInteger(item.modifiedAt));
+      assert.equal(typeof item.mediaType, 'string');
+      assert.ok(!Object.hasOwn(item, 'filePath'));
+    }
+    if (list.items.length > 0) {
+      const item = list.items[0];
+      assert.equal((await fetch(`${bridge.url}/shengtan/attachments/${item.id}`)).status, 401);
+      const download = await fetch(`${bridge.url}/shengtan/attachments/${item.id}`, { headers: auth });
+      assert.equal(download.status, 200);
+      assert.equal(download.headers.get('content-type'), item.mediaType);
+      assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(download.headers.get('content-disposition') || '', /^attachment; filename="dsh-attachment-[0-9a-f]{12}\.(png|jpg|gif|webp|bin)"$/);
+      const bytes = Buffer.from(await download.arrayBuffer());
+      assert.equal(bytes.length, item.bytes);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), item.id, 'content-addressed bytes must hash to the object id');
+    }
+    const invalid = await fetch(`${bridge.url}/shengtan/attachments/not-an-id`, { headers: auth });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, 'invalid_attachment_id');
+    const missing = await fetch(`${bridge.url}/shengtan/attachments/${'0'.repeat(64)}`, { headers: auth });
+    assert.equal(missing.status, 404);
+    assert.equal((await missing.json()).error.code, 'attachment_not_found');
+  } finally {
+    await bridge.stop();
+  }
+  return { auth401: true, readOnlyList: true, realHostObjects: true, badId400: true, missing404: true };
 });
 
 await test('host storage summary returns read-only DSH attachment counts with Bearer auth', async () => {

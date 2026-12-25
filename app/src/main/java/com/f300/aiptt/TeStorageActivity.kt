@@ -27,6 +27,10 @@ class TeStorageActivity : Activity() {
     private val client = OpenAiClient()
     private var hostText = "正在读取主机 DSH 附件占用…"
     private var hostLoading = false
+    private var hostItems: List<HostAttachment> = emptyList()
+    private var hostItemsLoaded = false
+    private var hostError = ""
+    private var attachmentBusyId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,8 +81,13 @@ class TeStorageActivity : Activity() {
             background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
             isClickable = true
             isFocusable = true
-            contentDescription = "刷新存储统计"
-            setOnClickListener { if (!busy) render() }
+            contentDescription = "刷新存储统计与主机附件"
+            setOnClickListener {
+                if (!busy && attachmentBusyId == null) {
+                    render()
+                    refreshHostStorage()
+                }
+            }
         })
     }
 
@@ -91,15 +100,37 @@ class TeStorageActivity : Activity() {
         for (category in snapshot.categories) {
             content.addView(categoryCard(category), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         }
-        content.addView(ui.txt("DSH 主机附件（只读）", 15f, palette.onCard, true).apply { setPadding(ui.dp(2), ui.dp(18), 0, ui.dp(6)) })
+        content.addView(ui.txt("DSH 主机附件库", 15f, palette.onCard, true).apply { setPadding(ui.dp(2), ui.dp(18), 0, ui.dp(6)) })
         content.addView(ui.txt(hostText, 12f, palette.onCardSoft).apply {
             setLineSpacing(ui.dp(2).toFloat(), 1.12f)
             background = ui.rounded(palette.card, 14, palette.cardStroke)
             setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (hostItemsLoaded) {
+            if (hostItems.isNotEmpty()) {
+                content.addView(ui.txt("最近 ${hostItems.size} 个图片对象 · 点按「保存」下载到本机会话附件", 12f, palette.onPageSoft, true).apply {
+                    setPadding(ui.dp(2), ui.dp(12), 0, ui.dp(4))
+                })
+                hostItems.forEachIndexed { index, item ->
+                    content.addView(
+                        hostAttachmentRow(index, item),
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) },
+                    )
+                }
+            } else if (hostError.isNotBlank()) {
+                content.addView(ui.txt("附件列表读取失败：$hostError", 12f, palette.danger).apply {
+                    setPadding(ui.dp(4), ui.dp(10), ui.dp(4), 0)
+                    setLineSpacing(ui.dp(2).toFloat(), 1.1f)
+                })
+            } else {
+                content.addView(ui.txt("主机附件库当前没有可浏览的图片对象。", 12f, palette.muted).apply {
+                    setPadding(ui.dp(4), ui.dp(10), ui.dp(4), 0)
+                })
+            }
+        }
         content.addView(ui.txt("关于 DSH 附件", 13f, palette.onPage, true).apply { setPadding(ui.dp(2), ui.dp(18), 0, ui.dp(6)) })
         content.addView(ui.txt(
-            "DSH 发来的图片/文件保存在主机的 DSH 附件库，由主机 DSH 管理；声谈下载到 F300 的副本会放在「会话附件」，可在这里一键清理。当前版本声谈仍以文字记录为主，附件卡片/下载/存储统计联动将在后续版本接入。\n\n对话记录、已绑定 Agent、审计链、私有配置与退出 PIN 策略不会被存储管理删除；如需清除本地对话记录，请使用主界面的「新建对话」。",
+            "DSH 发来的图片保存在主机附件库，由主机 DSH 管理；声谈只读取元数据，不会删除或改写主机对象。点「保存」会把所选对象下载到 F300 私有「会话附件」，校验 SHA-256 一致后才落盘；上方「会话附件」会显示占用并可一键清理本机副本，不影响主机会话。\n\n本轮接入主机图片对象的列表、按需保存与本地清理；对话气泡内附件卡片、通用文件引用与图片全屏预览仍待后续版本接入。\n\n对话记录、已绑定 Agent、审计链、私有配置与退出 PIN 策略不会被存储管理删除；如需清除本地对话记录，请使用主界面的「新建对话」。",
             12f, palette.onCardSoft,
         ).apply {
             setLineSpacing(ui.dp(2).toFloat(), 1.15f)
@@ -149,8 +180,108 @@ class TeStorageActivity : Activity() {
         }
     }
 
+    /** R161: one read-only host image object with an explicit tap-to-save local copy action. */
+    private fun hostAttachmentRow(index: Int, item: HostAttachment): View {
+        val saved = StorageManager.hasAttachmentCopy(this, item.id, item.mediaType)
+        val saving = attachmentBusyId == item.id
+        val enabled = !saved && !saving && attachmentBusyId == null
+        val title = DshAttachmentFormat.title(index, item)
+        val detail = DshAttachmentFormat.detail(item)
+        val label = when {
+            saving -> "保存中…"
+            saved -> "已保存"
+            else -> "保存"
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ui.rounded(palette.card, 14, palette.cardStroke)
+            setPadding(ui.dp(12), ui.dp(9), ui.dp(9), ui.dp(9))
+            addView(LinearLayout(this@TeStorageActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ui.txt(title, 14f, palette.onCard, true).apply { maxLines = 1 })
+                addView(ui.txt(detail, 11.5f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(3), 0, 0); maxLines = 1 })
+                addView(ui.mono("SHA-256 ${item.id.take(12)}…", 9, palette.muted, true).apply { setPadding(0, ui.dp(3), 0, 0); maxLines = 1 })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.txt(label, 12.5f, if (enabled) palette.inkOnSignal else palette.muted, true).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = ui.dp(48)
+                minimumWidth = ui.dp(64)
+                setPadding(ui.dp(10), 0, ui.dp(10), 0)
+                background = when {
+                    saved -> ui.rounded(palette.inset, TeTokens.R_KEY, palette.cardStroke)
+                    enabled -> ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+                    else -> ui.rounded(palette.inset, TeTokens.R_KEY, palette.cardStroke)
+                }
+                alpha = if (enabled || saved || saving) 1f else 0.5f
+                contentDescription = when {
+                    saved -> "$title 已保存到本机会话附件"
+                    saving -> "正在保存$title"
+                    else -> "保存$title 到本机会话附件，$detail"
+                }
+                setOnClickListener { if (enabled) saveHostAttachment(item) }
+                // setOnClickListener marks the view clickable; keep state buttons non-actionable.
+                isClickable = enabled
+                isFocusable = enabled
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply { marginStart = ui.dp(8) })
+        }
+    }
+
+    /** Downloads only after an explicit tap, verifies SHA-256 in OpenAiClient, then writes atomically. */
+    private fun saveHostAttachment(item: HostAttachment) {
+        if (attachmentBusyId != null) {
+            TeToast.show(this, "正在保存上一个附件，请稍候…")
+            return
+        }
+        if (busy) {
+            TeToast.show(this, "正在清理存储，请稍候…")
+            return
+        }
+        val agent = TeAgentRuntime.shared(applicationContext).current()
+        val config = AppConfig.load(this)
+        if (agent == null) {
+            TeToast.show(this, "尚未绑定 DSH Agent，无法下载附件。", 3000L)
+            return
+        }
+        val cfg = config.copy(
+            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
+            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
+        )
+        attachmentBusyId = item.id
+        render()
+        TeToast.show(this, "正在下载并校验 ${item.id.take(12)}…", 2600L)
+        Thread {
+            val download = client.downloadHostAttachment(cfg, item.id)
+            var savedName = ""
+            var error = ""
+            if (download.ok) {
+                try {
+                    savedName = StorageManager.saveAttachmentCopy(applicationContext, item.id, download.bytes, download.mediaType).name
+                } catch (failure: Throwable) {
+                    error = failure.message?.take(100).orEmpty().ifBlank { "本机存储不可用" }
+                }
+            } else {
+                error = download.errorMessage.ifBlank { "下载失败，请稍后重试。" }
+            }
+            handler.post {
+                if (isDestroyed) return@post
+                attachmentBusyId = null
+                render()
+                if (error.isBlank()) {
+                    TeToast.show(this, "已保存 $savedName（${formatStorageBytes(download.bytes.size.toLong())}）到会话附件", 3800L)
+                } else {
+                    TeToast.show(this, "附件未保存：$error", 4400L)
+                }
+            }
+        }.start()
+    }
+
     private fun confirmClean(c: StorageCategory) {
         if (busy) return
+        if (attachmentBusyId != null) {
+            TeToast.show(this, "正在保存附件副本，请稍候再清理。", 3000L)
+            return
+        }
         TeDialogs.confirm(
             this,
             title = "清理${c.label}？",
@@ -162,13 +293,20 @@ class TeStorageActivity : Activity() {
         )
     }
 
-    /** R153: shows the host DSH attachment library usage (read-only; never deleted from F300). */
+    /**
+     * R153/R161: read host library usage and the recent image objects. The host store is always
+     * read-only from F300; only an explicit row tap downloads and saves a verified local copy.
+     */
     private fun refreshHostStorage() {
         if (hostLoading) return
         val agent = TeAgentRuntime.shared(applicationContext).current()
         val config = AppConfig.load(this)
         if (agent == null) {
             hostText = "尚未绑定 DSH Agent，无法读取主机附件库。绑定后返回本页会自动刷新。"
+            hostItems = emptyList()
+            hostItemsLoaded = true
+            hostError = ""
+            render()
             return
         }
         hostLoading = true
@@ -178,6 +316,7 @@ class TeStorageActivity : Activity() {
         )
         Thread {
             val stats = client.fetchHostStorage(cfg)
+            val listed = client.fetchHostAttachments(cfg, limit = HOST_ATTACHMENT_LIMIT)
             handler.post {
                 hostLoading = false
                 if (isDestroyed) return@post
@@ -189,6 +328,14 @@ class TeStorageActivity : Activity() {
                     val tmpFiles = stats.optInt("tmpFiles", 0)
                     val tmpBytes = stats.optLong("tmpBytes", 0L)
                     "主机 DSH 附件库：${formatStorageBytes(bytes)} · $files 个对象\n临时文件：$tmpFiles 个 · ${formatStorageBytes(tmpBytes)}\n由主机 DSH 管理；声谈只读统计，不在此删除，避免破坏其他会话。"
+                }
+                hostItemsLoaded = true
+                if (listed.ok) {
+                    hostItems = listed.items
+                    hostError = ""
+                } else {
+                    hostItems = emptyList()
+                    hostError = listed.errorMessage.ifBlank { "请稍后重试。" }
                 }
                 render()
             }
@@ -212,5 +359,9 @@ class TeStorageActivity : Activity() {
                 TeToast.show(this, if (freed > 0L) "已清理${c.label}，释放 ${formatStorageBytes(freed)}" else "${c.label}没有可清理内容", 3200L)
             }
         }.start()
+    }
+
+    private companion object {
+        const val HOST_ATTACHMENT_LIMIT = 8
     }
 }

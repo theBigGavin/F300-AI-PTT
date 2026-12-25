@@ -20,7 +20,7 @@ import http from 'node:http';
 import tls from 'node:tls';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import qrcode from './vendor/qrcode.mjs';
@@ -322,6 +322,139 @@ function hostAttachmentStats() {
     }
   };
   return { root, objects: stat('objects'), tmp: stat('tmp') };
+}
+
+// ---------------------------------------------------------------------------
+// R161: read-only DSH image-object browser for F300 saves. The host store is
+// content-addressed: objects/<first-two-hex>/<full-sha256> contains the raw
+// bytes. Only exact lowercase ids are addressable; no caller-supplied path is
+// ever accepted. Nothing in this module deletes or rewrites host objects.
+// ---------------------------------------------------------------------------
+
+const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{64}$/;
+
+export function inferAttachmentObject(header) {
+  const buf = Buffer.isBuffer(header) ? header : Buffer.from(header ?? []);
+  if (buf.length >= 24 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    let width = null;
+    let height = null;
+    try {
+      if (buf.subarray(12, 16).toString('ascii') === 'IHDR') {
+        const w = buf.readUInt32BE(16);
+        const h = buf.readUInt32BE(20);
+        if (w > 0 && w <= 100000 && h > 0 && h <= 100000) { width = w; height = h; }
+      }
+    } catch { /* dimensions are optional metadata */ }
+    return { mediaType: 'image/png', kind: 'image', extension: 'png', width, height };
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mediaType: 'image/jpeg', kind: 'image', extension: 'jpg', width: null, height: null };
+  }
+  if (buf.length >= 10 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+    return { mediaType: 'image/gif', kind: 'image', extension: 'gif', width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { mediaType: 'image/webp', kind: 'image', extension: 'webp', width: null, height: null };
+  }
+  return { mediaType: 'application/octet-stream', kind: 'file', extension: 'bin', width: null, height: null };
+}
+
+function readObjectHeader(filePath) {
+  let fd;
+  try {
+    fd = openSync(filePath, 'r');
+    const header = Buffer.alloc(32);
+    const read = readSync(fd, header, 0, header.length, 0);
+    return header.subarray(0, read);
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* already closed */ }
+    }
+  }
+}
+
+/**
+ * Deterministic read-only inventory of raw DSH image objects. Exported for tests with
+ * an explicit object-store root; production callers use the DSH home store.
+ */
+export function inspectAttachmentObjects(root, { limit = 20, offset = 0 } = {}) {
+  const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(50, limit)) : 20;
+  const safeOffset = Number.isInteger(offset) ? Math.max(0, Math.min(100000, offset)) : 0;
+  const entries = [];
+  let totalBytes = 0;
+  let shards = [];
+  try {
+    shards = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return { total: 0, totalBytes: 0, limit: safeLimit, offset: safeOffset, items: [] };
+  }
+  for (const shard of shards) {
+    if (!shard.isDirectory() || !/^[0-9a-f]{2}$/.test(shard.name)) continue;
+    let files = [];
+    try {
+      files = readdirSync(join(root, shard.name), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of files) {
+      if (!entry.isFile() || !ATTACHMENT_ID_PATTERN.test(entry.name) || !entry.name.startsWith(shard.name)) continue;
+      const full = join(root, shard.name, entry.name);
+      let stat;
+      try { stat = statSync(full); } catch { continue; }
+      if (!stat.isFile()) continue;
+      totalBytes += stat.size;
+      entries.push({
+        id: entry.name,
+        bytes: stat.size,
+        modifiedAt: Math.trunc(stat.mtimeMs),
+        filePath: full,
+      });
+    }
+  }
+  entries.sort((left, right) => right.modifiedAt - left.modifiedAt || left.id.localeCompare(right.id));
+  const items = entries.slice(safeOffset, safeOffset + safeLimit).map((entry) => {
+    const media = inferAttachmentObject(readObjectHeader(entry.filePath));
+    return {
+      id: entry.id,
+      bytes: entry.bytes,
+      modifiedAt: entry.modifiedAt,
+      mediaType: media.mediaType,
+      kind: media.kind,
+      width: media.width,
+      height: media.height,
+    };
+  });
+  return { total: entries.length, totalBytes, limit: safeLimit, offset: safeOffset, items };
+}
+
+/** Reads one exact content-addressed object. Returns null for invalid/unknown/oversized ids. */
+export function readAttachmentObject(root, id) {
+  if (typeof id !== 'string' || !ATTACHMENT_ID_PATTERN.test(id)) return null;
+  const full = join(root, id.slice(0, 2), id);
+  let stat;
+  try { stat = statSync(full); } catch { return null; }
+  if (!stat.isFile() || stat.size > MAX_ATTACHMENT_BYTES) return null;
+  let buffer;
+  try { buffer = readFileSync(full); } catch { return null; }
+  const media = inferAttachmentObject(buffer.subarray(0, 32));
+  return {
+    id,
+    buffer,
+    bytes: buffer.length,
+    modifiedAt: Math.trunc(stat.mtimeMs),
+    mediaType: media.mediaType,
+    kind: media.kind,
+    extension: media.extension,
+    width: media.width,
+    height: media.height,
+  };
+}
+
+function attachmentObjectsRoot() {
+  return join(homedir(), '.dsh', 'attachments', 'v1', 'objects');
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -2203,6 +2336,57 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
+  // R161: read-only host attachment inventory and exact-object binary download for F300 saves.
+  function handleAttachmentListRequest(req, res, url) {
+    requireBearer(req);
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET for /shengtan/attachments.' } }, { Allow: 'GET' });
+      return;
+    }
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') || '', 10);
+    const parsedOffset = Number.parseInt(url.searchParams.get('offset') || '', 10);
+    const view = inspectAttachmentObjects(attachmentObjectsRoot(), {
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : 20,
+      offset: Number.isFinite(parsedOffset) ? parsedOffset : 0,
+    });
+    sendJson(res, 200, {
+      status: 'ok',
+      readOnly: true,
+      maxObjectBytes: MAX_ATTACHMENT_BYTES,
+      note: 'DSH 主机附件库由主机管理；可点按保存本机副本，声谈不删除主机对象。',
+      ...view,
+    }, { 'Cache-Control': 'no-store' });
+  }
+
+  function handleAttachmentDownloadRequest(req, res, id) {
+    requireBearer(req);
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { status: 'error', error: { code: 'method_not_allowed', message: 'Use GET for /shengtan/attachments/{id}.' } }, { Allow: 'GET' });
+      return;
+    }
+    if (!ATTACHMENT_ID_PATTERN.test(id)) {
+      sendJson(res, 400, { status: 'error', error: { code: 'invalid_attachment_id', message: '附件标识格式无效。' } });
+      return;
+    }
+    const object = readAttachmentObject(attachmentObjectsRoot(), id);
+    if (!object) {
+      sendJson(res, 404, { status: 'error', error: { code: 'attachment_not_found', message: '主机附件对象不存在、已被移走或超过下载上限。' } });
+      return;
+    }
+    try {
+      res.writeHead(200, {
+        'Content-Type': object.mediaType,
+        'Content-Length': String(object.bytes),
+        'Content-Disposition': `attachment; filename="dsh-attachment-${id.slice(0, 12)}.${object.extension}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(object.buffer);
+    } catch {
+      try { res.destroy(); } catch { /* socket already closed */ }
+    }
+  }
+
   async function handleSessionsRequest(req, res, url) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
@@ -3156,6 +3340,15 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/permission') {
         await handlePermissionRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/attachments') {
+        handleAttachmentListRequest(req, res, requestUrl);
+        return;
+      }
+      const attachmentDownloadMatch = /^\/shengtan\/attachments\/([^/]+)$/.exec(pathname);
+      if (attachmentDownloadMatch !== null) {
+        handleAttachmentDownloadRequest(req, res, attachmentDownloadMatch[1]);
         return;
       }
       if (pathname === '/shengtan/storage' && req.method === 'GET') {

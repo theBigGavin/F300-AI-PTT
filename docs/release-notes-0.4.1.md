@@ -204,3 +204,11 @@
 - **产物**：kiosk `cf4242e1f7bf599ccbc270867f3d627d3a92e187944262f519df0fb4854a2129`（297,383,147 B，设备已装、base SHA 一致）；release `66772f79…`（297,383,127 B）；standalone `0fb84af4…`（297,383,127 B）；debug `3ff55ec3…`（447,893,553 B，克隆归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
 - **清单**：示例 canonical `cea7d402…`、演示 canonical `b6f6fc5d…`；本机源 HTTP 200、APK SHA 一致，F300 检查更新最新 38；临时私钥已删除。R160 干净克隆/归一已完成（见下）。仅权限预设，不含审批卡片/允许拒绝；R149 真麦克风 PTT、真实模型压缩仍待现场确认；附件下载/卡片、消息编辑/删除等仍未实现。
 - **R160 干净克隆与归一**：HEAD `5d415d5`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 52s`、bridge **36/36**、gate **43/43**、compared=6、elapsed=321.8s；五项首次一致，仅 debug 主树增量 `db6705a8…`（448,447,323 B）≠ 克隆 `3ff55ec3…`（447,893,553 B），`:app:packageDebug --rerun-tasks`（1m3s）+ `build_release.ps1` 归一为 `3ff55ec327c71e185676f4e4eb4c6130360aff06af8c18916b8c9c8e1319ffa2`（447,893,553 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round160-permission-presets/r160-*`。
+
+## R161 DSH 主机图片附件浏览、校验保存与本机清理（2026-12-26，goal round 4）
+
+- **桥接**：`GET /shengtan/attachments` 只读列出 `objects/<2hex>/<64hex>` 原始对象元数据（类型/尺寸/大小/时间，隐藏主机路径）；`GET /shengtan/attachments/{id}` Bearer 精确内容地址下载，32 MiB 上限、安全类型/attachment/no-sniff。真实主机 97 对象/14,365,963 B（95 PNG/1 JPEG/1 WebP）；探针下载 141,033 B SHA-256 与 ID 一致。主机库不删除不修改。`bridge-unit` **38/38**。
+- **F300**：`DshAttachment.kt`/4 项测试、`OpenAiClient.fetchHostAttachments/downloadHostAttachment`（Bearer、32MiB 上限、下载字节 SHA-256 必须等于内容地址）、`StorageManager.saveAttachmentBytes`（再校验摘要、私有目录确定性文件名、.part+fsync+原子发布、幂等）。存储管理展示最近 8 个主机图片对象及保存按钮；成功 TeToast，行变不可点击「已保存」，本地会话附件占用即时更新；现有清理只删本机副本。
+- **真机闭环**：最终 kiosk 真实保存两个 PNG（141,033 B/103.3 KB第二个）→ 本机会话附件 241.0 KB/2 文件，总占用288.0 KB；声谈清理确认后回到47.0 KB、会话附件0 B/0文件、受保护类别不变；主机仍97对象/14,365,963 B，行恢复可保存。修复首版已保存按钮仍可点问题；最终 dump clickable=false。全量 JVM **69 suites/334 tests**；gate **43/43**；最终 Gradle `BUILD SUCCESSFUL in 2m 49s`。
+- **产物**：kiosk `491e76c5d979752d366de966bc6a812757de24c896d8ff9ab52bc23697780891`（297,399,531 B，installed04:04:39，base SHA一致）；release `25b66f6b…`（297,399,511 B）；standalone `109c7d47…`（297,399,511 B）；debug主树增量 `2f28773b…`（448,476,313 B，待归一）；debugTest `9a0d8808…`；releaseTest `ab5a34fd…`。
+- **清单**：示例 canonical `85be2db2…`、演示 canonical `037d43ff…`，本机源 HTTP200/APK SHA一致，F300更新检查最新38；临时私钥已删除。边界：仅原始图片对象浏览/保存/本机清理；聊天附件卡片、通用文件引用、图片预览/分享仍未实现。R161干净克隆/归一待收尾；R149真实PTT与真实模型压缩仍待现场人工确认。

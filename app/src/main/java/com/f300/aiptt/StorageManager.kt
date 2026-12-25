@@ -2,6 +2,9 @@ package com.f300.aiptt
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
 
 /** R148: human-readable storage sizes used by the Storage Management screen and tests. */
 internal fun formatStorageBytes(bytes: Long): String {
@@ -31,7 +34,57 @@ internal data class StorageSnapshot(val categories: List<StorageCategory>, val t
  * Conversation history, agent pairing, audit chain and config/private keys are never deleted.
  */
 internal object StorageManager {
+    private val attachmentIdPattern = Regex("^[0-9a-f]{64}$")
+
     fun attachmentsDir(context: Context): File = File(context.filesDir, "attachments")
+
+    private fun extensionFor(mediaType: String): String = when (mediaType) {
+        "image/png" -> "png"
+        "image/jpeg" -> "jpg"
+        "image/gif" -> "gif"
+        "image/webp" -> "webp"
+        else -> "bin"
+    }
+
+    /** Safe deterministic local target for a verified host object; null for any malformed id. */
+    fun attachmentTarget(dir: File, id: String, mediaType: String): File? {
+        if (!attachmentIdPattern.matches(id)) return null
+        return File(dir, "dsh-${id.take(12)}.${extensionFor(mediaType)}")
+    }
+
+    fun hasAttachmentCopy(context: Context, id: String, mediaType: String): Boolean =
+        attachmentTarget(attachmentsDir(context), id, mediaType)?.isFile == true
+
+    /**
+     * R161: verifies the content-addressed SHA-256 before writing an atomically published local
+     * copy. Re-saving an existing verified-name file is idempotent. Returns the saved file.
+     */
+    fun saveAttachmentBytes(dir: File, id: String, bytes: ByteArray, mediaType: String): File {
+        if (!attachmentIdPattern.matches(id)) throw IOException("附件标识无效")
+        if (bytes.isEmpty()) throw IOException("附件内容为空")
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hex = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (hex != id) throw IOException("附件内容摘要与主机标识不一致")
+        if (!dir.exists() && !dir.mkdirs()) throw IOException("无法创建会话附件目录")
+        val target = attachmentTarget(dir, id, mediaType) ?: throw IOException("附件类型无效")
+        if (target.isFile && target.length() == bytes.size.toLong()) return target
+        val temp = File(dir, ".${target.name}.part")
+        try {
+            FileOutputStream(temp).use { output ->
+                output.write(bytes)
+                output.flush()
+                try { output.fd.sync() } catch (_: Throwable) { /* best effort durability */ }
+            }
+            if (target.exists() && !target.delete()) throw IOException("无法替换已有附件副本")
+            if (!temp.renameTo(target)) throw IOException("无法发布附件副本")
+            return target
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    fun saveAttachmentCopy(context: Context, id: String, bytes: ByteArray, mediaType: String): File =
+        saveAttachmentBytes(attachmentsDir(context), id, bytes, mediaType)
 
     fun updateDirs(context: Context): List<File> = buildList {
         context.getExternalFilesDir(null)?.let { add(File(it, "updates")) }
