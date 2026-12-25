@@ -179,7 +179,6 @@ class TeWorkspaceActivity : Activity() {
         if (selectedWorkspaceId.isNotBlank()) sessionStore.saveWorkspace(current.agentId, selectedWorkspaceId)
         ConversationStore(applicationContext).clear()
         sessionStore.requestConversationReload()
-        Toast.makeText(this, "已新建会话；返回主界面后开始新的对话。", Toast.LENGTH_SHORT).show()
         finish()
     }
 
@@ -191,14 +190,14 @@ class TeWorkspaceActivity : Activity() {
             selectSession(current, session)
             return
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("载入会话「${session.title.take(28)}」？")
-            .setMessage("主界面的当前对话将替换为该会话的历史记录（最多 20 条）。DSH 中原有会话只读，不会被修改；下一条语音会继续此会话。")
-            .setPositiveButton("载入") { _, _ -> selectSession(current, session) }
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.show()
-        TeDialogs.scale(dialog, this)
+        TeDialogs.confirm(
+            this,
+            title = "载入会话「${session.title.take(28)}」？",
+            message = "主界面的当前对话将替换为该会话的历史记录（最多 20 条）。DSH 中原有会话只读，不会被修改；下一条语音会继续此会话。",
+            positive = "载入",
+            negative = "取消",
+            onPositive = { selectSession(current, session) },
+        )
     }
 
     private fun selectSession(current: AgentRecord, session: DshSession) {
@@ -230,7 +229,6 @@ class TeWorkspaceActivity : Activity() {
                 handler.post {
                     if (isDestroyed) return@post
                     busy = false
-                    Toast.makeText(this, "已载入会话；返回主界面查看或继续对话。", Toast.LENGTH_SHORT).show()
                     finish()
                 }
             } catch (error: Throwable) {
@@ -251,44 +249,30 @@ class TeWorkspaceActivity : Activity() {
         val stamp = SimpleDateFormat("MMdd-HHmm", Locale.US).format(Date())
         val defaultName = "新工作区 " + SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date())
         val defaultPath = "~/Documents/声谈-$stamp"
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4))
-        }
-        form.addView(ui.txt("工作区名称", 12, palette.onPageSoft, true))
-        val nameInput = EditText(this).apply {
-            setText(defaultName); setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT
-            setTextColor(palette.onPage); setHintTextColor(palette.muted); textSize = 16f
-        }
-        form.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(ui.txt("工作区目录（绝对路径或 ~/…）", 12, palette.onPageSoft, true).apply { setPadding(0, ui.dp(10), 0, 0) })
-        val pathInput = EditText(this).apply {
-            setText(defaultPath); setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT
-            setTextColor(palette.onPage); setHintTextColor(palette.muted); textSize = 16f
-        }
-        form.addView(pathInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(ui.txt("目录不存在会自动创建并登记为 DSH 工作区；名称留空则使用目录名。", 11, palette.muted).apply { setPadding(0, ui.dp(7), 0, 0) })
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("新建工作区")
-            .setView(form)
-            .setPositiveButton("创建", null)
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (busy) return@setOnClickListener
-                val path = pathInput.text.toString().trim()
-                if (path.isEmpty()) {
-                    Toast.makeText(this, "请填写工作区目录。", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                val title = nameInput.text.toString().trim()
-                dialog.dismiss()
-                createWorkspace(current, path, title)
+        // R145: ShengTan-owned form dialog (no system AlertDialog/EditText chrome).
+        val dialog = TeDialog(this, "新建工作区", "目录不存在会自动创建并登记为 DSH 工作区；名称留空则使用目录名。")
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        form.addView(ui.txt("工作区名称", 12f, palette.onCardSoft, true))
+        val nameInput = ui.input(defaultName, "工作区名称", InputType.TYPE_CLASS_TEXT)
+        form.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(5) })
+        form.addView(ui.txt("工作区目录（绝对路径或 ~/…）", 12f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(12), 0, 0) })
+        val pathInput = ui.input(defaultPath, "~/Documents/声谈-…", InputType.TYPE_CLASS_TEXT)
+        form.addView(pathInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(5) })
+        dialog.setBody(form)
+        dialog.addAction("取消", primary = false) { dialog.dismiss() }
+        dialog.addAction("创建", primary = true) {
+            if (busy) return@addAction
+            val path = pathInput.text.toString().trim()
+            if (path.isEmpty()) {
+                dialog.setError("请填写工作区目录。")
+                pathInput.announceForAccessibility("请填写工作区目录。")
+                return@addAction
             }
+            val title = nameInput.text.toString().trim()
+            dialog.dismiss()
+            createWorkspace(current, path, title)
         }
         dialog.show()
-        TeDialogs.scale(dialog, this)
     }
 
     private fun createWorkspace(current: AgentRecord, path: String, title: String) {
@@ -303,7 +287,7 @@ class TeWorkspaceActivity : Activity() {
                 handler.post {
                     if (isDestroyed) return@post
                     busy = false
-                    Toast.makeText(this, "已创建工作区「${created.title}」并设为当前工作区。", Toast.LENGTH_SHORT).show()
+                    TeToast.show(this, "已创建工作区「${created.title}」并设为当前工作区。")
                     load()
                 }
             } catch (error: Throwable) {

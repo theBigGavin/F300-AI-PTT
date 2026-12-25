@@ -37,12 +37,13 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null }) {
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null }) {
   const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map() };
   const ctx = {
     get(name) {
       if (name === 'workspaceRegistry') return workspaceRegistry;
       if (name === 'sessionQuery') return sessionQuery;
+      if (name === 'goals') return goals;
       return undefined;
     },
     logger: {
@@ -56,6 +57,7 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
     },
     agentDefaultModel: { currentSelection: () => ({ ...selection }) },
     agents: {
+      ...(liveAgents === null ? {} : { get: (id) => liveAgents.get(id) }),
       async create(options) {
         state.creations.push(options);
         return createAgent(options, state);
@@ -1249,6 +1251,88 @@ await test('timeoutMs=0 (default semantics) lets a slow Agent turn finish withou
     await bridge.stop();
   }
   return { slowTurnCompleted: true, noForcedCancel: true };
+});
+
+await test('goal control API starts, pauses, resumes, completes and clears a live session goal with Bearer auth', async () => {
+  const token = 'g'.repeat(32);
+  const agentId = 'session-00000000-0000-0000-0000-0000000000bb';
+  const liveAgent = { id: agentId };
+  let goal = null;
+  const nextView = (phase, extra = {}) => ({ ...goal, phase, revision: goal.revision + 1, updatedAt: goal.updatedAt + 1, ...extra });
+  const goals = {
+    get(agent) {
+      if (agent !== liveAgent) throw new Error('not live');
+      return goal;
+    },
+    create(agent, request) {
+      if (agent !== liveAgent) throw new Error('not live');
+      goal = { id: 'goal-0001', revision: 1, objective: request.objective, phase: 'active', maxGoalRounds: request.maxGoalRounds, roundsStarted: 0, activation: 'armed', createdAt: 100, updatedAt: 100 };
+      return { ...goal };
+    },
+    pause(agent, ref) { assert.equal(ref.revision, goal.revision); goal = nextView('paused', { activation: 'disarmed' }); return { ...goal }; },
+    resume(agent, ref) { assert.equal(ref.revision, goal.revision); goal = nextView('active', { activation: 'armed' }); return { ...goal }; },
+    complete(agent, ref) { assert.equal(ref.revision, goal.revision); goal = nextView('complete', { activation: 'disarmed' }); return { ...goal }; },
+    clear(agent, ref) { assert.equal(ref.revision, goal.revision); const old = goal; goal = null; return { id: old.id, revision: old.revision + 1 }; },
+  };
+  const bridge = await startBridge({
+    config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-goal-none.json') },
+    goals,
+    liveAgents: new Map([[agentId, liveAgent]]),
+  });
+  const auth = { Authorization: `Bearer ${token}` };
+  const post = (body, headers = auth) => fetch(`${bridge.url}/shengtan/goal`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    const unauth = await fetch(`${bridge.url}/shengtan/goal?sessionId=${agentId}`);
+    assert.equal(unauth.status, 401);
+    const notLive = await post({ sessionId: 'session-00000000-0000-0000-0000-0000000000cc', action: 'status' });
+    assert.equal(notLive.status, 409);
+    assert.equal((await notLive.json()).error.code, 'agent_not_live');
+    const empty = await post({ sessionId: agentId, action: 'start', objective: ' ' });
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).error.code, 'objective_required');
+    const noGoal = await post({ sessionId: agentId, action: 'pause' });
+    assert.equal(noGoal.status, 409);
+    assert.equal((await noGoal.json()).error.code, 'no_goal');
+
+    const started = await (await post({ sessionId: agentId, action: 'start', objective: '完成生产就绪度检查' })).json();
+    assert.equal(started.status, 'ok', JSON.stringify(started));
+    assert.equal(started.goal.phase, 'active');
+    assert.equal(started.goal.objective, '完成生产就绪度检查');
+    assert.equal(started.goal.maxGoalRounds, 256);
+    assert.equal(started.goal.roundsStarted, 0);
+    assert.match(started.message, /目标已启动/);
+    const dup = await post({ sessionId: agentId, action: 'start', objective: '另一个目标' });
+    assert.equal(dup.status, 409);
+    assert.equal((await dup.json()).error.code, 'goal_exists');
+
+    const paused = await (await post({ sessionId: agentId, action: 'pause' })).json();
+    assert.equal(paused.goal.phase, 'paused');
+    assert.match(paused.message, /目标已暂停/);
+    const pausedAgain = await post({ sessionId: agentId, action: 'pause' });
+    assert.equal(pausedAgain.status, 409);
+    assert.equal((await pausedAgain.json()).error.code, 'goal_not_active');
+    const resumed = await (await post({ sessionId: agentId, action: 'resume' })).json();
+    assert.equal(resumed.goal.phase, 'active');
+    assert.match(resumed.message, /目标已继续/);
+    const status = await (await fetch(`${bridge.url}/shengtan/goal?sessionId=${agentId}`, { headers: auth })).json();
+    assert.equal(status.live, true);
+    assert.equal(status.goal.phase, 'active');
+    assert.equal(status.goal.id, 'goal-0001');
+
+    const completed = await (await post({ sessionId: agentId, action: 'complete' })).json();
+    assert.equal(completed.goal.phase, 'complete');
+    assert.match(completed.message, /目标已完成/);
+    const cleared = await (await post({ sessionId: agentId, action: 'clear' })).json();
+    assert.equal(cleared.goal, null);
+    assert.equal(cleared.clearedRef.id, 'goal-0001');
+    assert.match(cleared.message, /目标已清除/);
+    const after = await (await fetch(`${bridge.url}/shengtan/goal?sessionId=${agentId}`, { headers: auth })).json();
+    assert.equal(after.live, true);
+    assert.equal(after.goal, null);
+  } finally {
+    await bridge.stop();
+  }
+  return { goalStartPauseResumeCompleteClear: true, auth401: true, agentNotLive409: true, duplicateGoalRejected: true };
 });
 
 await test('progress endpoint exposes thinking/tool steps and elapsed for a turn started with X-F300-Turn-Id', async () => {

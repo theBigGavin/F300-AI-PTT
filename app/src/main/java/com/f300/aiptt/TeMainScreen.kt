@@ -51,6 +51,9 @@ internal class TeMainScreen(
          */
         fun onUndo() {}
         fun onSurfaceAction(surfaceId: String, event: A2uiEvent)
+        /** R144: on-screen goal bar (voice-first goal mode: start/pause/resume/complete/clear). */
+        fun onGoalAction(action: String) {}
+        fun onGoalVoiceHint() {}
     }
 
     val root: LinearLayout = LinearLayout(activity).apply {
@@ -66,6 +69,11 @@ internal class TeMainScreen(
     private val draftView = TeDraftView(activity, palette)
     private lateinit var draftScroll: TeDraftScrollView
     private val agentView = TextView(activity)
+    private val goalStatusView = TextView(activity)
+    private val goalButtonsRow = LinearLayout(activity)
+    private var goalExpanded = false
+    private var goalBarState: GoalState? = null
+    private var goalBarLive: Boolean = true
     private val noticeView = TextView(activity)
     private val emptyView = TextView(activity)
     private lateinit var undoButton: View
@@ -107,6 +115,7 @@ internal class TeMainScreen(
         root.addView(statusBar())
         root.addView(header())
         root.addView(agentLine())
+        root.addView(goalBarView())
         threadScroll.addView(thread, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(threadScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(actions())
@@ -402,6 +411,117 @@ internal class TeMainScreen(
 
     private fun scrollToLatest() {
         threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    // ---- R144: voice-first goal bar ---------------------------------------------------------
+
+    private fun goalBarView(): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(palette.inset, 14, palette.cardStroke)
+        setPadding(dp(11), dp(5), dp(11), dp(5))
+        tag = "goal-bar"
+        goalStatusView.apply {
+            text = "◎ 目标 · 未启动 · 点按展开 ▾"
+            textSize = 12f
+            setTextColor(palette.onPage)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            minHeight = dp(32)
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            contentDescription = "目标模式状态"
+            setOnClickListener {
+                goalExpanded = !goalExpanded
+                applyGoalView()
+            }
+        }
+        addView(goalStatusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        goalButtonsRow.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
+            visibility = View.GONE
+        }
+        addView(goalButtonsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(18); rightMargin = dp(18); bottomMargin = dp(4)
+        }
+    }
+
+    private fun goalButton(label: String, primary: Boolean = false, action: String): TextView = TextView(activity).apply {
+        text = label
+        textSize = 12.5f
+        setTextColor(if (primary) palette.inkOnSignal else palette.onCard)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        minHeight = dp(42)
+        setPadding(dp(6), dp(6), dp(6), dp(6))
+        background = if (primary) pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+        else pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+        isClickable = true
+        isFocusable = true
+        contentDescription = label
+        setOnClickListener { listener.onGoalAction(action) }
+    }
+
+    private fun rebuildGoalButtons(state: GoalState?, live: Boolean) {
+        goalButtonsRow.removeAllViews()
+        fun add(label: String, primary: Boolean, action: String, weight: Float = 1f) {
+            goalButtonsRow.addView(goalButton(label, primary, action), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+                if (goalButtonsRow.childCount > 0) marginStart = dp(6)
+            })
+        }
+        if (!live) {
+            add("刷新目标状态", false, "status", 1f)
+            return
+        }
+        when (state?.phase) {
+            "active" -> { add("暂停", true, "pause"); add("完成", false, "complete"); add("清除", false, "clear") }
+            "paused" -> { add("继续", true, "resume"); add("完成", false, "complete"); add("清除", false, "clear") }
+            "complete", "blocked" -> { add("清除", false, "clear"); add("刷新", false, "status") }
+            else -> { add("语音启动目标", true, "voice_hint", 1.6f); add("刷新", false, "status", 0.8f) }
+        }
+    }
+
+    /**
+     * R144: renders the current DSH goal state (null = no goal) and live-session availability.
+     * The bar is the no-IME control surface: tap 暂停/继续/完成/清除, or speak "启动目标，…".
+     */
+    fun setGoalState(state: GoalState?, live: Boolean, message: String = "", expanded: Boolean? = null) {
+        goalBarState = state
+        goalBarLive = live
+        if (expanded != null) goalExpanded = expanded
+        applyGoalView()
+    }
+
+    /**
+     * R146: the goal component is a slim single-line chip by default and only expands its action
+     * buttons on tap; it auto-collapses after every handled action (and when a goal completes or is
+     * cleared) so the reading area is not covered. Voice commands still work while collapsed.
+     */
+    private fun applyGoalView() {
+        val state = goalBarState
+        val live = goalBarLive
+        val base = when {
+            !live -> "◎ 目标 · 会话未实时运行"
+            state == null -> "◎ 目标 · 未启动"
+            else -> state.barLine()
+        }
+        val chevron = if (goalExpanded) " ▴" else " ▾"
+        goalStatusView.text = if (live) base + chevron else base
+        goalStatusView.contentDescription = "目标模式状态：$base" + (if (goalExpanded) "；已展开，可点按暂停、继续、完成、清除" else "；点按展开操作")
+        goalStatusView.setTextColor(
+            when {
+                !live || state == null -> palette.onPageSoft
+                state.phase == "paused" -> palette.onPage
+                state.phase == "blocked" -> palette.danger
+                else -> palette.tealInk
+            },
+        )
+        goalButtonsRow.visibility = if (goalExpanded || !live) View.VISIBLE else View.GONE
+        if (goalExpanded || !live) rebuildGoalButtons(state, live)
     }
 
     // ---- wall clock in the status strip -----------------------------------------------------

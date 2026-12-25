@@ -45,6 +45,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private val ttsExecutor = VoiceThreads.single("f300-tts-loader", Process.THREAD_PRIORITY_FOREGROUND)
     private val aiExecutor = VoiceThreads.single("f300-ai-network", Process.THREAD_PRIORITY_BACKGROUND)
     private val progressExecutor = VoiceThreads.single("f300-ai-progress", Process.THREAD_PRIORITY_BACKGROUND)
+    private val goalExecutor = VoiceThreads.single("f300-goal", Process.THREAD_PRIORITY_BACKGROUND)
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var asrClient: AsrClient
     private lateinit var ttsClient: TtsClient
@@ -87,6 +88,42 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             handler.postDelayed(this, 500L)
         }
     }
+    private var goalState: GoalState? = null
+    private var goalLive: Boolean = true
+    private var goalBusy = false
+    private var goalPolling = false
+    private val goalTicker = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            if (!goalBusy && !goalPolling && ::runtime.isInitialized && ::config.isInitialized) {
+                val agent = runtime.current()
+                if (agent != null) {
+                    val sid = sessionStore.sessionId(agent.agentId)
+                    if (sid.isNotBlank()) {
+                        goalPolling = true
+                        val cfg = config.copy(
+                            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
+                            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
+                        )
+                        goalExecutor.execute {
+                            val resp = aiClient.fetchGoal(cfg, sid)
+                            handler.post {
+                                goalPolling = false
+                                if (isDestroyed) return@post
+                                if (resp.ok) {
+                                    goalState = resp.goal
+                                    goalLive = resp.live
+                                    val g = goalState
+                                    screen.setGoalState(goalState, goalLive, "", expanded = if (g == null || g.phase == "complete" || g.phase == "blocked") false else null)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            handler.postDelayed(this, 2500L)
+        }
+    }
     private val sendTicker = object : Runnable {
         override fun run() {
             if (isDestroyed || !sending) return
@@ -110,7 +147,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private var lastPlaybackLogSecond = -1L
     private lateinit var ttsLed: TtsLedController
     private var newChatConfirming = false
-    private var confirmDialog: AlertDialog? = null
+    private var confirmDialog: TeDialog? = null
     private var recordingStartedAt = 0L
     private var recordingSelection = ComposerSelection(0, 0)
     private var requestTicket = 0
@@ -251,6 +288,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         // opened since the last audit event (MDM/ops pull audit-anchor.json without root).
         exportAuditAnchor()
         if (AppPreferences.kioskEnabled(this)) KioskController.enter(this)
+        // R144: keep the voice-first goal bar in sync with the live DSH goal.
+        handler.removeCallbacks(goalTicker)
+        handler.post(goalTicker)
     }
 
     /** Best-effort refresh of audit-anchor.json from the same verification used by Settings. */
@@ -469,16 +509,15 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         }
         if (speaking) stopSpeaking()
         newChatConfirming = true
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("开始新对话？")
-            .setMessage("现有对话记录与 A2UI 卡片会被清空，下方草稿也会一并放弃。语音模型不受影响。")
-            .setPositiveButton("确认新建") { _, _ -> confirmNewChat() }
-            .setNegativeButton("保留当前对话") { _, _ -> cancelNewChat() }
-            .setOnCancelListener { cancelNewChat() }
-            .create()
-        confirmDialog = dialog
-        dialog.show()
-        TeDialogs.scale(dialog, this)
+        confirmDialog = TeDialogs.confirm(
+            this,
+            title = "开始新对话？",
+            message = "现有对话记录与 A2UI 卡片会被清空，下方草稿也会一并放弃。语音模型不受影响。",
+            positive = "确认新建",
+            negative = "保留当前对话",
+            onPositive = { confirmNewChat() },
+            onDismiss = { if (newChatConfirming) cancelNewChat() },
+        )
     }
 
     private fun confirmNewChat() {
@@ -905,6 +944,135 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         render()
     }
 
+    /**
+     * R144: voice-first goal control. Spoken commands ("启动目标，…", "暂停目标", "继续目标",
+     * "完成目标", "清除目标", "目标状态") are executed locally through the bridge goal API and
+     * never sent to the model. The user gets a visible user bubble, a local confirmation bubble,
+     * a spoken confirmation and the live goal bar update. No IME/keyboard involved.
+     */
+    private fun sendGoalVoiceCommand(command: GoalVoiceCommand, rawText: String, agent: AgentRecord?) {
+        if (agent == null) {
+            showError("尚未绑定 Agent，无法控制目标。")
+            return
+        }
+        if (command.action == GoalVoiceAction.START && command.objective.isBlank()) {
+            notice = "请说：启动目标，加上你想让声谈完成的事。例如：启动目标，完成生产就绪度检查。"
+            speak("请说，启动目标，加上你想完成的事。")
+            render()
+            return
+        }
+        val sid = sessionStore.sessionId(agent.agentId)
+        if (sid.isBlank()) {
+            showError("当前会话尚未建立，请先进行一次语音对话后再控制目标。")
+            return
+        }
+        val cfg = config.copy(
+            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
+            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
+        )
+        val now = System.currentTimeMillis()
+        store.append(ChatMessage("user", rawText, now))
+        screen.addUserMessage(rawText, now)
+        screen.clearComposer()
+        undoStack.clear()
+        goalBusy = true
+        notice = "正在${command.action.label}目标…"
+        screen.showPendingReply("正在${command.action.label}目标…")
+        setIdleStatus()
+        render()
+        goalExecutor.execute {
+            val resp = aiClient.controlGoal(cfg, sid, command.action.wire, command.objective, 256)
+            handler.post {
+                goalBusy = false
+                if (isDestroyed) return@post
+                screen.clearPendingReply()
+                val replyAt = System.currentTimeMillis()
+                val meta = org.json.JSONObject().put("durationMs", 0L).put("a2ui", false).toString()
+                if (resp.ok) {
+                    goalState = resp.goal
+                    goalLive = resp.live
+                    val confirmation = resp.message.ifBlank { "目标状态已更新。" }
+                    store.append(ChatMessage("assistant", confirmation, replyAt, meta))
+                    screen.addPlainAssistantReply(confirmation, replyAt, meta)
+                    screen.setGoalState(goalState, goalLive, "", expanded = false)
+                    notice = ""
+                    speak(confirmation)
+                } else {
+                    val error = resp.errorMessage.ifBlank { "目标控制失败，请稍后重试。" }
+                    store.append(ChatMessage("assistant", error, replyAt, meta))
+                    screen.addPlainAssistantReply(error, replyAt, meta)
+                    screen.setGoalState(goalState, goalLive, "", expanded = false)
+                    notice = error
+                    speak(error)
+                }
+                setIdleStatus()
+                render()
+            }
+        }
+    }
+
+    override fun onGoalVoiceHint() {
+        onGoalAction("voice_hint")
+    }
+
+    /** R144: on-screen goal bar buttons (pause / resume / complete / clear / refresh / voice hint). */
+    override fun onGoalAction(action: String) {
+        if (action == "voice_hint") {
+            if (goalBusy || sending || recording || recognizing) return
+            notice = "请按住左侧 PTT 说：启动目标，加上你想让声谈完成的事。例如：启动目标，完成生产就绪度检查。"
+            speak("请按住说话键，说：启动目标，加上你想完成的事。")
+            render()
+            return
+        }
+        if (goalBusy || sending || recording || recognizing || newChatConfirming) {
+            notice = "正在处理，请稍候…"
+            render()
+            return
+        }
+        val agent = runtime.current()
+        if (agent == null) {
+            showError("尚未绑定 Agent，无法控制目标。")
+            return
+        }
+        val sid = sessionStore.sessionId(agent.agentId)
+        if (sid.isBlank()) {
+            showError("当前会话尚未建立，请先进行一次语音对话后再控制目标。")
+            return
+        }
+        val cfg = config.copy(
+            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
+            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
+        )
+        goalBusy = true
+        notice = when (action) {
+            "pause" -> "正在暂停目标…"
+            "resume" -> "正在继续目标…"
+            "complete" -> "正在完成目标…"
+            "clear" -> "正在清除目标…"
+            else -> "正在刷新目标状态…"
+        }
+        render()
+        goalExecutor.execute {
+            val resp = aiClient.controlGoal(cfg, sid, action)
+            handler.post {
+                goalBusy = false
+                if (isDestroyed) return@post
+                if (resp.ok) {
+                    goalState = resp.goal
+                    goalLive = resp.live
+                    screen.setGoalState(goalState, goalLive, "", expanded = false)
+                    notice = resp.message.ifBlank { "目标状态已更新。" }
+                    if (resp.message.isNotBlank()) speak(resp.message)
+                } else {
+                    notice = resp.errorMessage.ifBlank { "目标控制失败，请稍后重试。" }
+                    screen.setGoalState(goalState, goalLive, "", expanded = false)
+                }
+                setIdleStatus()
+                render()
+            }
+        }
+    }
+
     private fun sendConfirmedDraft() {
         val text = screen.composerSnapshot().text.trim()
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
@@ -913,6 +1081,18 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         val agent = runtime.current()
         if (agent == null && !config.isAiConfigured) {
             showError("尚未配置 AI 接口，也未绑定 Agent。草稿已保留；可先绑定 DSH Agent 或使用本机测试模式。")
+            return
+        }
+        if (goalBusy) {
+            notice = "正在处理目标控制，请稍候…"
+            render()
+            return
+        }
+        // R144: spoken goal commands are handled locally (voice-first, no keyboard/IME needed):
+        // "启动目标，…" / "暂停目标" / "继续目标" / "完成目标" / "清除目标" / "目标状态".
+        val goalCommand = GoalVoiceCommandParser.parse(text)
+        if (goalCommand != null) {
+            sendGoalVoiceCommand(goalCommand, text, agent)
             return
         }
         val history = store.messages()
@@ -1203,6 +1383,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
 
     override fun onPause() {
         stopDeleteKeyRepeat()
+        handler.removeCallbacks(goalTicker)
         if (::screen.isInitialized) screen.stopClock()
         if (!waitingForUserUnlock && ::recordingOverlay.isInitialized) cancelActiveCapture()
         super.onPause()
@@ -1220,6 +1401,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             asrExecutor.shutdownNow()
             aiExecutor.shutdownNow()
             progressExecutor.shutdownNow()
+            goalExecutor.shutdownNow()
             super.onDestroy()
             return
         }
@@ -1239,6 +1421,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         asrExecutor.shutdown()
         aiExecutor.shutdownNow()
         progressExecutor.shutdownNow()
+        goalExecutor.shutdownNow()
         super.onDestroy()
     }
 

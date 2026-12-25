@@ -440,7 +440,7 @@ class TeWifiActivity : Activity() {
             val password = input.text.toString()
             if (password.length < 8) {
                 setStatus("WPA/WPA2 密码至少 8 位；开放网络请在列表中直接点按。", error = true)
-                Toast.makeText(this, "密码至少 8 位", Toast.LENGTH_SHORT).show()
+                    TeToast.show(this, "密码至少 8 位")
                 return@setOnClickListener
             }
             dialog.dismiss()
@@ -543,7 +543,7 @@ class TeWifiActivity : Activity() {
                 statusIsError = false
                 renderNetworks()
                 refreshStatus()
-                Toast.makeText(this, "已连接 $ssid", Toast.LENGTH_SHORT).show()
+                    TeToast.show(this, "已连接 $ssid")
                 return@postDelayed
             }
             if (attempt >= 24) {

@@ -535,3 +535,11 @@
 
 - **R143 干净克隆**：HEAD `13a37f1`（mainDirty=False）克隆 Gradle 构建 11m11s（同时安装/尝试 ARM 模拟器镜像争用 CPU）、bridge 23/23（含新进度测试）、gate 43/43、compared=6、elapsed 699.9s；克隆输出 kiosk `07a6be33…`、release `bed4796e…`、standalone `ad6be8a5…`、debug `03122dfe…`（447,795,209 B）、debugTest `9a0d8808…`（823,819 B）、releaseTest `ab5a34fd…`（830,915 B）；五项首次一致，仅 debug 增量 `b7b05d8d…` 经 `:app:packageDebug --rerun-tasks`（39 tasks，163s）+ `build_release` 归一后六项全部匹配；无停摆、无人工干预。
 - **本机 AVD（未完成）**：emulator 37.3.10 + API24 ARMv7/ARM64 镜像与 AVD 已创建，但 Windows x64 上 emulator 拒绝 ARM guest；APK 仅 armeabi-v7a 原生库，x86_64 镜像无法跑原生语音引擎。后续做 x86_64 UI-only debug 变体或旧版 ARM-capable emulator；见 `docs/local-avd-notes-2026-12-25.md`。
+
+## 4.23 R144–R146：Goal 语音/点按控制 + 收起目标条 + 声谈自绘对话框 + 更新检查可用（2026-12-25）
+
+- 版本仍 `0.4.1/38`；最终 kiosk **`e026dec4619e8092f451889477a63ae555b5ae2149a6f4edc2c9f69f24466e45`**（297,333,943 B，installed 16:05:09；替代 R143 `07a6be33…`）。JVM 63 suites/314 tests、bridge 24/24、gate 43/43。
+- Goal：bridge `GET/POST /shengtan/goal` + App `GoalControl` 语音指令与目标条；仅实时 live 会话可控（当前桌面会话；F300 新会话需保留 live agent 才能启动持久 goal）。目标条默认单行 40px chip，点按展开，操作后/完成/清空自动收起；真机验证收起/展开。
+- 自绘 UI：`TeDialog`/`TeToast`/`TeUiKit.input` 替换全部 App 系统 AlertDialog/Toast/EditText（仅 WiFi 密码对话框保留）；真机切换会话弹窗节点全为 `package=aiptt`。
+- 更新：设备 config 加 `updateUrl=http://127.0.0.1:18080/update-manifest.json`（115 B/0600）；主机签名更新源 `r146-update-www`（pid 26652）+ `adb reverse tcp:18080 tcp:18080`；真机检查更新显示「已是最新版本 v0.4.1（38）」。回环源依赖 USB/主机服务，生产须 HTTPS。
+- 路线图：`docs/dsh-voice-first-roadmap-2026-12-25.md`（消息排队/编辑/删除/插话、模型选择、权限、智能团队协作、压缩上下文、附件处理、存储管理；均待实现）。证据 `round144-146-goal-dialogs-update*`。

@@ -513,7 +513,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
                         candidateFound.setTextColor(palette.tealInk)
                         scanHint.setTextColor(palette.onPageSoft)
                         scanHint.text = "已绑定 ${record.name}；内置 frpc 已登录且 DSH 桥 /health 正常。"
-                        Toast.makeText(applicationContext, "已绑定 ${record.name}，隧道与 DSH 桥健康", Toast.LENGTH_SHORT).show()
+                        TeToast.show(this, "已绑定 ${record.name}，隧道与 DSH 桥健康")
                         setResult(RESULT_OK)
                         handler.postDelayed({ if (!isDestroyed) finish() }, 650L)
                     } else {
@@ -523,7 +523,7 @@ class TeScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallbac
                         cameraError = "绑定信息已保存，但 ${CONFIRM_HEALTH_TIMEOUT_MS / 1000} 秒内未能经隧道访问 DSH 桥 /health。" +
                             "请检查 Agent 端 frpc、DSH 桥与网络后重试，或返回 Agents 查看连接状态。"
                         updateScanState()
-                        Toast.makeText(applicationContext, "绑定已保存，但隧道尚未就绪", Toast.LENGTH_LONG).show()
+                        TeToast.show(this, "绑定已保存，但隧道尚未就绪", 3600L)
                     }
                 }
             }

@@ -2,11 +2,8 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "mirrors": [
-    "https://mirror.example.invalid/F300-ShengTan-0.4.1-kiosk.apk"
-  ],
-  "sha256": "07a6be3316fc8aaec4f30ceca896e1f9a55e0edb579b8946c1e7325d0782ba7d",
-  "size": 297317559,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建，含实时进度：等待气泡显示思考/工具步骤与已等待秒数、最终气泡显示用时并保留过程摘要（桥接 /shengtan/progress 从 DSH 事件提取）；内置 WiFi 连接页；统一简单消息气泡 + Markdown + A2UI 徽标；长按 A 连续删除、ASR 有界预览分段、审计锚点导出/上报/状态显示、静默安装 90 秒超时恢复修复、keyId v2 签名轮换就绪、FRP TLS 证书固定、Range 续传/mirrors 等）：占位主机 updates.example.invalid / mirror.example.invalid，仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "iQTUtST4rfhjEBVf+Mt1b97AoCGUkrBTJTQXxwgz3jkK3MDQyATc+ZhQSrV7TPW2Dx0R9BMwpvBLknuxuByZa7UU59QX9lGXYMd0fT5bPLoPP7I6viJe89BKKulw4w3uHevvi17rbmGoUp42XqF3kbs/96DLIURQQcGoALH0GoHLvGZfCKI6WxWu79lEuiT3DjHWk/WGNAmoEgcN40mAyh99JOamBz0civYoldUBdZNLukpHdFM+I1x2wOWlWFA6uEJPikIJvBpj0mwj56YowBHoWGEl7PbnKQ8UjJo/ZtpGKydRp2272otAwfXOwCaYcM2xRX3q+7a0STKBzk9CVg=="
+  "sha256": "e026dec4619e8092f451889477a63ae555b5ae2149a6f4edc2c9f69f24466e45",
+  "size": 297333943,
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建）：目标模式语音/点按控制与可收起目标条；声谈自绘对话框/轻提示/输入框（WiFi 密码输入除外）；实时思考/工具/用时进度；内置 WiFi 连接页；统一简单气泡 + Markdown + A2UI 徽标。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "PIn2ORMbNZkkAO0u3wKGiPzxoNh5+lLNEubqkVtx2ukg8IO/zVQP4HIthxN9bBnFxZrMtK0eYXpPR2mVo+z6SJ7SL9qJDShw7kvocJU5Y5TLyZZOeUp64Xf2Cx2Ws4va2UKC3IbOPUuIP3pY0Vbf27W7L3sj3HQnWQEDcKagT3KK7Q8lzH3HUXz0Bzdj+kcUkFyshI+TVnTi9iFtzN3p1ed4QOyRIRWFFyEVfkfGxxr+Af7684UmEYZR1jH3/N1V+TghiNoCAQ2R9MN4F+xedCDMhfYWdFxbKI+zzJ/gHkPO4349Sb6uCwVl2jJZEZ2tYw6Yv+UmQEuXG12o86nCTQ=="
 }

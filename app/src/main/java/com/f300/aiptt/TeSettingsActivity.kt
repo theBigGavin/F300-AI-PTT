@@ -627,103 +627,86 @@ class TeSettingsActivity : Activity() {
         if (!KioskExitPolicy.hasPin(exitConfig)) {
             resetPinGuard()
             audit("exit_denied", "reason=no_pin")
-            val denied = AlertDialog.Builder(this)
-                .setTitle("无法退出 Kiosk")
-                .setMessage("尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。")
-                .setPositiveButton("知道了", null)
-                .create()
-            denied.show()
-            TeDialogs.scale(denied, this)
+            TeDialogs.alert(
+                this,
+                title = "无法退出 Kiosk",
+                message = "尚未设置退出 PIN。请先由管理员在私有 config.json 配置 kioskExitPin（4–8 位数字），再返回设置退出 Kiosk。",
+            )
             return
         }
         loadPinGuard()
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = "输入退出 PIN"
+        // R145: ShengTan-owned PIN dialog (paper card + app-styled secure field + inline error).
+        val dialog = TeDialog(this, "退出 Kiosk", "请输入 4–8 位管理员 PIN 以解除单应用锁定。连续 5 次错误将锁定 30 秒。")
+        val input = ui.input("", "输入退出 PIN", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, password = true).apply {
             gravity = Gravity.CENTER
             textSize = 22f
-            setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12))
+            contentDescription = "退出 PIN"
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("退出 Kiosk")
-            .setMessage("请输入 4–8 位管理员 PIN 以解除单应用锁定。连续 5 次错误将锁定 30 秒。")
-            .setView(input)
-            .setPositiveButton("确认退出", null)
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.setOnShowListener {
-            TeDialogs.scale(dialog, this@TeSettingsActivity)
-            val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            // Spoken feedback for screen-reader users: announce wrong PINs, lockout start and
-            // expiry once. The per-second countdown stays visual (input.error / button text) and
-            // is not re-announced every second.
-            var lockoutAnnounced = false
-            val tick: Runnable = object : Runnable {
-                override fun run() {
-                    val remaining = pinRemainingSeconds()
-                    if (remaining > 0) {
-                        positive.isEnabled = false
-                        positive.text = "已锁定（${remaining}s）"
-                        input.error = "尝试次数过多，请 ${remaining} 秒后再试"
-                        if (!lockoutAnnounced) {
-                            lockoutAnnounced = true
-                            // Initial tick only: records the lockout state (fresh or persisted across
-                            // a force-stop/reboot). Per-second countdown ticks are not logged.
-                            audit("lockout_active", "remaining_s=$remaining")
-                            input.announceForAccessibility("尝试次数过多，已锁定 ${remaining} 秒，请稍后再试。")
-                        }
-                        handler.postDelayed(this, 1000)
-                    } else {
-                        // Expiry (including one that elapsed while the app was stopped) resets attempts.
-                        val wasLocked = lockoutAnnounced || positive.text?.toString()?.startsWith("已锁定") == true
-                        resetPinGuard()
-                        positive.isEnabled = true
-                        positive.text = "确认退出"
-                        input.error = null
-                        if (wasLocked) {
-                            lockoutAnnounced = false
-                            audit("lockout_expired", "remaining_s=0 source=tick")
-                            input.announceForAccessibility("已解除锁定，可以重新输入 PIN。")
-                        }
+        dialog.setBody(input)
+        var positive: TextView? = null
+        var lockoutAnnounced = false
+        val tick: Runnable = object : Runnable {
+            override fun run() {
+                val p = positive ?: return
+                val remaining = pinRemainingSeconds()
+                if (remaining > 0) {
+                    p.isEnabled = false
+                    p.text = "已锁定（${remaining}s）"
+                    p.alpha = 0.55f
+                    dialog.setError("尝试次数过多，请 ${remaining} 秒后再试")
+                    if (!lockoutAnnounced) {
+                        lockoutAnnounced = true
+                        audit("lockout_active", "remaining_s=$remaining")
+                        input.announceForAccessibility("尝试次数过多，已锁定 ${remaining} 秒，请稍后再试。")
                     }
-                }
-            }
-            if (pinRemainingSeconds() > 0) {
-                tick.run()
-            }
-            dialog.setOnDismissListener { handler.removeCallbacks(tick) }
-            positive.setOnClickListener {
-                if (pinRemainingSeconds() > 0) {
-                    return@setOnClickListener
-                }
-                val entered = input.text.toString().trim()
-                if (KioskExitPolicy.verifyPin(exitConfig, entered)) {
-                    resetPinGuard()
-                    audit("exit_granted", "pin=matched")
-                    handler.removeCallbacks(tick)
-                    dialog.dismiss()
-                    performKioskExit()
+                    handler.postDelayed(this, 1000)
                 } else {
-                    wrongPinAttempts++
-                    val lockSeconds = KioskExitPolicy.lockoutSeconds(wrongPinAttempts)
-                    input.setText("")
-                    if (lockSeconds > 0) {
-                        pinLockoutUntil = System.currentTimeMillis() + lockSeconds * 1000L
-                        pinLockoutUntilElapsed = SystemClock.elapsedRealtime() + lockSeconds * 1000L
-                        pinGuardBootCount = currentBootCount()
-                        savePinGuard()
-                        audit("lockout_start", "seconds=$lockSeconds attempts=$wrongPinAttempts")
-                        tick.run()
-                    } else {
-                        savePinGuard()
-                        audit("pin_wrong", "attempts=$wrongPinAttempts remaining=${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)}")
-                        val message = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
-                        input.error = message
-                        input.announceForAccessibility(message)
+                    val wasLocked = lockoutAnnounced || p.text?.toString()?.startsWith("已锁定") == true
+                    resetPinGuard()
+                    p.isEnabled = true
+                    p.text = "确认退出"
+                    p.alpha = 1f
+                    dialog.setError(null)
+                    if (wasLocked) {
+                        lockoutAnnounced = false
+                        audit("lockout_expired", "remaining_s=0 source=tick")
+                        input.announceForAccessibility("已解除锁定，可以重新输入 PIN。")
                     }
                 }
             }
         }
+        dialog.addAction("取消", primary = false) { dialog.dismiss() }
+        positive = dialog.addAction("确认退出", primary = true) {
+            if (pinRemainingSeconds() > 0) return@addAction
+            val entered = input.text.toString().trim()
+            if (KioskExitPolicy.verifyPin(exitConfig, entered)) {
+                resetPinGuard()
+                audit("exit_granted", "pin=matched")
+                handler.removeCallbacks(tick)
+                dialog.dismiss()
+                performKioskExit()
+            } else {
+                wrongPinAttempts++
+                val lockSeconds = KioskExitPolicy.lockoutSeconds(wrongPinAttempts)
+                input.setText("")
+                if (lockSeconds > 0) {
+                    pinLockoutUntil = System.currentTimeMillis() + lockSeconds * 1000L
+                    pinLockoutUntilElapsed = SystemClock.elapsedRealtime() + lockSeconds * 1000L
+                    pinGuardBootCount = currentBootCount()
+                    savePinGuard()
+                    audit("lockout_start", "seconds=$lockSeconds attempts=$wrongPinAttempts")
+                    tick.run()
+                } else {
+                    savePinGuard()
+                    audit("pin_wrong", "attempts=$wrongPinAttempts remaining=${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)}")
+                    val message = "PIN 不正确，还可尝试 ${KioskExitPolicy.attemptsRemaining(wrongPinAttempts)} 次"
+                    dialog.setError(message)
+                    input.announceForAccessibility(message)
+                }
+            }
+        }
+        if (pinRemainingSeconds() > 0) tick.run()
+        dialog.setOnDismissListener { handler.removeCallbacks(tick) }
         dialog.show()
     }
 

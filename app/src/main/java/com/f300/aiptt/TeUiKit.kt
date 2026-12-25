@@ -7,6 +7,7 @@ import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -101,5 +102,23 @@ internal class TeUiKit(private val activity: Activity, val palette: TePalette) {
             else pressed(palette.card, palette.inset, TeTokens.R_CARD, palette.cardStroke)
             setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { onClick() }
+        }
+
+    /**
+     * R145: ShengTan-styled single-line input field (paper inset, rounded stroke, explicit text
+     * colours). Used in app-owned dialogs/forms instead of the default system EditText chrome.
+     */
+    fun input(initial: String = "", hint: String = "", inputType: Int = 1, password: Boolean = false): EditText =
+        EditText(activity).apply {
+            setText(initial)
+            this.hint = hint
+            this.inputType = inputType
+            setSingleLine(true)
+            setTextColor(palette.onCard)
+            setHintTextColor(palette.muted)
+            textSize = 16f
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = dp(48)
+            background = rounded(palette.inset, TeTokens.R_KEY, palette.insetStroke, 1)
         }
 }

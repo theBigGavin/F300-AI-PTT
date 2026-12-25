@@ -231,52 +231,52 @@ class TeAgentsActivity : Activity() {
     }
 
     private fun showAgentMenu(agent: AgentRecord) {
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(agent.name)
-            .setItems(arrayOf("重命名", "解绑")) { _, which ->
-                if (which == 0) showRename(agent) else confirmUnbind(agent)
-            }
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.show()
-        TeDialogs.scale(dialog, this)
+        TeDialogs.choice(
+            this,
+            title = agent.name,
+            options = listOf(
+                "重命名" to { showRename(agent) },
+                "解绑" to { confirmUnbind(agent) },
+            ),
+        )
     }
 
     private fun showRename(agent: AgentRecord) {
-        val input = EditText(this).apply {
-            setText(agent.name); setSelection(agent.name.length); setSingleLine(true)
-            contentDescription = "Agent 名称"
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("重命名 Agent")
-            .setView(input)
-            .setPositiveButton("保存") { _, _ ->
-                if (!runtime.rename(agent.agentId, input.text.toString())) {
-                    val invalid = AlertDialog.Builder(this).setTitle("名称无效").setMessage("请输入 1–40 个字符的名称。").setPositiveButton("好", null).create()
-                    invalid.show()
-                    TeDialogs.scale(invalid, this)
+        TeDialogs.input(
+            activity = this,
+            title = "重命名 Agent",
+            message = "给这个 DSH 桌面 Agent 起一个在声谈里好认的名字。",
+            initial = agent.name,
+            hint = "Agent 名称",
+            positive = "保存",
+            validate = { value ->
+                val name = value.trim()
+                if (name.isEmpty() || name.length > 40) "名称无效：请输入 1–40 个字符的名称。" else null
+            },
+            onPositive = { value ->
+                if (runtime.rename(agent.agentId, value.trim())) {
+                    renderList()
+                } else {
+                    TeDialogs.alert(this, "名称无效", "请输入 1–40 个字符的名称。")
                 }
-                renderList()
-            }
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.show()
-        TeDialogs.scale(dialog, this)
+            },
+        )
     }
 
     private fun confirmUnbind(agent: AgentRecord) {
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("解绑 ${agent.name}？")
-            .setMessage("将从本机移除配对信息与 frp visitor；Agent 端仍需自行撤销密钥。")
-            .setPositiveButton("解绑") { _, _ ->
+        TeDialogs.confirm(
+            this,
+            title = "解绑 ${agent.name}？",
+            message = "将从本机移除配对信息与 frp visitor；Agent 端仍需自行撤销密钥。",
+            positive = "解绑",
+            negative = "取消",
+            destructive = true,
+            onPositive = {
                 runtime.unbind(agent.agentId)
                 online = emptySet()
                 renderList()
                 refreshStatuses()
-            }
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.show()
-        TeDialogs.scale(dialog, this)
+            },
+        )
     }
 }

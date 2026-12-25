@@ -115,9 +115,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     internal fun fetchProgress(config: AppConfig, turnId: String): TurnProgress? {
         if (config.testMode || turnId.isBlank()) return null
         return try {
-            var root = config.baseUrl.trimEnd('/')
-            if (root.endsWith("/chat/completions")) root = root.removeSuffix("/chat/completions")
-            if (root.endsWith("/v1")) root = root.removeSuffix("/v1")
+            val root = bridgeRoot(config.baseUrl)
             val request = Request.Builder()
                 .url("$root/shengtan/progress?turnId=" + java.net.URLEncoder.encode(turnId.trim(), "UTF-8"))
                 .header("Authorization", "Bearer ${config.apiKey}")
@@ -131,6 +129,59 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /** R144: read the live DSH goal state for the current session (voice/tap goal bar). */
+    internal fun fetchGoal(config: AppConfig, sessionId: String): GoalResponse {
+        if (config.testMode || sessionId.isBlank()) return GoalResponse(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/goal?sessionId=" + java.net.URLEncoder.encode(sessionId.trim(), "UTF-8"))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val err = try { JSONObject(body).optJSONObject("error") } catch (_: Throwable) { null }
+                    GoalResponse(ok = false, errorCode = err?.optString("code").orEmpty(), errorMessage = err?.optString("message").orEmpty().ifBlank { "HTTP ${response.code}" })
+                } else GoalJson.parseGet(body)
+            }
+        } catch (error: Throwable) {
+            GoalResponse(ok = false, live = false, errorCode = "network", errorMessage = error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * R144: start/pause/resume/complete/clear/status a goal on the live session. Returns the
+     * bridge's structured response (including friendly Chinese error messages) for the goal bar
+     * and spoken confirmation; never throws for expected goal errors.
+     */
+    internal fun controlGoal(config: AppConfig, sessionId: String, action: String, objective: String = "", maxGoalRounds: Int = 256): GoalResponse {
+        if (config.testMode || sessionId.isBlank()) return GoalResponse(ok = false, live = false, errorCode = "no_session", errorMessage = "当前会话尚未建立，请先进行一次语音对话。")
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim()).put("action", action)
+            if (objective.isNotBlank()) payload.put("objective", objective.trim())
+            if (action == "start") payload.put("maxGoalRounds", maxGoalRounds)
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/goal")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                GoalJson.parsePost(body)
+            }
+        } catch (error: Throwable) {
+            GoalResponse(ok = false, errorCode = "network", errorMessage = error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private fun bridgeRoot(baseUrl: String): String {
+        var root = baseUrl.trimEnd('/')
+        if (root.endsWith("/chat/completions")) root = root.removeSuffix("/chat/completions")
+        if (root.endsWith("/v1")) root = root.removeSuffix("/v1")
+        return root
     }
 
     companion object {

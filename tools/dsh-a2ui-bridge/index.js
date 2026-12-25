@@ -1103,6 +1103,172 @@ export async function apply(ctx, rawConfig) {
    * configured 声谈 workspace). Titles come from DSH's log-backed title fold; createdAt/updatedAt
    * are best-effort metadata. Returns at most 50 newest entries; never returns message bodies.
    */
+  // -------------------------------------------------------------------------
+  // R144: voice-first goal control (start / pause / resume / complete / clear / status)
+  // F300 has no keyboard: spoken intents or on-screen goal-bar buttons call these endpoints.
+  // Only an already-live DSH agent for the requested session can be controlled; the bridge never
+  // creates a goal on a session it does not own live.
+  // -------------------------------------------------------------------------
+
+  function goalsService() {
+    try {
+      return typeof ctx.get === 'function' ? ctx.get('goals') : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function liveAgentFor(sessionId) {
+    try {
+      return ctx.agents && typeof ctx.agents.get === 'function' ? ctx.agents.get(sessionId) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function goalView(view) {
+    if (!isRecord(view)) return null;
+    return {
+      id: String(view.id ?? ''),
+      revision: Number(view.revision ?? 0),
+      objective: String(view.objective ?? ''),
+      phase: String(view.phase ?? ''),
+      maxGoalRounds: Number(view.maxGoalRounds ?? 0),
+      roundsStarted: Number(view.roundsStarted ?? 0),
+      activation: String(view.activation ?? ''),
+      createdAt: Number(view.createdAt ?? 0),
+      updatedAt: Number(view.updatedAt ?? 0),
+      ...(isRecord(view.blockedReason) ? { blockedReason: { code: String(view.blockedReason.code ?? ''), message: String(view.blockedReason.message ?? '') } } : {}),
+    };
+  }
+
+  function goalError(res, status, code, message) {
+    sendJson(res, status, { status: 'error', error: { code, message } }, { 'Cache-Control': 'no-store' });
+  }
+
+  function goalUserMessage(action, view) {
+    const objective = view && typeof view.objective === 'string' ? view.objective : '';
+    const shortObjective = objective.length > 42 ? objective.slice(0, 41) + '…' : objective;
+    const rounds = view ? `第 ${Number(view.roundsStarted ?? 0)}/${Number(view.maxGoalRounds ?? 0)} 轮` : '';
+    switch (action) {
+      case 'start': return `目标已启动：${shortObjective}（${rounds}，正在自动推进）`;
+      case 'pause': return `目标已暂停：${shortObjective}（${rounds}）`;
+      case 'resume': return `目标已继续：${shortObjective}（${rounds}）`;
+      case 'complete': return `目标已完成：${shortObjective}`;
+      case 'clear': return `目标已清除：${shortObjective}`;
+      default: return view ? `当前目标：${shortObjective}（${view.phase}，${rounds}）` : '当前没有目标';
+    }
+  }
+
+  async function handleGoalRequest(req, res, url) {
+    requireBearer(req);
+    const goals = goalsService();
+    if (!goals || typeof goals.get !== 'function') {
+      goalError(res, 503, 'goals_unavailable', 'DSH 目标服务不可用（当前版本未加载 goals 服务）。');
+      return;
+    }
+    if (req.method === 'GET') {
+      const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '');
+      if (sessionId === '') { goalError(res, 400, 'invalid_session', '缺少 sessionId。'); return; }
+      const agent = liveAgentFor(sessionId);
+      if (!agent) {
+        sendJson(res, 200, { status: 'ok', live: false, goal: null, message: '当前会话未在主机上实时运行，暂时无法控制目标。' }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+      let view;
+      try {
+        view = goals.get(agent);
+      } catch (error) {
+        goalError(res, 409, 'goal_unavailable', `无法读取目标状态：${safeErrorCode(error)}`);
+        return;
+      }
+      sendJson(res, 200, { status: 'ok', live: true, goal: goalView(view) }, { 'Cache-Control': 'no-store' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET or POST for /shengtan/goal.', 'invalid_request_error')), { Allow: 'GET, POST' });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req, config.maxBodyBytes);
+    } catch (error) {
+      if (error instanceof BridgeError && error.status === 413) req.resume();
+      throw error;
+    }
+    const sessionId = normalizeSessionId(body.sessionId);
+    const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    if (sessionId === '') { goalError(res, 400, 'invalid_session', '缺少 sessionId。'); return; }
+    if (!['status', 'start', 'pause', 'resume', 'complete', 'clear'].includes(action)) {
+      goalError(res, 400, 'invalid_action', 'action 必须是 status/start/pause/resume/complete/clear 之一。');
+      return;
+    }
+    const agent = liveAgentFor(sessionId);
+    if (!agent) {
+      goalError(res, 409, 'agent_not_live', '当前会话未在主机上实时运行，无法启动/暂停/继续目标。请在声谈主界面先进行一次语音对话建立实时会话后再试。');
+      return;
+    }
+    let current;
+    try {
+      current = goals.get(agent);
+    } catch (error) {
+      goalError(res, 409, 'goal_unavailable', `无法读取目标状态：${safeErrorCode(error)}`);
+      return;
+    }
+    const ref = current ? { id: current.id, revision: current.revision } : undefined;
+    try {
+      let view;
+      let message;
+      if (action === 'status') {
+        view = current;
+        message = goalUserMessage('status', current);
+      } else if (action === 'start') {
+        const objective = typeof body.objective === 'string' ? body.objective.trim() : '';
+        if (objective.length < 2) { goalError(res, 400, 'objective_required', '请说出目标内容，例如：启动目标，完成生产就绪度检查。'); return; }
+        if (objective.length > 2000) { goalError(res, 400, 'objective_too_long', '目标内容过长（最多 2000 字），请精简后再说一次。'); return; }
+        if (current && current.phase !== 'complete') {
+          goalError(res, 409, 'goal_exists', `当前已有目标（${current.phase}，第 ${current.roundsStarted}/${current.maxGoalRounds} 轮）；请先「继续」「完成」或「清除」它，再启动新目标。`);
+          return;
+        }
+        const requestedRounds = Number(body.maxGoalRounds);
+        const maxGoalRounds = Number.isFinite(requestedRounds) && requestedRounds >= 1 ? Math.min(256, Math.trunc(requestedRounds)) : 256;
+        view = goals.create(agent, { objective, maxGoalRounds });
+        message = goalUserMessage('start', view);
+      } else if (action === 'pause') {
+        if (!current) { goalError(res, 409, 'no_goal', '当前没有目标可暂停。'); return; }
+        if (current.phase !== 'active') { goalError(res, 409, 'goal_not_active', `当前目标处于 ${current.phase} 状态，不能暂停；只有进行中的目标可以暂停。`); return; }
+        view = goals.pause(agent, ref);
+        message = goalUserMessage('pause', view);
+      } else if (action === 'resume') {
+        if (!current) { goalError(res, 409, 'no_goal', '当前没有目标可继续；请先说「启动目标，……」新建目标。'); return; }
+        if (current.phase !== 'paused' && current.phase !== 'active') { goalError(res, 409, 'goal_not_resumable', `当前目标处于 ${current.phase} 状态，不能继续；请先「清除」后重新启动目标。`); return; }
+        view = goals.resume(agent, ref);
+        message = goalUserMessage('resume', view);
+      } else if (action === 'complete') {
+        if (!current) { goalError(res, 409, 'no_goal', '当前没有目标可完成。'); return; }
+        if (current.phase === 'complete') { view = current; message = goalUserMessage('complete', view); }
+        else {
+          view = goals.complete(agent, ref);
+          message = goalUserMessage('complete', view);
+        }
+      } else if (action === 'clear') {
+        if (!current) { goalError(res, 409, 'no_goal', '当前没有目标可清除。'); return; }
+        const cleared = goals.clear(agent, ref);
+        sendJson(res, 200, { status: 'ok', live: true, goal: null, clearedRef: { id: String(cleared?.id ?? ref.id), revision: Number(cleared?.revision ?? ref.revision + 1) }, message: goalUserMessage('clear', current) }, { 'Cache-Control': 'no-store' });
+        logInfo(`goal cleared session=${sessionId}`);
+        return;
+      }
+      const serialized = goalView(view);
+      sendJson(res, 200, { status: 'ok', live: true, goal: serialized, message }, { 'Cache-Control': 'no-store' });
+      logInfo(`goal ${action} session=${sessionId} phase=${serialized?.phase ?? 'none'} rounds=${serialized?.roundsStarted ?? 0}/${serialized?.maxGoalRounds ?? 0}`);
+    } catch (error) {
+      const code = error && typeof error.code === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(error.code) ? error.code : 'goal_control_failed';
+      const message = error instanceof Error && error.message ? error.message : '目标控制失败，请稍后重试。';
+      logWarn(`goal ${action} failed session=${sessionId} code=${safeErrorCode(error)}`);
+      goalError(res, 409, code, message);
+    }
+  }
+
   async function handleSessionsRequest(req, res, url) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions.', 'invalid_request_error')), { Allow: 'GET' });
@@ -2032,6 +2198,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
         progressCleanup(Date.now());
         const item = turnId !== '' ? progressTurns.get(turnId) : undefined;
         sendJson(res, 200, { status: 'ok', turn: item ?? null }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+      if (pathname === '/shengtan/goal') {
+        await handleGoalRequest(req, res, requestUrl);
         return;
       }
       if (pathname === '/v1/chat/completions') {
