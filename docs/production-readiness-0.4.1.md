@@ -4,8 +4,8 @@
 
 ## 1. 当前基线
 
-- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `a3c186cba4cf51750d7554f58468be8fe82cdf62c4ef850c99a6f717d4ed62ae`（R137 新最终构建，297,284,675 B；旧 R134 `638e2e5a…`/R133 `36456f05…` 等已被取代）
-- 设备当前安装：kiosk `a3c186cb…`，`lastUpdateTime=2026-12-25 11:25:23`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
+- 版本：**`0.4.1` / `versionCode 38`**；官方 kiosk `0488ce34192334943ced92f897289bb0aebbcd8ca5d535ae9c672ce34b33c0ac`（R138 新最终构建，297,284,675 B；旧 R137 `a3c186cb…`/R134 `638e2e5a…` 等已被取代）
+- 设备当前安装：kiosk `0488ce34…`，`lastUpdateTime=2026-12-25 11:51:05`，安装 base.apk SHA-256 与 dist 一致；`versionCode=38/versionName 0.4.1`，`firstInstallTime=2026-12-21 16:46:50`；`boot_count=226`，Kiosk LOCKED，审计 43 行/3056 B + 189 B 链，config 47 B 原样；`com.f300.aiptt.test` 未安装、探针/测试文件已清。
 - 原生：`libonnxruntime.so` `0cc155f92fde01eb49837fe1f52164bb48698769bccb85fa2d9460543ed867c2`（14,246,216 B，本机 ORT 1.28.2 源码 + 11 文件 ARMv7 NEON 补丁构建）；`libsherpa-onnx-jni.so` 本地 sherpa-onnx v2.0.4 源码构建。
 - 可复现性：R85 `aafdd6e`、R86 `a110736`、R87 `9fffd6f`、R88 `e809a1f`、R89 `297fcf3` 历史构建均通过干净克隆 6/6；**R91 最终构建（HEAD `542b1f1`，mainDirty=False）首次即 CLEAN-CLONE PASS 6/6**：BUILD SUCCESSFUL 4m43s、bridge 22/22、gate 43/43（0.4.1/38）、compared=6 mismatches=0、elapsed 312.9s、exit 0；克隆内 JVM 52 suites/233 tests 通过；六项最终 APK 逐字节一致（kiosk `2fae64a5…`、standalone `ecd2431a…`、release `146e4bc0…`、debug `f77a71c9…`、debugTest `756242b0…`、releaseTest `95a24a98…`）。
 - 最近提交：`c5ba082`（R91 干净克隆记录）、`542b1f1`（R91 真实安装失败+持久失败提示）、`364613a`（R90 弱网组合演练记录）、`297fcf3`（R89 审计链头显示）。远端 `main` 已同步 `c5ba082`，工作区干净。
@@ -35,6 +35,7 @@
 | 静默安装进行中状态/90 秒超时（R131） | 静默安装启动落盘私有标记（仅起始时间+目标版本），Settings 销毁/进程重启后再开可恢复等待并继续 90 s 墙钟超时；任何持久化结果优先并清 marker。JVM `UpdateInstallInFlightTest` 5 项（严格 >90 s 边界、倒计时钳制、文案、marker 内容）；总 59 suites/288 tests。真机故障注入（R131 kiosk `d663d050…`）：新 marker → `正在后台安装更新…` + `正在安装…` disabled；同一会话跨 90 s → `后台安装未完成 / 后台安装等待超时（90 秒）… / 再次尝试`、marker 清空；过期 marker 立即超时；PENDING 结果 → `需要确认安装` + 重查引导、清空；SUCCESS 结果 → 正常更新区、清空。**边界：故障注入非真实安装会话；真实 PENDING/90 s/断电仍未实触发** | `round131-silent-install-resume.json`、`round131-silent-install-resume/` |
 | 审计上报状态文件（R133） | 新增外部 `audit-anchor-report-status.json`（schema `f300-audit-report-status/1`：exportedAt/attemptedAt/ok/httpCode/errorClass/errorDetail/attempts/pinnedCa/pendingRetained/retryAttempt；无 token/PEM/URL/正文）；`postDetailed` 返回详细结果，MainActivity 成功/失败均写状态，Job 每次重试覆盖写；禁用上报时删除状态文件。JVM `AuditAnchorReportStatusTest` 6 + reporter 详细结果 1（总 60 suites/295 tests）。真机 R133 kiosk `36456f05…`：带 CA 的 TLS 成功 → `ok=true,httpCode=200,attempts=1,pinnedCa=true,pendingRetained=false,retryAttempt=0,exportedAt=1798164543911`；去 CA → `ok=false,errorClass=SSLHandshakeException,errorDetail=…Trust anchor…,attempts=2,pinnedCa=false,pendingRetained=true,retryAttempt=0,exportedAt=1798164573107`，后台重试后同文件 `retryAttempt=1`、待发 attempts=1、POST 数仍 2；恢复原配置重启后状态文件被删除、仅锚点+updates | `round133-audit-report-status.json`、`round133-report-status/` |
 | 设置页审计上报状态行（R137） | `AuditAnchorReportStatus.describe` 从 R133 状态文件生成紧凑行（成功含 HTTP/时间/固定 CA/重试序号；失败含截断错误类+详情/待补发/后台重试 #N；无秘密）；`AuditAnchorReportStatusStore.read`；`TeSettingsActivity.renderAuditIntegrity` 将其追加到设置页审计链文本与 contentDescription（maxLines 6）；无状态文件时仅原链行。JVM `AuditAnchorReportStatusTest` 9 项（+3）；总 60 suites/300 tests。真机 R137 kiosk `a3c186cb…`：固定 CA 成功 → `审计上报：成功 · HTTP 200 · 12-25 11:25:55 · 固定 CA`；去 CA → `审计上报：失败 · … SSLHandshakeException: java.security.cert.CertPathValida… · 待补发 · 后台重试 #1`，返回重开后显示新锚点立即失败（无重试序号）、磁盘后由后台重试更新 retryAttempt=1；恢复配置后状态文件删除、设置页无上报行。边界：仅打开/恢复设置页时刷新；失败不改链颜色；详情截断 56 字符 | `round137-report-ui-status.json`、`round137-report-ui/` |
+| 设置页审计上报行实时刷新（R138） | `TeSettingsActivity` 新增 `reportStatusRefresh`（1 s）仅在 resumed 时读取状态文件刷新 `auditSub` 上报行，不改基础链文本/不重验链/不重写锚点；onPause/onDestroy 取消。JVM 60 suites/300 tests 不变（生命周期由真机验证）。真机 R138 kiosk `0488ce34…`：固定 CA 配置但服务器未起 → 设置页 `审计上报：失败 · … ConnectException: Connection refused · 待补发 · 后台重试 #2`；**不离开页面**启动服务器+reverse → Job 第 3 次重试 11:52:12 送达 400 B → 11:52:16 同屏抓取 `审计上报：成功 · HTTP 200 · 12-25 11:52:12 · 固定 CA · 后台重试 #3`，状态 `ok=true,retryAttempt=3`，待发/任务清除。恢复原配置后无待发/任务、外部仅锚点+updates、审计/config 未动、`/health` 200 | `round138-report-live-refresh.json`、`round138-live-report-status/` |
 | 更新清单 keyId/v2 签名（R134） | `keyId` 绑定 `f300-update-v2` 载荷 + 内置 keyring（当前仅 `release-2026`→现有发布公钥）；`sign_update_manifest.py --key-id`；未知 id 明确拒绝并提示升级，无 v1↔v2 降级；旧 v1 仍接受。JVM `StatusAndUpdateTest` 10 项（+2）；总 60 suites/297 tests。真机 R134 kiosk `638e2e5a…`（测试清单 `ac71f7d` 经 jsDelivr）：`0.4.2-https-keyid` → `发现新版本 v0.4.2-https-keyid`；`0.4.2-https-badkeyid`（release-2099）→ `暂时无法检查更新` + 「当前版本尚未支持的签名密钥（keyId=release-2099）；请先升级…」；旧 `0.4.2-https-public` v1 仍 `发现新版本 v0.4.2-https-public`。Runbook：`docs/release-key-rotation-runbook.md`。**边界：当前仍只有一把生产钥，未生成/登记下一把私钥，轮换未实际执行** | `round134-keyid-rotation.json`、`round134-keyid/`、`docs/release-key-rotation-runbook.md` |
 | 交互效率（R123） | 长按 A 连续删除：450 ms 起、75 ms/步、删空自停、冲突态中文提示；OS 自动重复的 82 个 `repeatCount>0` DOWN 被忽略不叠加节奏；**一次撤销恢复整段**（真机 26 字草稿 26→0→26）；按键说明页文案已同步 | `round123-delete-repeat-manual.json` |
 | TTS/播报 | Matcha/Piper 离线合成、试听、彩灯律动、TTS 预热、长回复；R82 新 ORT 库下试听+ASR 正常 | `round72-*`、`round82-acoustic-*`、`round79-*` |
@@ -325,6 +326,25 @@
 
 **边界**：设置页只在 `renderAuditIntegrity()` 触发时（onResume 等）读取，停留在设置页期间后台重试更新不会实时推送（退出重开可更新）；上报失败不改变审计行颜色（颜色仍按链完整性，失败由文字表达）；详情截断 56 字符（完整内容见状态文件）；仅最近一次、无历史；未配置/外存不可用时无上报行；真机用本机 TLS+测试 CA，非公网管理端；真实安装/PENDING/90 秒/断电/生产密钥轮换仍开放。
 
+## 4.17 R138：设置页审计上报行停留页面实时刷新（产品打磨，2026-12-25 11:45–12:05）
+
+**背景**：R137 在设置页审计行显示上报结果，但停留页面期间后台 JobScheduler 重试更新状态文件不会实时反映。R138 仅补上行内实时刷新。
+
+**实现**：`TeSettingsActivity` 增加 `auditBaseText`/`auditBaseDescription` 与 `reportStatusRefresh` Runnable（每 1 s 只读取 `audit-anchor-report-status.json`，重建 `auditSub.text`/`contentDescription` 的上报行）。`onResume` 末尾安排（1 s 后首次）；`onPause`/`onDestroy` 移除。`renderAuditIntegrity` 仍只在 onResume/审计事件时校验链并写锚点，现保存基础链文本后调用 `updateAuditReportLine()`；不重复验链、不重写 `audit-anchor.json`，链颜色逻辑不变。无新增 JVM 测试（生命周期/轮询行为）；JVM 60 suites/300 tests、bridge 22/22、gate 43/43 不变。
+
+**真机（R138 kiosk `0488ce34…`，installed 11:51:05，boot 226；固定 CA 配置指向本机 TLS 18443，初始服务器与 adb reverse 均未启动）**：
+
+| 时刻 | 设置页审计文本（同一屏，不离开） | 状态/服务器 |
+|---|---|---|
+| 11:51:53（打开设置页） | `审计完整性：正常 · … · 链头 f28c1d7d…3b35ba` + **`审计上报：失败 · 12-25 11:51:52 · ConnectException: Connection refused · 待补发 · 后台重试 #2`** | 待发 attempts=2、JOB pending；无服务器 |
+| 11:52:09 / 11:52:11 | （不点击/不滑动）启动 TLS 服务器 pid 26412、设 adb reverse | — |
+| 11:52:12 | — | JobScheduler 第 3 次重试成功：服务器收到 POST 400 B、Bearer tokenOk=true、exportedAt=1798170696473 |
+| 11:52:16（同屏轮询） | 基础链行不变 + **`审计上报：成功 · HTTP 200 · 12-25 11:52:12 · 固定 CA · 后台重试 #3`** | 状态 `ok=true,httpCode=200,attempts=1,pinnedCa=true,pendingRetained=false,retryAttempt=3,exportedAt=1798170696473,attemptedAt=1798170732788`；待发清除、任务取消 |
+
+清理后：恢复原 47B config、停服务器、移 reverse、删临时、杀旧进程重启；最终 11:53:31 boot 226、kiosk `0488ce34…`、LOCKED、锚点 exportedAt 1798170766496、审计/config 未动、外部仅 `audit-anchor.json`+`updates/`（空）、无待发/任务、`/health` 200、LED 绿色、无新崩溃；受监督 host frpc 13556 + watchdog 26540 仍存活（11:02:27 起 >51 分钟、restarts=0）。
+
+**边界**：1 s 轮询仅在设置页 resumed 时运行；基础链文本仍是上次 render 的结果（不重复验链/不重写锚点）；状态文件被删则下一 tick 上报行消失；外部存储不可用无上报行；失败仍不改变审计行颜色；仅最近一次、无历史；真机为本机 TLS+测试 CA；真实安装/PENDING/90 秒/断电/生产密钥轮换仍开放。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -335,6 +355,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 134（R138）：设置页审计上报行停留页面实时刷新（产品打磨；`TeSettingsActivity.reportStatusRefresh` 1 s 仅读状态文件更新上报行；JVM 60/300 不变；真机 R138 kiosk `0488ce34…`：同屏从 `失败 · ConnectException… · 待补发 · 后台重试 #2` 变为 `成功 · HTTP 200 · 固定 CA · 后台重试 #3`，Job 第 3 次重试 400 B 送达；示例清单 canonical `7ecd334e…2e7b9f`；旧 `a3c186cb…` 被取代；R138 干净克隆待跑）。
 - Round 133（R137）：设置页审计行显示最近一次审计上报（产品改动；`describe`+`store.read`+`renderAuditIntegrity`；`AuditAnchorReportStatusTest` 9 项、JVM 60/300；真机 R137 kiosk `a3c186cb…`：固定 CA 成功行、去 CA 失败+待补发+后台重试 #1、恢复后无上报行；示例清单 canonical `d73027e1…45d575f`；旧 `638e2e5a…` 被取代；R137 干净克隆待跑）。
 - Round 132（R136）：Agent 侧 frpc 守护 `-Action Watch/Unwatch` + `agent_frpc_watchdog.ps1`（主机工具；强杀受管 frpc 后 ~5 s 自动拉起、restarts=1、隧道 `/health` 恢复 200；`Unwatch` 只停 watchdog、`Stop` 在有 watchdog 时 `watchdogStopped=1` 同时停且无重新拉起；但 11:01 复核发现 watchdog 心跳停在 10:56:14Z、frpc 与其同时消失（err 日志 10:56:17 `^C`）、`/health` 失败 → 仅部分有效（强杀自愈），长期保活未解决；11:02:24 再次 Watch（26540/13556）`/health` 200，长期存活待观察；未注册自启；根因未定位；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
 - Round 131（R135）：签名工具/已提交清单托管回归（`tools/release/test_sign_update_manifest.py` 4 项；host-ci 新步骤；本地 4 OK；run 51711687638 completed/success；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
