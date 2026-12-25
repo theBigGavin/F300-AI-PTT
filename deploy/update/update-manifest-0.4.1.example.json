@@ -2,8 +2,8 @@
   "versionCode": 38,
   "versionName": "0.4.1",
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "sha256": "f5d900a3f7e26b2a11849d88e7774dca71af414bf5922353162cc1d58c918fd9",
-  "size": 297333943,
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R147）：目标模式图标按钮 + 声谈 toast 指令菜单（暂停/继续/完成/清除/新建目标），不再语音拦截指令；其余同 R146（声谈自绘对话框/轻提示/输入框、实时进度、内置 WiFi 等）。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
-  "signature": "0gVe/uPau4OecHZm4jkSXyAHzv7OD1JjSDGbqAOya6RiBDSwEP8mdYiLCRnlGAlBk5tohbuD/ffXcAuFPExpi97UA1z2nSUVQuxbF96xEwQooFOlLogMcrKMBtsVM44aAbMN3xmMp4QZ70akVNfbVYzCJo6HVHOjKuasDGjhY4znpsiGXPjx+l30S2nnzbjiupGt3VjP2otbRrPgkfLMBHTa92sL71mrh7x5wOn/aXEPvRhXAPv9NPJ2HrLmBx7dyxm9e6XyF9UDHU/ElGhPF8KmZUreBfKq7BzBooEEwRLDtqM1mroIORAiKd0hKEISyfyiH1263ecDpj9/oA9Z0A=="
+  "sha256": "7da9a3aaaf0a0a70ca0db101af52f6f02f29ee9e1e16991a403da81ec052694b",
+  "size": 297350379,
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R148）：新增声谈自绘存储管理（会话附件/更新缓存/临时缓存，受保护数据不清理）；目标图标 + toast 指令菜单；其余同 R147。占位主机 updates.example.invalid 仅用于验证发布签名与备用源格式，不是可用更新源。",
+  "signature": "qO7wc8J448T87qMuiWapqxgQAzO9ThCUpc70qw7ommo5AmMtCxvTkMZT/eA4kwhlN0etVLBqdo5yur3E2ApNgaF94oHlXnUKYCEoNEb/eOnI04mVm6gu5LcljY7RX+YaiKDCN+nZ9LlypZJivsKeAuW5aoEUWeJ1czaYjUyurhdie/3aMRBCzfNJkvzqiw7hOi/E9ZVeYYuN2fulqBFhlv7E+h01wavk5jDv2WE7L/eN+RbjwGPPjFAJ9B2PmdP7km07BEoku07hywq7QSMGGvm0rIIOnMGK4D5ueQYneKY5DC0n4vUHtotm0yo528qMcS5bzVOE/8RnBFe3D+/Vcw=="
 }

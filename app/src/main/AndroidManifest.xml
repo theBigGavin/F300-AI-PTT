@@ -43,6 +43,12 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
         <activity
+            android:name=".TeStorageActivity"
+            android:exported="false"
+            android:label="存储管理"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
+        <activity
             android:name=".TeKeyGuideActivity"
             android:exported="false"
             android:label="按键说明"

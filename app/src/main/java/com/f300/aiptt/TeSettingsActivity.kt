@@ -448,6 +448,10 @@ class TeSettingsActivity : Activity() {
         val update = deviceRow("download", "软件更新", "v${BuildConfig.VERSION_NAME} / BUILD ${BuildConfig.VERSION_CODE}", "检查更新") { onUpdateButton() }
         updateSub = update.second; updateButton = update.third
         rows.addView(update.first)
+        val storage = deviceRow("chip", "存储管理", "清理会话附件、更新缓存与临时缓存", "打开") {
+            startActivity(Intent(this@TeSettingsActivity, TeStorageActivity::class.java))
+        }
+        rows.addView(storage.first)
         addView(rows)
     auditSub = ui.txt("审计完整性：检查中…", 11f, palette.muted).apply {
         setLineSpacing(ui.dp(2).toFloat(), 1f); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(3)); maxLines = 6
