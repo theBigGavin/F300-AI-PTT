@@ -583,3 +583,8 @@
 
 - 新增 `GET /shengtan/storage`（Bearer）：只读统计 `~/.dsh/attachments/v1/{objects,tmp}`；bridge-unit **25/25**；热重载后实测 objects 97 文件 / 14,365,963 B、tmp 0，桥/隧道/DSH 稳定。
 - App/kiosk 未改（仍 R149 `3df9cebf…`）；F300 存储页接入待下轮；主机附件不删除。证据 `round152-host-storage-api*`。
+
+## R153 存储管理接入主机附件只读卡（2026-12-26 01:28，goal round 148）
+
+- F300 存储管理显示「DSH 主机附件（只读）：13.70 MB · 97 个对象；临时文件 0 个 · 0 B；由主机 DSH 管理，不在此删除」。kiosk `db8b6a58…`（297,350,379 B，installed 01:28:22）；gate 43/43。
+- 待补：R153 干净克隆/debug 归一、R153 清单换签、全量 JVM/bridge 重跑；R149 队列/插话真实 PTT 与其余 DSH 功能仍待完成。证据 `round153-storage-host-card*`。

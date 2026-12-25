@@ -177,6 +177,32 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
     }
 
+    /** R153: read-only host DSH attachment stats (GET /shengtan/storage); null when unavailable. */
+    internal fun fetchHostStorage(config: AppConfig): JSONObject? {
+        if (config.testMode) return null
+        return try {
+            val request = Request.Builder()
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/storage")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val host = JSONObject(response.body?.string().orEmpty()).optJSONObject("host") ?: return null
+                val attachments = host.optJSONObject("attachments") ?: return null
+                val objects = attachments.optJSONObject("objects")
+                val tmp = attachments.optJSONObject("tmp")
+                JSONObject()
+                    .put("files", objects?.optInt("files", 0) ?: 0)
+                    .put("bytes", objects?.optLong("bytes", 0L) ?: 0L)
+                    .put("tmpFiles", tmp?.optInt("files", 0) ?: 0)
+                    .put("tmpBytes", tmp?.optLong("bytes", 0L) ?: 0L)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun bridgeRoot(baseUrl: String): String {
         var root = baseUrl.trimEnd('/')
         if (root.endsWith("/chat/completions")) root = root.removeSuffix("/chat/completions")

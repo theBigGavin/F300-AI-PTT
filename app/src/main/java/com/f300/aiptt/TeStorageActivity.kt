@@ -24,6 +24,9 @@ class TeStorageActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var content: LinearLayout
     private var busy = false
+    private val client = OpenAiClient()
+    private var hostText = "正在读取主机 DSH 附件占用…"
+    private var hostLoading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +49,7 @@ class TeStorageActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         render()
+        refreshHostStorage()
     }
 
     override fun onResume() {
@@ -87,6 +91,12 @@ class TeStorageActivity : Activity() {
         for (category in snapshot.categories) {
             content.addView(categoryCard(category), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         }
+        content.addView(ui.txt("DSH 主机附件（只读）", 15f, palette.onCard, true).apply { setPadding(ui.dp(2), ui.dp(18), 0, ui.dp(6)) })
+        content.addView(ui.txt(hostText, 12f, palette.onCardSoft).apply {
+            setLineSpacing(ui.dp(2).toFloat(), 1.12f)
+            background = ui.rounded(palette.card, 14, palette.cardStroke)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(ui.txt("关于 DSH 附件", 13f, palette.onPage, true).apply { setPadding(ui.dp(2), ui.dp(18), 0, ui.dp(6)) })
         content.addView(ui.txt(
             "DSH 发来的图片/文件保存在主机的 DSH 附件库，由主机 DSH 管理；声谈下载到 F300 的副本会放在「会话附件」，可在这里一键清理。当前版本声谈仍以文字记录为主，附件卡片/下载/存储统计联动将在后续版本接入。\n\n对话记录、已绑定 Agent、审计链、私有配置与退出 PIN 策略不会被存储管理删除；如需清除本地对话记录，请使用主界面的「新建对话」。",
@@ -150,6 +160,39 @@ class TeStorageActivity : Activity() {
             destructive = true,
             onPositive = { performClean(c) },
         )
+    }
+
+    /** R153: shows the host DSH attachment library usage (read-only; never deleted from F300). */
+    private fun refreshHostStorage() {
+        if (hostLoading) return
+        val agent = TeAgentRuntime.shared(applicationContext).current()
+        val config = AppConfig.load(this)
+        if (agent == null) {
+            hostText = "尚未绑定 DSH Agent，无法读取主机附件库。绑定后返回本页会自动刷新。"
+            return
+        }
+        hostLoading = true
+        val cfg = config.copy(
+            baseUrl = agent.apiBaseUrl, apiKey = agent.apiToken,
+            model = agent.defaultModel.ifBlank { "dsh-a2ui" }, testMode = false, loadError = null,
+        )
+        Thread {
+            val stats = client.fetchHostStorage(cfg)
+            handler.post {
+                hostLoading = false
+                if (isDestroyed) return@post
+                hostText = if (stats == null) {
+                    "暂时无法读取主机附件占用（桥接或网络不可用）；主机附件库仍由主机 DSH 管理。"
+                } else {
+                    val files = stats.optInt("files", 0)
+                    val bytes = stats.optLong("bytes", 0L)
+                    val tmpFiles = stats.optInt("tmpFiles", 0)
+                    val tmpBytes = stats.optLong("tmpBytes", 0L)
+                    "主机 DSH 附件库：${formatStorageBytes(bytes)} · $files 个对象\n临时文件：$tmpFiles 个 · ${formatStorageBytes(tmpBytes)}\n由主机 DSH 管理；声谈只读统计，不在此删除，避免破坏其他会话。"
+                }
+                render()
+            }
+        }.start()
     }
 
     private fun performClean(c: StorageCategory) {
