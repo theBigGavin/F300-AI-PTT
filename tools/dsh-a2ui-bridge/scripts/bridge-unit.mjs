@@ -2497,6 +2497,16 @@ await test('session transcript API returns attached user/assistant text with aut
     assert.ok(!serialized.includes('以下是与当前用户的先前对话记录'));
     assert.ok(!serialized.includes('之前的问题'));
 
+    // R167: role scope filters sanitized chronological messages before pagination.
+    const onlyAssistant = await (await fetch(`${bridge.url}/shengtan/sessions/${firstId}/messages?role=assistant`, { headers: auth })).json();
+    assert.deepEqual(onlyAssistant.messages.map((message) => message.text), ['旧回答', '第二答']);
+    assert.deepEqual([onlyAssistant.total, onlyAssistant.returned, onlyAssistant.start, onlyAssistant.end, onlyAssistant.filter], [2, 2, 0, 2, 'assistant']);
+    assert.ok(onlyAssistant.messages.every((message) => message.role === 'assistant'));
+    const onlyUser = await (await fetch(`${bridge.url}/shengtan/sessions/${firstId}/messages?role=user`, { headers: auth })).json();
+    assert.deepEqual(onlyUser.messages.map((message) => message.text), ['旧问题', '第二问']);
+    assert.deepEqual([onlyUser.total, onlyUser.returned, onlyUser.filter], [2, 2, 'user']);
+    assert.ok(!JSON.stringify(onlyUser).includes('旧回答'));
+
     const second = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages`, { headers: auth })).json();
     assert.equal(second.truncated, true);
     assert.equal(second.messages.length, 40);
@@ -2528,6 +2538,13 @@ await test('session transcript API returns attached user/assistant text with aut
     assert.deepEqual([clamped.start, clamped.end, clamped.returned, clamped.hasOlder, clamped.hasNewer], [5, 45, 40, true, false], 'limit max40 and before clamped to total');
     const emptyOldest = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=0&limit=5`, { headers: auth })).json();
     assert.deepEqual([emptyOldest.start, emptyOldest.end, emptyOldest.returned, emptyOldest.hasOlder, emptyOldest.hasNewer], [0, 0, 0, false, true]);
+    const filteredAllUsers = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?role=user&before=45&limit=20`, { headers: auth })).json();
+    assert.deepEqual([filteredAllUsers.total, filteredAllUsers.start, filteredAllUsers.end, filteredAllUsers.filter, filteredAllUsers.messages[0].text], [45, 25, 45, 'user', '消息25']);
+    const filteredNone = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?role=assistant`, { headers: auth })).json();
+    assert.deepEqual([filteredNone.total, filteredNone.returned, filteredNone.start, filteredNone.end, filteredNone.hasOlder, filteredNone.hasNewer, filteredNone.messages.length], [0, 0, 0, 0, false, false, 0]);
+    const invalidRole = await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?role=tool`, { headers: auth });
+    assert.equal(invalidRole.status, 400);
+    assert.equal((await invalidRole.json()).error.code, 'invalid_role');
     assert.equal(second.messages[0].text, '消息5', 'default call remains newest40 after pagination requests');
 
     const unknown = await fetch(`${bridge.url}/shengtan/sessions/${unknownId}/messages`, { headers: auth });
@@ -2537,7 +2554,7 @@ await test('session transcript API returns attached user/assistant text with aut
     await bridge.stop();
     await rm(dir, { recursive: true, force: true });
   }
-  return { transcriptTextOnly: true, auth: true, truncated40: true, paginationNoOverlap45: true, unknown404: true };
+  return { transcriptTextOnly: true, auth: true, truncated40: true, paginationNoOverlap45: true, roleFilterScopedBeforePaging: true, invalidRole400: true, unknown404: true };
 });
 
 // ---------------------------------------------------------------------------

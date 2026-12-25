@@ -254,3 +254,10 @@
 - **真机**：主机实时会话打开t189，底部初始「最近40条；更早408」按钮还有408；点按即时「正在加载更早消息…」禁用、尾部正文节点3454字保持；约7秒后「已加载最近80条；更早368未加载」按钮还有368可点，同位置尾部正文长度仍3454，证明分页与锚定。只声称一页真机证据；私密正文不进入报告。
 - **产物/边界**：最终kiosk `289ba37a…`（297,432,339B，installed06:18:11，base SHA一致）；release `a1a285b4…`、standalone `46fcc0b8…`（297,432,323B）；debug `c5743133…`（447,942,741B，克隆归一）。示例canonical `bbfeea64…`、演示 `b50b4476…`，源200/APK SHA一致，F300检查38最新，私钥已删除。只读分页仍无编辑/删除/撤回/搜索/导出/Markdown/转录内附件；全部加载完成态未在真机走到，仅模型与桥接夹具覆盖。R166克隆/归一已完成（见下）；R149真PTT/真实压缩待现场确认。
 - **R166 干净克隆与归一**：HEAD `540d725`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 23s`、bridge **39/39**、gate **43/43**、compared=6、elapsed=289s；五项首次一致，仅 debug 主树增量 `24d13c44…`（448,561,621 B）≠ 克隆 `c5743133…`（447,942,741 B），`:app:packageDebug --rerun-tasks`（53s）+ `build_release.ps1` 归一为 `c57431336085300e2a9d1305575efeb2fcdd839b86e28c9b46506776084832f0`（447,942,741 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round166-transcript-pages/r166-*`。
+
+## R167 主机会话记录按角色筛选（2026-12-26，goal round 10）
+
+- **桥接**：现有Bearer GET转录增可选role=user|assistant，在净化全集上过滤后再分页，响应filter；非法role400。真实主机全部448/只看我276/只看DSH172，返回role一致；单测39/39覆盖角色隔离、空结果、筛选+分页、非法角色。
+- **F300**：HostTranscript.filter/filterLabel/OpenAiClient role参数，HostTranscriptTest扩展（全量JVM fresh72 suites/346 tests）。TeTranscriptActivity固定筛选栏三枚46dp声谈按钮「全部消息/只看我/只看 DSH」，加载时三按钮与刷新互斥禁用；切换重置到该范围最新页，旧页加载沿用同范围、锚定底部。私密正文不入报告。
+- **真机**：最终kiosk`adb8db64…` installed06:42:41/base SHA一致。全部初始40/408尾正文3454；点只看DSH即时加载中全禁→7s后40/132 tail3454（assistant total172）；只看我→40/236 tail892（user total276）；只看我再加载更早→80/196 tail892锚定；回全部→40/408 tail3454。返回主界面t192/LOCKED/100%，health200，DSH稳定；更新检查38最新。
+- **产物/边界**：Gradle1m56s，bridge39/39，gate43/43。kiosk`adb8db64…`（297,432,339B）；release`b341e684…`、standalone`b62ff4ea…`（297,432,323B）；debug主树增量`d33b28a3…`（448,563,920B，待归一）。示例canonical`89a99376…`、演示`b13348a2…`；源200/APK SHA一致、临时私钥已删。只读角色筛选，无自由文本搜索/导出/Markdown/附件，仍无编辑删除撤回/审批；R167克隆/归一待收尾；R149真PTT与真实压缩待现场确认。

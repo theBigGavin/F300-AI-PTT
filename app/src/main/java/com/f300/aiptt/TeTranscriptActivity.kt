@@ -29,6 +29,8 @@ class TeTranscriptActivity : Activity() {
     private var loading = false
     private var loadingOlder = false
     private var scrollToNewestOnRender = false
+    private var roleFilter = ""
+    private val filterButtons = mutableMapOf<String, TextView>()
     private var ticket = 0
     private var transcript: HostTranscript? = null
     private var errorText = ""
@@ -42,6 +44,7 @@ class TeTranscriptActivity : Activity() {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(palette.pageTop, palette.pageBottom))
         }
         root.addView(topBar())
+        root.addView(filterBar())
         scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -88,9 +91,48 @@ class TeTranscriptActivity : Activity() {
         addView(refreshButton)
     }
 
+    /** R167: always-visible tap-only role scope; no text input, applies to the full sanitized set. */
+    private fun filterBar(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(8))
+        listOf("" to "全部消息", "user" to "只看我", "assistant" to "只看 DSH").forEachIndexed { index, (key, label) ->
+            val button = ui.txt(label, 13.5f, palette.onCard, true).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = ui.dp(46)
+                setPadding(0, 0, 0, 0)
+                contentDescription = "筛选会话记录：${HostTranscriptFormat.filterLabel(key)}"
+                setOnClickListener {
+                    if (!loading && !loadingOlder && roleFilter != key) {
+                        roleFilter = key
+                        load()
+                    }
+                }
+            }
+            filterButtons[key] = button
+            addView(button, LinearLayout.LayoutParams(0, ui.dp(46), 1f).apply {
+                if (index > 0) marginStart = ui.dp(6)
+            })
+        }
+    }
+
+    private fun syncFilterBar(busy: Boolean) {
+        for ((key, button) in filterButtons) {
+            val selected = roleFilter == key
+            button.background = if (selected) ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+            else ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            button.setTextColor(if (selected) palette.inkOnSignal else palette.onCard)
+            button.alpha = if (busy) 0.55f else 1f
+            button.isEnabled = !busy
+            button.isClickable = !busy
+            button.isFocusable = !busy
+        }
+    }
+
     private fun render() {
         content.removeAllViews()
         val busyAny = loading || loadingOlder
+        syncFilterBar(busyAny)
         refreshButton.alpha = if (busyAny) 0.45f else 1f
         refreshButton.isEnabled = !busyAny
         val scrollToNewest = scrollToNewestOnRender
@@ -133,7 +175,11 @@ class TeTranscriptActivity : Activity() {
                 setPadding(0, ui.dp(5), 0, 0)
                 setLineSpacing(ui.dp(2).toFloat(), 1.12f)
             })
-            addView(ui.txt(HostTranscriptFormat.summary(state), 12f, palette.onCardSoft, true).apply { setPadding(0, ui.dp(5), 0, 0) })
+            val filterPrefix = if (roleFilter.isBlank()) "" else "${HostTranscriptFormat.filterLabel(roleFilter)} · "
+            addView(ui.txt(filterPrefix + HostTranscriptFormat.summary(state), 12f, palette.onCardSoft, true).apply {
+                setPadding(0, ui.dp(5), 0, 0)
+                setLineSpacing(ui.dp(2).toFloat(), 1.12f)
+            })
             addView(ui.txt("仅本机只读展示文字消息 · 不含思考/工具内容 · 不支持编辑或删除", 11.5f, palette.muted, true).apply {
                 setPadding(0, ui.dp(5), 0, 0)
                 setLineSpacing(ui.dp(2).toFloat(), 1.1f)
@@ -141,7 +187,7 @@ class TeTranscriptActivity : Activity() {
         }
         content.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         if (state.messages.isEmpty()) {
-            content.addView(ui.txt("当前会话说还没有可显示的用户或助手文字消息。", 13f, palette.onPageSoft).apply {
+            content.addView(ui.txt(if (roleFilter.isBlank()) "当前会话还没有可显示的用户或助手文字消息。" else "当前筛选「${HostTranscriptFormat.filterLabel(roleFilter)}」下没有可显示的已净化文字消息。", 13f, palette.onPageSoft).apply {
                 setPadding(ui.dp(2), ui.dp(18), ui.dp(2), 0)
             })
             return
@@ -228,7 +274,7 @@ class TeTranscriptActivity : Activity() {
         errorText = ""
         render()
         Thread {
-            val result = client.fetchHostTranscript(cfg, sessionId)
+            val result = client.fetchHostTranscript(cfg, sessionId, role = roleFilter)
             handler.post {
                 if (isDestroyed || myTicket != ticket) return@post
                 loading = false
@@ -264,7 +310,7 @@ class TeTranscriptActivity : Activity() {
         loadingOlder = true
         render()
         Thread {
-            val result = client.fetchHostTranscript(cfg, sessionId, before = current.start, limit = 40)
+            val result = client.fetchHostTranscript(cfg, sessionId, before = current.start, limit = 40, role = roleFilter)
             handler.post {
                 if (isDestroyed || myTicket != ticket) return@post
                 loadingOlder = false
@@ -283,6 +329,7 @@ class TeTranscriptActivity : Activity() {
                         end = newest.end.coerceAtLeast(result.end),
                         hasOlder = result.start > 0,
                         hasNewer = newest.hasNewer,
+                        filter = result.filter,
                     )
                     render()
                     scroll.post {

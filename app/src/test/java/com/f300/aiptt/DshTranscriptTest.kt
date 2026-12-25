@@ -51,6 +51,9 @@ class HostTranscriptTest {
         assertEquals("你 · 主机消息", HostTranscriptFormat.roleLabel("user"))
         assertEquals("DSH · 回复", HostTranscriptFormat.roleLabel("assistant"))
         assertEquals("会话消息", HostTranscriptFormat.roleLabel("other"))
+        assertEquals("只看你 · 用户消息", HostTranscriptFormat.filterLabel("user"))
+        assertEquals("只看 DSH 回复", HostTranscriptFormat.filterLabel("assistant"))
+        assertEquals("全部消息", HostTranscriptFormat.filterLabel(""))
         val pattern = Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}$")
         val fromMs = HostTranscriptFormat.timestamp(1_798_220_555_041L)
         val fromSeconds = HostTranscriptFormat.timestamp(1_798_220_555L)
@@ -67,7 +70,7 @@ class HostTranscriptTest {
 
     @Test
     fun parsesOlderPageBoundsAndFormatsProgressiveFooter() {
-        val page = HostTranscriptJson.parse("""{"status":"ok","sessionId":"s","title":"长会话","messages":[{"role":"user","text":"更早一","time":10},{"role":"assistant","text":"更早二","time":20}],"truncated":true,"total":448,"returned":2,"start":368,"end":370,"hasOlder":true,"hasNewer":true}""")
+        val page = HostTranscriptJson.parse("""{"status":"ok","sessionId":"s","title":"长会话","messages":[{"role":"user","text":"更早一","time":10},{"role":"assistant","text":"更早二","time":20}],"truncated":true,"total":448,"returned":2,"start":368,"end":370,"hasOlder":true,"hasNewer":true,"filter":"assistant"}""")
         assertTrue(page.ok)
         assertEquals(368, page.start)
         assertEquals(370, page.end)
@@ -75,6 +78,7 @@ class HostTranscriptTest {
         assertEquals(2, page.returned)
         assertTrue(page.hasOlder)
         assertTrue(page.hasNewer)
+        assertEquals("assistant", page.filter)
         assertEquals("只读 · 已加载最近 2 条，共 448 条 · 更早的 368 条未加载", HostTranscriptFormat.summary(page))
         assertEquals("已加载最近 2 条消息；更早的 368 条未加载。", HostTranscriptFormat.footer(page))
 
@@ -108,6 +112,7 @@ class HostTranscriptTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","sessionId":"session-x","title":"标题","messages":[{"role":"user","text":"问","time":10},{"role":"assistant","text":"答","time":20}],"truncated":true,"total":45,"returned":2}"""))
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"status":"error","error":{"code":"session_not_found","message":"会话不存在或不属于任何 DSH 工作区。"}}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","sessionId":"session-x","title":"标题","messages":[{"role":"assistant","text":"更早回答","time":5}],"truncated":true,"total":45,"returned":1,"start":5,"end":6,"hasOlder":true,"hasNewer":true}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","sessionId":"session-x","title":"标题","messages":[{"role":"assistant","text":"只筛选助手","time":30}],"truncated":true,"total":172,"returned":1,"start":132,"end":133,"hasOlder":true,"hasNewer":true,"filter":"assistant"}"""))
         server.start()
         try {
             val config = AppConfig(baseUrl = server.url("/v1").toString().trimEnd('/'), apiKey = "transcript-secret", model = "dsh-a2ui")
@@ -134,6 +139,14 @@ class HostTranscriptTest {
             assertEquals("GET", pageRequest.method)
             assertEquals("/shengtan/sessions/session-x/messages?before=408&limit=40", pageRequest.path)
             assertEquals("Bearer transcript-secret", pageRequest.getHeader("Authorization"))
+            val onlyAssistant = client.fetchHostTranscript(config, "session-x", role = "assistant")
+            assertTrue(onlyAssistant.ok)
+            assertEquals("assistant", onlyAssistant.filter)
+            assertEquals("只筛选助手", onlyAssistant.messages.single().text)
+            assertEquals(172, onlyAssistant.total)
+            val roleRequest = server.takeRequest()
+            assertEquals("/shengtan/sessions/session-x/messages?role=assistant", roleRequest.path)
+            assertEquals("Bearer transcript-secret", roleRequest.getHeader("Authorization"))
             assertFalse(client.fetchHostTranscript(config, "").ok)
         } finally {
             server.shutdown()

@@ -510,6 +510,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         sessionId: String,
         before: Int? = null,
         limit: Int? = null,
+        role: String = "",
     ): HostTranscript {
         if (config.testMode) {
             return HostTranscript(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取主机会话记录。")
@@ -522,6 +523,7 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
             val query = buildList {
                 if (before != null) add("before=${before.coerceAtLeast(0)}")
                 if (limit != null) add("limit=${limit.coerceIn(1, 40)}")
+                if (role == "user" || role == "assistant") add("role=$role")
             }.joinToString("&")
             val suffix = if (query.isEmpty()) "" else "?$query"
             val request = Request.Builder()

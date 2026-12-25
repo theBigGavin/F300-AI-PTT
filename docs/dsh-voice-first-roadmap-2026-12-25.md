@@ -86,6 +86,15 @@
 - **产物**：最终Gradle2m41s、bridge39/39、gate43/43；kiosk `289ba37a…`297,432,339B；release `a1a285b4…`、standalone `46fcc0b8…`297,432,323B；debug `24d13c44…`448,561,621B待归一。示例canonical`bbfeea64…`、演示`b50b4476…`，源HTTP200/APK SHA一致，临时私钥删除，F300最新38。
 - **边界**：只读最近消息可按需分页，仍无搜索/筛选/跳顶/导出/复制/Markdown/转录附件；无编辑删除撤回重试、无审批拦截。全部448条需多次点按/等待，未做后台预取或落盘缓存。
 
+## R167 已落地：主机会话记录按角色只读筛选（2026-12-26，goal round 10）
+
+- **定位**：只读历史的点按范围筛选，和 R166 加载更早组合；没有关键词搜索、编辑、删除或审批。
+- **桥接**：现有Bearer GET转录增可选`role=user|assistant`（省略=全部，其他→400 invalid_role），在净化后的user/assistant文字全集上先过滤角色，再算total/start/end/older并分页，响应`filter`。unit39/39：第一夹具assistant只返旧回答/第二答total2、user只返两个用户问题；45条全user夹具role=user&before=45&limit=20仍total45窗口25..45，assistant total0空结果hasOlder/newer false，非法role400。真实主机更新后只读元数据：all total448/start408..448；user total276/start236..276仅role user；assistant total172/start132..172仅role assistant，276+172=448。热重载`# reload-r47`。
+- **F300**：HostTranscript增filter白名单解析、filterLabel中文范围；OpenAiClient role可选参数；HostTranscriptTest5项补标签/响应/fourth MockWebServer `?role=assistant`；全量JVM fresh **72 suites/346 tests**。TeTranscriptActivity在滚区外顶栏下固定三枚46dp声谈按钮「全部消息 / 只看我 / 只看 DSH」，选中橙底、未选描边；加载/加载旧页时三按钮和刷新全部禁用；切换不同范围重新请求最新页，摘要前缀/空态/页脚/旧页都按范围；加载更早沿用role并保留filter与底部锚定。无输入法/自由文本/系统控件/TTS，正文仅内存。
+- **真机**：最终kiosk`adb8db64…` installed06:42:41/base SHA一致，TeTranscriptActivity t192。初始全部footer最近40/更早408、按钮408、尾部正文长度3454。点只看DSH：即时三filter与刷新disabled+读取中文案；约7秒后footer最近40/更早132、按钮132、尾部正文3454→匹配assistant total172。点只看我：约7秒后footer最近40/更早236、按钮236、正文变892→匹配user total276。保持只看我再点加载更早：7秒后最近80/更早196、按钮196、同位置正文仍892→筛选与分页组合/锚定成立。回全部消息：7秒后最近40/更早408、尾部3454。BACK→设置→MainActivity t192，LOCKED/100%，health200，附件库97对象不变，DSH稳定，更新最新38。
+- **验证/产物**：Gradle `BUILD SUCCESSFUL in 1m 56s`、bridge39/39、gate43/43。kiosk `adb8db64fb2dc32cce8982f0c3f07c9c3e32226c3cf64ad6be0cd9b9f0ae8482`（297,432,339B）；release `b341e684…`、standalone `b62ff4ea…`（297,432,323B）；debug主树增量 `d33b28a3…`（448,563,920B待归一）。示例canonical`89a99376…`、演示`b13348a2…`，源HTTP200/APK SHA一致，临时私钥已删除。
+- **隐私/边界**：证据索引只记按钮/页脚/长度，不含转录或标题正文；原始XML临时计数后删除，私密截图ignored。只读角色筛选不能搜索关键词/日期；仍无导出/复制/Markdown/转录附件/消息编辑删除撤回重试/审批应答。全部加载及assistant旧页未在真机走到，由桥接/模型测试覆盖。
+
 ## 下一批：DSH 完整体验设计（语音优先）
 
 ### 1. 消息排队 / 编辑 / 删除 / 立即插话
@@ -141,3 +150,4 @@
 - R164 已补附件预览的缩放/拖动/旋转/还原，但双指与双击仅代码/纯状态单测覆盖，未在真机独立注入；仍无外部分享、相册保存、GIF动画、EXIF方向、裁剪或通用文件预览。审批卡、历史消息编辑/删除、聊天附件卡与长期 live 会话句柄仍待做。
 - R165 仅提供主机会话记录只读查看最近40条纯文本，不是完整历史/编辑能力：旧408条未加载，无搜索/导出/附件卡/Markdown，编辑、删除、撤回、重试、分支仍未实现。审批 answerer 未拦截（桌面拥有实时会话）；自动测试未发现首版 Activity 未声明缺陷，已由真机发现并修复最终产物。
 - R166 已让 R165 的只读窗口按需向前分页（真机实测40→80条，更早408→368），但仍是只读纯文本，不是消息编辑/删除；无搜索/导出/Markdown/附件，全部加载完成态未在真机走完。未实现审批应答或长期live句柄。
+- R167 已补角色范围点按筛选（全部/用户/DSH回复），真机验证过滤计数40→80与底部锚定；仍只是只读纯文本，没有关键词/日期搜索、导出、Markdown或附件，无消息编辑/删除/撤回/重试，无审批应答。长期live句柄、正式发布Go/No-Go等仍待。

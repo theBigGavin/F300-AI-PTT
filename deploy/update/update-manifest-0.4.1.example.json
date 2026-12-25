@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "289ba37a52ed214c27b836b14e9025f0990865063fbe14453e772e5c906c74a1",
+  "sha256": "adb8db64fb2dc32cce8982f0c3f07c9c3e32226c3cf64ad6be0cd9b9f0ae8482",
   "size": 297432339,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R166）：主机会话记录只读查看支持分页加载更早消息，初始仍最近40条；底部（自动到最新处即可触达）和列表顶部均有48dp「加载更早消息（还有N条）」，按before游标向前每次取至多40条、无重叠拼接并更新「已加载最近N条；更早M条未加载」；全部加载后显示全部。仍仅净化用户/助手纯文本，不含系统/思考/工具，不写盘，不支持编辑删除导出。其余同 R165。占位主机仅签名格式验证。",
-  "signature": "uLFKxsTgr/al9ZEfCr6GvmPxacSRZv8E84VxEdlziTxs1gVnOScOoAcHpTeXpDslJhv3CUZLa6sSaE0WIqmFzACJ+QY5WUfbdPYItLADLPHQqXPIRIYj6XIZ06urM6sdD8WBr0MR7h63XC8dmZNQs6AyhELs/5b2cF2ZsymGvIWJPpDJWhhfHqj7ZwyZo4gMkAAWwPtrIHoZnhafknyI+8otKxUcXU+Ta/phCs3iIlpaiUjIIdlN+B4aiEAt9puUw7qQ0NcAykvZR46FVH//19yV8kGYi5MvqLt6JNOBIJsnk8A16WY7mfr+fFJixnW304EHib7FB5EIhky0BhzxHg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R167）：主机会话记录只读查看新增固定可点的角色筛选「全部消息 / 只看我 / 只看 DSH」，无需输入法；桥接先按角色筛选净化文字再分页，加载时筛选与刷新互斥，统计/加载更早/已加载数随筛选更新；切换筛选回到该范围最新页，旧页加载保持阅读位置。仍只读纯文本无编辑删除导出；其余同 R166。占位主机仅签名格式验证。",
+  "signature": "T3Hzv8s1XKqevKbB20uQzawNVz765DxvI6UXm1ZfW/c1rCaVR7Kn0oHwoRO6UfSwLmDsEJYf94f5OvDIjVrMFwC6aVoB4tnS9xAFMRI/yU5Z5Dj5cYcZmQM6rxh4DosYEOwlndetfzs9+RaWzgptmgYWuZ2l7avoO195MBqHdeqZTyvxmz2Y+jkO/WR0qvtPOxvaRLRSdBiqYaL6YRIi3kke6oIXss1o+9eX4xCCOwE9mIiktofq8SHvNo8BLunYrSyn/spN03w6ijWnkaIYTLgx01lHYrOYjiFt0TQBG8kIwJfHv5Zqf+4Yy1ksVJegnxIRIH0vXYcmKOTm1adHHg=="
 }

@@ -21,6 +21,7 @@ internal data class HostTranscript(
     val end: Int = 0,
     val hasOlder: Boolean = false,
     val hasNewer: Boolean = false,
+    val filter: String = "all",
     val errorCode: String = "",
     val errorMessage: String = "",
 )
@@ -65,6 +66,7 @@ internal object HostTranscriptJson {
                 end = end,
                 hasOlder = root.optBoolean("hasOlder", start > 0),
                 hasNewer = root.optBoolean("hasNewer", end < total),
+                filter = clean(root.optString("filter")).takeIf { it == "user" || it == "assistant" } ?: "all",
             )
         }
     } catch (_: Throwable) {
@@ -95,6 +97,12 @@ internal object HostTranscriptFormat {
         "user" -> "你 · 主机消息"
         "assistant" -> "DSH · 回复"
         else -> "会话消息"
+    }
+
+    fun filterLabel(filter: String): String = when (filter) {
+        "user" -> "只看你 · 用户消息"
+        "assistant" -> "只看 DSH 回复"
+        else -> "全部消息"
     }
 
     /** DSH events use epoch millis; small fixture values may be seconds. Unknown/out-of-range omits time. */

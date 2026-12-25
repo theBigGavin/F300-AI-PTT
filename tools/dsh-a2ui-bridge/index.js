@@ -2588,6 +2588,12 @@ export async function apply(ctx, rawConfig) {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions/{id}/messages.', 'invalid_request_error')), { Allow: 'GET' });
       return;
     }
+    // R167: optional role scope is applied to the already-sanitized text messages before paging.
+    const roleFilter = (requestUrl?.searchParams?.get('role') || '').trim();
+    if (roleFilter !== '' && roleFilter !== 'user' && roleFilter !== 'assistant') {
+      sendJson(res, 400, { status: 'error', error: { code: 'invalid_role', message: 'role 只能是 user、assistant 或省略。' } });
+      return;
+    }
     const registry = workspaceRegistryService();
     if (!registry || typeof registry.list !== 'function') {
       throw new BridgeError(503, 'workspace_unavailable', 'DSH 工作区服务不可用。', 'server_error');
@@ -2632,12 +2638,13 @@ export async function apply(ctx, rawConfig) {
     const requestedLimit = Number.parseInt(requestUrl?.searchParams?.get('limit') || '', 10);
     const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(MAX_MESSAGES, requestedLimit)) : MAX_MESSAGES;
     const requestedBefore = Number.parseInt(requestUrl?.searchParams?.get('before') || '', 10);
-    const total = all.length;
+    const scoped = roleFilter === '' ? all : all.filter((message) => message.role === roleFilter);
+    const total = scoped.length;
     // R166: `before` is an exclusive index into the sanitized chronological list. Without it
     // the endpoint keeps its original newest-N behaviour; pages always stay within total.
     const end = Number.isFinite(requestedBefore) ? Math.max(0, Math.min(total, requestedBefore)) : total;
     const start = Math.max(0, end - limit);
-    const messages = all.slice(start, end);
+    const messages = scoped.slice(start, end);
     const truncated = total > messages.length;
     sendJson(res, 200, {
       status: 'ok',
@@ -2651,6 +2658,7 @@ export async function apply(ctx, rawConfig) {
       end,
       hasOlder: start > 0,
       hasNewer: end < total,
+      filter: roleFilter === '' ? 'all' : roleFilter,
     }, { 'Cache-Control': 'no-store' });
   }
 
