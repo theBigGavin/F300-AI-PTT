@@ -66,6 +66,34 @@ class HostTranscriptTest {
     }
 
     @Test
+    fun parsesOlderPageBoundsAndFormatsProgressiveFooter() {
+        val page = HostTranscriptJson.parse("""{"status":"ok","sessionId":"s","title":"长会话","messages":[{"role":"user","text":"更早一","time":10},{"role":"assistant","text":"更早二","time":20}],"truncated":true,"total":448,"returned":2,"start":368,"end":370,"hasOlder":true,"hasNewer":true}""")
+        assertTrue(page.ok)
+        assertEquals(368, page.start)
+        assertEquals(370, page.end)
+        assertEquals(448, page.total)
+        assertEquals(2, page.returned)
+        assertTrue(page.hasOlder)
+        assertTrue(page.hasNewer)
+        assertEquals("只读 · 已加载最近 2 条，共 448 条 · 更早的 368 条未加载", HostTranscriptFormat.summary(page))
+        assertEquals("已加载最近 2 条消息；更早的 368 条未加载。", HostTranscriptFormat.footer(page))
+
+        val merged = HostTranscript(
+            ok = true, sessionId = "s", title = "长会话",
+            messages = page.messages + HostTranscriptMessage("assistant", "较新", 30),
+            truncated = true, total = 448, returned = 3, start = 368, end = 448, hasOlder = true, hasNewer = false,
+        )
+        assertEquals(3, merged.messages.size)
+        assertEquals("更早一", merged.messages.first().text)
+        assertEquals("较新", merged.messages.last().text)
+        assertEquals(368, merged.start)
+        assertEquals("只读 · 已加载最近 3 条，共 448 条 · 更早的 368 条未加载", HostTranscriptFormat.summary(merged))
+        val complete = HostTranscript(ok = true, sessionId = "s", messages = List(448) { HostTranscriptMessage("user", "x", 0L) }, total = 448, returned = 448, start = 0, end = 448, hasOlder = false, hasNewer = false)
+        assertEquals("只读 · 共 448 条文字消息 · 已加载全部", HostTranscriptFormat.summary(complete))
+        assertEquals("已加载全部 448 条消息。", HostTranscriptFormat.footer(complete))
+    }
+
+    @Test
     fun parsesErrorsAndClientReadsOnlyTheBoundTranscriptWithBearer() {
         val failed = HostTranscriptJson.parse("""{"status":"error","error":{"code":"session_not_found","message":"会话记录不存在或无法读取。"}}""")
         assertFalse(failed.ok)
@@ -79,6 +107,7 @@ class HostTranscriptTest {
         val server = MockWebServer()
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","sessionId":"session-x","title":"标题","messages":[{"role":"user","text":"问","time":10},{"role":"assistant","text":"答","time":20}],"truncated":true,"total":45,"returned":2}"""))
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"status":"error","error":{"code":"session_not_found","message":"会话不存在或不属于任何 DSH 工作区。"}}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","sessionId":"session-x","title":"标题","messages":[{"role":"assistant","text":"更早回答","time":5}],"truncated":true,"total":45,"returned":1,"start":5,"end":6,"hasOlder":true,"hasNewer":true}"""))
         server.start()
         try {
             val config = AppConfig(baseUrl = server.url("/v1").toString().trimEnd('/'), apiKey = "transcript-secret", model = "dsh-a2ui")
@@ -95,6 +124,16 @@ class HostTranscriptTest {
             val missing = client.fetchHostTranscript(config, "session-x")
             assertFalse(missing.ok)
             assertEquals("session_not_found", missing.errorCode)
+            assertEquals("/shengtan/sessions/session-x/messages", server.takeRequest().path)
+            val older = client.fetchHostTranscript(config, "session-x", before = 408, limit = 40)
+            assertTrue(older.ok)
+            assertEquals(5, older.start)
+            assertEquals(45, older.total)
+            assertEquals("更早回答", older.messages.single().text)
+            val pageRequest = server.takeRequest()
+            assertEquals("GET", pageRequest.method)
+            assertEquals("/shengtan/sessions/session-x/messages?before=408&limit=40", pageRequest.path)
+            assertEquals("Bearer transcript-secret", pageRequest.getHeader("Authorization"))
             assertFalse(client.fetchHostTranscript(config, "").ok)
         } finally {
             server.shutdown()

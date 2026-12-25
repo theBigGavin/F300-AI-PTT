@@ -27,6 +27,8 @@ class TeTranscriptActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val client = OpenAiClient()
     private var loading = false
+    private var loadingOlder = false
+    private var scrollToNewestOnRender = false
     private var ticket = 0
     private var transcript: HostTranscript? = null
     private var errorText = ""
@@ -81,15 +83,18 @@ class TeTranscriptActivity : Activity() {
             isClickable = true
             isFocusable = true
             contentDescription = "刷新主机会话记录"
-            setOnClickListener { if (!loading) load() }
+            setOnClickListener { if (!loading && !loadingOlder) load() }
         }
         addView(refreshButton)
     }
 
     private fun render() {
         content.removeAllViews()
-        refreshButton.alpha = if (loading) 0.45f else 1f
-        refreshButton.isEnabled = !loading
+        val busyAny = loading || loadingOlder
+        refreshButton.alpha = if (busyAny) 0.45f else 1f
+        refreshButton.isEnabled = !busyAny
+        val scrollToNewest = scrollToNewestOnRender
+        scrollToNewestOnRender = false
         if (loading) {
             content.addView(ui.mono("声谈 // DSH HISTORY", 10, palette.orangeInk, true).apply { setPadding(ui.dp(2), ui.dp(14), 0, ui.dp(8)) })
             content.addView(ui.txt("正在读取主机会话记录…", 17f, palette.onPage, true))
@@ -141,15 +146,38 @@ class TeTranscriptActivity : Activity() {
             })
             return
         }
-        state.messages.forEach { message -> content.addView(messageCard(message)) }
-        if (state.truncated || state.total > state.returned) {
-            content.addView(ui.txt("仅显示最近 ${state.returned} 条消息；更早的 ${(state.total - state.returned).coerceAtLeast(0)} 条未加载。", 12f, palette.muted, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(ui.dp(4), ui.dp(14), ui.dp(4), 0)
-                setLineSpacing(ui.dp(2).toFloat(), 1.12f)
-            })
+        if (state.hasOlder || state.start > 0) {
+            content.addView(loadOlderControl(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
         }
-        scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_DOWN) }
+        state.messages.forEach { message -> content.addView(messageCard(message)) }
+        content.addView(ui.txt(HostTranscriptFormat.footer(state), 12f, if (state.hasOlder || state.start > 0) palette.muted else palette.tealInk, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(4), ui.dp(14), ui.dp(4), 0)
+            setLineSpacing(ui.dp(2).toFloat(), 1.12f)
+            contentDescription = HostTranscriptFormat.footer(state)
+        })
+        // Newest-first auto-scroll lands at the bottom; keep the older-page action reachable there too.
+        if (state.hasOlder || state.start > 0) {
+            content.addView(loadOlderControl(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
+        }
+        if (scrollToNewest) scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun loadOlderControl(state: HostTranscript): TextView {
+        val canLoadOlder = !loadingOlder && !loading
+        val olderLabel = if (loadingOlder) "正在加载更早消息…" else "加载更早消息（还有 ${state.start} 条）"
+        return ui.txt(olderLabel, 13.5f, if (canLoadOlder) palette.orangeInk else palette.muted, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(48)
+            setPadding(ui.dp(12), 0, ui.dp(12), 0)
+            background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            contentDescription = if (loadingOlder) "正在加载更早的主机会话消息" else "加载更早消息，还有 ${state.start} 条未加载"
+            setOnClickListener { if (canLoadOlder) loadOlder() }
+            isEnabled = canLoadOlder
+            isClickable = canLoadOlder
+            isFocusable = canLoadOlder
+            alpha = if (canLoadOlder) 1f else 0.52f
+        }
     }
 
     private fun messageCard(message: HostTranscriptMessage): View {
@@ -196,6 +224,7 @@ class TeTranscriptActivity : Activity() {
             return
         }
         loading = true
+        loadingOlder = false
         errorText = ""
         render()
         Thread {
@@ -206,11 +235,68 @@ class TeTranscriptActivity : Activity() {
                 if (result.ok) {
                     transcript = result
                     errorText = ""
+                    scrollToNewestOnRender = true
                 } else {
                     transcript = null
                     errorText = result.errorMessage.ifBlank { "请稍后刷新重试。" }
+                    scrollToNewestOnRender = false
                 }
                 render()
+            }
+        }.start()
+    }
+
+    /** R166: fetch the next older page strictly before the current oldest index and prepend it. */
+    private fun loadOlder() {
+        if (loading || loadingOlder) return
+        val current = transcript ?: return
+        if (!current.ok || !current.hasOlder || current.start <= 0) return
+        val myTicket = ticket
+        val agent = TeAgentRuntime.shared(applicationContext).current()
+        val sessionId = agent?.let { AgentSessionStore(applicationContext).sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (agent == null || cfg == null || sessionId.isBlank()) {
+            TeToast.show(this, "当前会话绑定不可用，无法加载更早消息。", 3200L)
+            return
+        }
+        val oldY = scroll.scrollY
+        val oldHeight = content.height
+        loadingOlder = true
+        render()
+        Thread {
+            val result = client.fetchHostTranscript(cfg, sessionId, before = current.start, limit = 40)
+            handler.post {
+                if (isDestroyed || myTicket != ticket) return@post
+                loadingOlder = false
+                val newest = transcript
+                if (result.ok && result.messages.isNotEmpty() && result.start < current.start && newest != null) {
+                    val merged = result.messages + newest.messages
+                    transcript = HostTranscript(
+                        ok = true,
+                        sessionId = newest.sessionId,
+                        title = newest.title.ifBlank { result.title },
+                        messages = merged,
+                        truncated = result.start > 0,
+                        total = result.total,
+                        returned = merged.size,
+                        start = result.start,
+                        end = newest.end.coerceAtLeast(result.end),
+                        hasOlder = result.start > 0,
+                        hasNewer = newest.hasNewer,
+                    )
+                    render()
+                    scroll.post {
+                        if (!isDestroyed) scroll.scrollTo(0, (oldY + (content.height - oldHeight)).coerceAtLeast(0))
+                    }
+                } else {
+                    render()
+                    scroll.post { if (!isDestroyed) scroll.scrollTo(0, oldY) }
+                    TeToast.show(
+                        this@TeTranscriptActivity,
+                        if (result.ok) "没有更多可加载的更早消息。" else "加载更早消息失败：${result.errorMessage.ifBlank { "请稍后重试。" }}",
+                        3600L,
+                    )
+                }
             }
         }.start()
     }

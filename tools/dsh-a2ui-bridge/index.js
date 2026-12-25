@@ -2583,7 +2583,7 @@ export async function apply(ctx, rawConfig) {
    * user/assistant text messages, each bounded). Raw DSH tool/system/reasoning content and
    * superseded attempts are never returned. Requires the per-device Bearer credential.
    */
-  async function handleSessionMessagesRequest(req, res, sessionId) {
+  async function handleSessionMessagesRequest(req, res, sessionId, requestUrl) {
     if (req.method !== 'GET') {
       sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use GET for /shengtan/sessions/{id}/messages.', 'invalid_request_error')), { Allow: 'GET' });
       return;
@@ -2629,16 +2629,28 @@ export async function apply(ctx, rawConfig) {
       all.push({ role, text: text.slice(0, 4000), time: Number.isFinite(Number(event.time)) ? Number(event.time) : 0 });
     }
     const MAX_MESSAGES = 40;
-    const truncated = all.length > MAX_MESSAGES;
-    const messages = truncated ? all.slice(-MAX_MESSAGES) : all;
+    const requestedLimit = Number.parseInt(requestUrl?.searchParams?.get('limit') || '', 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(MAX_MESSAGES, requestedLimit)) : MAX_MESSAGES;
+    const requestedBefore = Number.parseInt(requestUrl?.searchParams?.get('before') || '', 10);
+    const total = all.length;
+    // R166: `before` is an exclusive index into the sanitized chronological list. Without it
+    // the endpoint keeps its original newest-N behaviour; pages always stay within total.
+    const end = Number.isFinite(requestedBefore) ? Math.max(0, Math.min(total, requestedBefore)) : total;
+    const start = Math.max(0, end - limit);
+    const messages = all.slice(start, end);
+    const truncated = total > messages.length;
     sendJson(res, 200, {
       status: 'ok',
       sessionId,
       title: title || `会话 ${shortSessionId(sessionId)}`,
       messages,
       truncated,
-      total: all.length,
+      total,
       returned: messages.length,
+      start,
+      end,
+      hasOlder: start > 0,
+      hasNewer: end < total,
     }, { 'Cache-Control': 'no-store' });
   }
 
@@ -3432,7 +3444,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
       const sessionMessagesMatch = /^\/shengtan\/sessions\/(session-[0-9a-fA-F-]{8,80})\/messages$/.exec(pathname);
       if (sessionMessagesMatch !== null) {
         requireBearer(req);
-        await handleSessionMessagesRequest(req, res, sessionMessagesMatch[1]);
+        await handleSessionMessagesRequest(req, res, sessionMessagesMatch[1], requestUrl);
         return;
       }
       if (pathname === '/shengtan/sessions') {

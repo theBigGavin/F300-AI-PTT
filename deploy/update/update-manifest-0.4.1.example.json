@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "aabcb3c3a04f2a229c606b398a381cc750d46ab4afe3c79879996afa4734bfdb",
+  "sha256": "289ba37a52ed214c27b836b14e9025f0990865063fbe14453e772e5c906c74a1",
   "size": 297432339,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R165）：DSH助手新增「主机会话记录」只读页面，显示当前绑定工作区会话最近40条经桥接收窄的用户/助手文字消息及更早消息未加载数量；不含系统提示/思考/工具参数结果，仅本机展示不落盘，不支持编辑/删除。其余同 R164。占位主机仅用于签名格式验证。",
-  "signature": "OYC7c/cEJ6+ne+AKyqptmd3YR2eWvL0goHDLcAUSdM26YflBnF7F29Ce5NGCiNOon6b5eYWaidLc0WVWeGNkdEOrF27x6lbCOakBo0pRe07TEtuB1aCFLnjebozxl3+1Zi2Ks2sNL+rWf0qGywKtKaFVGf3jERSYCSNyLoHgerqyG10ofc3tH8s7rOSvBTzf1PHCs/fnFeGmXCmBYn//oNzKQ9MdNMUDaE91Pmm80XZ037IXvHlzTNxiKhANrgLyBAlcJodJ9fVUnvhnR7pfg+K0kOEJ0s/G5Fv8fRjg2QbPI6xlT+oJdxrgRARjvY5AQ5e7fMC/XT+Drr221Nh+6Q=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R166）：主机会话记录只读查看支持分页加载更早消息，初始仍最近40条；底部（自动到最新处即可触达）和列表顶部均有48dp「加载更早消息（还有N条）」，按before游标向前每次取至多40条、无重叠拼接并更新「已加载最近N条；更早M条未加载」；全部加载后显示全部。仍仅净化用户/助手纯文本，不含系统/思考/工具，不写盘，不支持编辑删除导出。其余同 R165。占位主机仅签名格式验证。",
+  "signature": "uLFKxsTgr/al9ZEfCr6GvmPxacSRZv8E84VxEdlziTxs1gVnOScOoAcHpTeXpDslJhv3CUZLa6sSaE0WIqmFzACJ+QY5WUfbdPYItLADLPHQqXPIRIYj6XIZ06urM6sdD8WBr0MR7h63XC8dmZNQs6AyhELs/5b2cF2ZsymGvIWJPpDJWhhfHqj7ZwyZo4gMkAAWwPtrIHoZnhafknyI+8otKxUcXU+Ta/phCs3iIlpaiUjIIdlN+B4aiEAt9puUw7qQ0NcAykvZR46FVH//19yV8kGYi5MvqLt6JNOBIJsnk8A16WY7mfr+fFJixnW304EHib7FB5EIhky0BhzxHg=="
 }

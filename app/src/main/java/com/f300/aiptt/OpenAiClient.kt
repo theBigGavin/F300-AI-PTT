@@ -500,12 +500,17 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
     }
 
     /**
-     * R165: read-only host transcript for the bound workspace session. The bridge returns only
-     * sanitized user/assistant text (last 40 messages, each ≤4000 chars); this client never
+     * R165/R166: read-only host transcript for the bound workspace session. The bridge returns only
+     * sanitized user/assistant text (pages of at most 40 messages, each ≤4000 chars); this client never
      * requests logs, reasoning, tool arguments/results or any mutation. Text is shown on-device
      * only and is not logged or persisted by this method.
      */
-    internal fun fetchHostTranscript(config: AppConfig, sessionId: String): HostTranscript {
+    internal fun fetchHostTranscript(
+        config: AppConfig,
+        sessionId: String,
+        before: Int? = null,
+        limit: Int? = null,
+    ): HostTranscript {
         if (config.testMode) {
             return HostTranscript(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH，无法读取主机会话记录。")
         }
@@ -514,8 +519,13 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         }
         return try {
             val encoded = java.net.URLEncoder.encode(sessionId.trim(), "UTF-8")
+            val query = buildList {
+                if (before != null) add("before=${before.coerceAtLeast(0)}")
+                if (limit != null) add("limit=${limit.coerceIn(1, 40)}")
+            }.joinToString("&")
+            val suffix = if (query.isEmpty()) "" else "?$query"
             val request = Request.Builder()
-                .url(bridgeRoot(config.baseUrl) + "/shengtan/sessions/$encoded/messages")
+                .url(bridgeRoot(config.baseUrl) + "/shengtan/sessions/$encoded/messages$suffix")
                 .header("Authorization", "Bearer ${config.apiKey}")
                 .get()
                 .build()

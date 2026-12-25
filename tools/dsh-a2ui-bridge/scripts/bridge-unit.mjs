@@ -2476,6 +2476,10 @@ await test('session transcript API returns attached user/assistant text with aut
     assert.equal(first.truncated, false);
     assert.equal(first.total, 4, 'total text messages before windowing');
     assert.equal(first.returned, 4, 'returned message count');
+    assert.equal(first.start, 0);
+    assert.equal(first.end, 4);
+    assert.equal(first.hasOlder, false);
+    assert.equal(first.hasNewer, false);
     assert.deepEqual(first.messages, [
       { role: 'user', text: '旧问题', time: 10 },
       { role: 'assistant', text: '旧回答', time: 13 },
@@ -2498,9 +2502,33 @@ await test('session transcript API returns attached user/assistant text with aut
     assert.equal(second.messages.length, 40);
     assert.equal(second.returned, 40);
     assert.equal(second.total, 45, 'total lets F300 show that older messages exist without exposing them');
+    assert.equal(second.start, 5);
+    assert.equal(second.end, 45);
+    assert.equal(second.hasOlder, true);
+    assert.equal(second.hasNewer, false);
     assert.equal(second.messages[0].text, '消息5');
     assert.equal(second.messages[39].text, '消息44');
     assert.equal(second.title, `会话 ${secondId.slice(8, 16)}`);
+
+    // R166: walk older pages without overlap; each page still contains only sanitized text.
+    const pageA = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=45&limit=20`, { headers: auth })).json();
+    assert.deepEqual([pageA.start, pageA.end, pageA.returned, pageA.total, pageA.hasOlder, pageA.hasNewer, pageA.truncated], [25, 45, 20, 45, true, false, true]);
+    assert.deepEqual([pageA.messages[0].text, pageA.messages[19].text], ['消息25', '消息44']);
+    const pageB = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=25&limit=20`, { headers: auth })).json();
+    assert.deepEqual([pageB.start, pageB.end, pageB.returned, pageB.total, pageB.hasOlder, pageB.hasNewer, pageB.truncated], [5, 25, 20, 45, true, true, true]);
+    assert.deepEqual([pageB.messages[0].text, pageB.messages[19].text], ['消息5', '消息24']);
+    const pageC = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=5&limit=20`, { headers: auth })).json();
+    assert.deepEqual([pageC.start, pageC.end, pageC.returned, pageC.total, pageC.hasOlder, pageC.hasNewer, pageC.truncated], [0, 5, 5, 45, false, true, true]);
+    assert.deepEqual(pageC.messages.map((message) => message.text), ['消息0', '消息1', '消息2', '消息3', '消息4']);
+    const assembled = [...pageC.messages, ...pageB.messages, ...pageA.messages].map((message) => message.text);
+    assert.equal(new Set(assembled).size, 45, 'walking before cursors returns every message once');
+    assert.equal(assembled[0], '消息0');
+    assert.equal(assembled[44], '消息44');
+    const clamped = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=999&limit=999`, { headers: auth })).json();
+    assert.deepEqual([clamped.start, clamped.end, clamped.returned, clamped.hasOlder, clamped.hasNewer], [5, 45, 40, true, false], 'limit max40 and before clamped to total');
+    const emptyOldest = await (await fetch(`${bridge.url}/shengtan/sessions/${secondId}/messages?before=0&limit=5`, { headers: auth })).json();
+    assert.deepEqual([emptyOldest.start, emptyOldest.end, emptyOldest.returned, emptyOldest.hasOlder, emptyOldest.hasNewer], [0, 0, 0, false, true]);
+    assert.equal(second.messages[0].text, '消息5', 'default call remains newest40 after pagination requests');
 
     const unknown = await fetch(`${bridge.url}/shengtan/sessions/${unknownId}/messages`, { headers: auth });
     assert.equal(unknown.status, 404);
@@ -2509,7 +2537,7 @@ await test('session transcript API returns attached user/assistant text with aut
     await bridge.stop();
     await rm(dir, { recursive: true, force: true });
   }
-  return { transcriptTextOnly: true, auth: true, truncated40: true, unknown404: true };
+  return { transcriptTextOnly: true, auth: true, truncated40: true, paginationNoOverlap45: true, unknown404: true };
 });
 
 // ---------------------------------------------------------------------------

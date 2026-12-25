@@ -17,6 +17,10 @@ internal data class HostTranscript(
     val truncated: Boolean = false,
     val total: Int = 0,
     val returned: Int = 0,
+    val start: Int = 0,
+    val end: Int = 0,
+    val hasOlder: Boolean = false,
+    val hasNewer: Boolean = false,
     val errorCode: String = "",
     val errorMessage: String = "",
 )
@@ -47,6 +51,8 @@ internal object HostTranscriptJson {
             }
             val returned = list.size
             val total = root.optInt("total", returned).coerceAtLeast(returned)
+            val start = root.optInt("start", (total - returned).coerceAtLeast(0)).coerceIn(0, total)
+            val end = root.optInt("end", start + returned).coerceIn(start, total)
             HostTranscript(
                 ok = true,
                 sessionId = sid,
@@ -55,6 +61,10 @@ internal object HostTranscriptJson {
                 truncated = root.optBoolean("truncated", total > returned),
                 total = total,
                 returned = returned,
+                start = start,
+                end = end,
+                hasOlder = root.optBoolean("hasOlder", start > 0),
+                hasNewer = root.optBoolean("hasNewer", end < total),
             )
         }
     } catch (_: Throwable) {
@@ -98,10 +108,17 @@ internal object HostTranscriptFormat {
     fun summary(transcript: HostTranscript): String {
         val base = if (transcript.truncated || transcript.total > transcript.returned) {
             val omitted = (transcript.total - transcript.returned).coerceAtLeast(0)
-            "只读 · 已加载最近 ${transcript.returned} 条，共 ${transcript.total} 条 · 更早的 $omitted 条未加载"
+            "只读 · 已加载最近 ${transcript.returned} 条，共 ${transcript.total} 条 · 更早的 ${if (transcript.start > 0) transcript.start else omitted} 条未加载"
         } else {
             "只读 · 共 ${transcript.returned} 条文字消息 · 已加载全部"
         }
         return base
     }
+
+    fun footer(transcript: HostTranscript): String =
+        if (transcript.hasOlder || transcript.start > 0) {
+            "已加载最近 ${transcript.returned} 条消息；更早的 ${transcript.start} 条未加载。"
+        } else {
+            "已加载全部 ${transcript.returned} 条消息。"
+        }
 }

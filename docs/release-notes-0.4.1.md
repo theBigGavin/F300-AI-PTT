@@ -246,3 +246,10 @@
 - **最终产物**：Gradle修正重建`BUILD SUCCESSFUL in 45s`；gate43/43。kiosk `aabcb3c3…`（297,432,339B，installed05:48:37，base SHA一致）；release `52b67068…`、standalone `3bae30c9…`（297,432,323B）；debug `ea7102a9…`（447,942,741B，克隆归一）；测试产物不变。示例canonical `090a8d7b…`、演示 `c0a2cafc…`，源200/APK SHA一致，F300最新38，临时私钥已删。R165克隆/归一已完成（见下）。
 - **边界**：只读最近40条纯文本，旧408条未加载；没有编辑/删除/重试/撤回/搜索/导出/Markdown/转录内附件，审批与长期live句柄未做。证据索引仅角色/长度/计数；私密截图只留在本地ignored目录，正文不写入报告。R149真实PTT与真实压缩仍待现场确认。
 - **R165 干净克隆与归一**：HEAD `604763b`（mainDirty=False）；克隆 `BUILD SUCCESSFUL in 4m 27s`、bridge **39/39**、gate **43/43**、compared=6、elapsed=294s；五项首次一致，仅 debug 主树增量 `96cbae1e…`（448,540,541 B）≠ 克隆 `ea7102a9…`（447,942,741 B），`:app:packageDebug --rerun-tasks`（53s）+ `build_release.ps1` 归一为 `ea7102a950cc918b088cb92a9f14bd2a336ff84344619feeaa4e4a2888fdd86d`（447,942,741 B），六项全部匹配克隆；克隆自动清理、无停摆。证据 `round165-host-transcript/r165-*`。
+
+## R166 主机会话记录分页加载更早消息（2026-12-26，goal round 9）
+
+- **桥接**：现有Bearer GET转录增可选`before`排他索引与`limit`1..40，返回start/end/hasOlder/hasNewer；默认仍最近40条净化文字不含系统/工具/思考。单测以before45→25→5遍历45条无重叠；before999/limit999钳制最大40/before0空最旧页；真实主机408→368→328页范围连续total448；bridge39/39。
+- **F300**：HostTranscript扩页边界字段、摘要/页脚与客户端before/limit；HostTranscriptTest增至5项，全量JVM fresh **72 suites/346 tests**。TeTranscriptActivity在顶部及底部均提供48dp「加载更早消息（还有N条）」，加载时禁用刷新/按钮；成功无重叠前置并补偿滚动保持底部阅读位置，页脚/按钮更新，失败TeToast保原列表。初版仅顶部按钮真机审查后补底部动作再重建；最终底部版Gradle2m41s、gate43/43。
+- **真机**：主机实时会话打开t189，底部初始「最近40条；更早408」按钮还有408；点按即时「正在加载更早消息…」禁用、尾部正文节点3454字保持；约7秒后「已加载最近80条；更早368未加载」按钮还有368可点，同位置尾部正文长度仍3454，证明分页与锚定。只声称一页真机证据；私密正文不进入报告。
+- **产物/边界**：最终kiosk `289ba37a…`（297,432,339B，installed06:18:11，base SHA一致）；release `a1a285b4…`、standalone `46fcc0b8…`（297,432,323B）；debug主树增量 `24d13c44…`（448,561,621B，待归一）。示例canonical `bbfeea64…`、演示 `b50b4476…`，源200/APK SHA一致，F300检查38最新，私钥已删除。只读分页仍无编辑/删除/撤回/搜索/导出/Markdown/转录内附件；全部加载完成态未在真机走到，仅模型与桥接夹具覆盖。R166克隆/归一待收尾；R149真PTT/真实压缩待现场确认。
