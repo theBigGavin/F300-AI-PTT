@@ -895,3 +895,10 @@ Round 35 实测（归档 HEAD `a2250fe`；当时仅因新脚本未提交而 main
 - 最终产物：kiosk `491e76c5…`（297,399,531 B，installed04:04:39、base SHA一致）、release `25b66f6b…`、standalone `109c7d47…`（297,399,511 B）、debug `221275db…`（447,909,937 B，克隆归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
 - 清单：示例 canonical `85be2db22c1a10b8824bd85472acc52800b2a6fc4af030ff9c710b6f0793bcc2`，演示 canonical `037d43ff3b05617eaaa19f9cafca528005c52d59a298823f53a9c66b664bc79e`；回环源200/APK SHA一致，F300检查更新最新38；临时签名私钥已删除。证据 `round161-host-attachments*`（ignored，本地归档）。干净克隆/归一已完成（见下）。仅原始图片对象浏览/保存/清理；聊天附件卡片、通用文件引用、预览分享未实现。
 - **R161 干净克隆与归一**：HEAD `4b83b00`（mainDirty=False）；克隆 Gradle `BUILD SUCCESSFUL in 4m 31s`、bridge **38/38**、gate PASS 43/43、compared=6、elapsed=305.5s；五项首次一致，仅 debug 主树增量 `2f28773b…` 与克隆 `221275db…` 不一致，`:app:packageDebug --rerun-tasks`（`BUILD SUCCESSFUL in 1m 3s`）归一为 `221275db15aafc6d7bbc35765ed46abee4234a0298be7abc7fd66b994e83b06f`（447,909,937 B），随后 `build_release.ps1` 重验 bridge 38/38、gate PASS 43/43，六项全部匹配克隆；无停摆、clone 自动清理。证据 `round161-host-attachments/r161-clean-clone-first-pass.log`、`r161-normalize-debug.log`、`r161-build-release3.log`。
+
+## R162 DSH 附件声谈内预览（2026-12-26，goal round 5）
+
+- 产品：新增 `TeImagePreview.kt`（AttachmentImageDecoder 边界检查+2幂降采样≤1600px；声谈自绘深色 dock 预览框、标题/尺寸来源、关闭/BACK/点外）；TeStorageActivity主机附件行信息区点按预览，未保存对象仅内存验证下载不解码到磁盘，已保存对象读私有副本，加载互斥、失败TeToast。桥接无改动。
+- 验证：全量 JVM **69 suites/334 tests/0 failures**（fresh）；bridge **38/38**；gate **43/43**；Gradle `BUILD SUCCESSFUL in 3m 42s`。真实F300未保存图片2与已保存本机副本各预览一次，UI节点显示来源、截图预览区标准差约109/105/103、采样986/1027色确认真实图片渲染；BACK关闭；清理副本后本机0B、主机97对象/14,365,963B不变。
+- 最终产物：kiosk `d5933961…`（297,399,531 B，installed04:30:20、base SHA一致）、release `5a851cc3…`、standalone `be0108ad…`（297,399,511 B）、debug `07c02379…`（448,499,380 B，待归一）、debugTest `9a0d8808…`、releaseTest `ab5a34fd…`。
+- 清单：示例 canonical `91571f7e48f39c1b82fabb0e4c817a13bb3a2fd5c7d08434f12717e4506f6d8d`，演示 canonical `1ea668573791c6f127ab92e50e2ff895600437786c85b58296e4ce474cdf75f9`；回环源200/APK SHA一致，F300更新检查最新38；临时私钥已删。证据 `round162-attachment-preview*`（ignored，本地归档）。干净克隆/归一见后续收尾。预览仅等比适配，无缩放/旋转/分享/外部打开，无气泡附件卡/通用文件引用。

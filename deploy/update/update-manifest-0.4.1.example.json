@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "491e76c5d979752d366de966bc6a812757de24c896d8ff9ab52bc23697780891",
+  "sha256": "d5933961d49e673b55304c23e1028fc659aeda957d06cf79ccbdf0a4a71a6bb5",
   "size": 297399531,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R161）：存储管理升级为可浏览 DSH 主机图片附件对象（最近 8 个，类型/尺寸/大小/时间/摘要前缀），点按保存到 F300 私有会话附件；客户端校验 SHA-256 与 32MB 上限后原子落盘；本机会话附件占用即时更新并可一键清理，主机附件库保持不变。其他同 R160。",
-  "signature": "Dc8s1JBh7ljW4Rf/L6NCix4YXRDZGpT+akPa0H9jwkew2HcjC5HHN86rYJmlhqMjfwU2slAAdlhSFbv7Ej2bhuIKsRENCKRw/8xfUm8nwe9wjcrRc7dBHlbGu2QpBLrMexr/d75UkW0sClsXaI13rFpzGz58ZJhl6GT8noKGVWUdTzxi7+UnTGdxaYuN66h2mVR8neYY4UEZ/bMXjiqo1EFy/GW8N83NNwjB2SneF0iQD1EW2uka+D3MhHx0ztZ19kLQo6Zcf3omWuBvaoxKffvG0/PJgNky8cA3QQOf9uwnsf7ymJQ4kh2i2uy8r6Ut22VY3WnMbvNt2l7Bn7aPHw=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R162）：存储管理的主机图片附件支持声谈自绘屏内预览（点按图片信息；未保存对象只下载到内存预览不自动落盘，已保存对象直接预览本机副本），有界解码等比适配屏幕，关闭/BACK 退出；附件保存、SHA-256 校验与本机清理同 R161。其他同 R161。",
+  "signature": "x2QV3CzUnejsfb1VOQ5QQbeIimBj1s6QQwdCRgjhoO5eUqmkDYYnDwnLKUknWtjgPZDUtLZGe6jcyQCFJQYj6BUBPYQRzhwdgz26oLg2CHGviLiWOUPgEfkbx6cFV3EruxeA3g5/qxTXsWeK7qqzZCzZsNlmSuw7Q19uBuyoCq40p6Q9fIzwBAEfuF4bkYeFqaUgGskwD4xEAFPRLViKeiqRaHmIZN43NDUX7ZASkYY8yqZNjKHlAV1YPQbVM8zlSgkFXFr0R2Pi+gCvEOc/6/VVDT+5xxSSYgLncFGXrYuvM0eaLyC5sb/AAlizlYbu8bz6Wusdzf3y2VXWPoq3yg=="
 }
