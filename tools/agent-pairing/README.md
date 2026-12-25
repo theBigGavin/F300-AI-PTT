@@ -82,4 +82,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_fr
 
 默认配置为 `..\.cache\frp\frpc-agent-dsh.toml`（由 `issue_invite.py` 生成的 Agent 侧 proxy 配置）；可用 `-FrpcPath/-ConfigPath/-LogDir/-StartupDir` 覆盖。退出码：0 正常/健康；1 Status 未运行；2 用法/配置/来源错误；3 二进制或压缩包校验失败。
 
+### 守护模式 `-Action Watch` / `Unwatch`（R136，2026-12-25）
+
+实测发现手工/`Start` 启动的主机 frpc 会在网络重连后无日志退出（R133/R136 各观察到一次；`Start` 的 WMI+cmd 包装进程本身不提供重启能力）。新增守护进程：
+
+```powershell
+# 启动并保持受监督（先确保 frpc 在线，再以 WMI 分离启动 watchdog；默认每 10 s 检查一次）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Watch
+# 可选：-WatchIntervalSeconds 5（测试用更短间隔）
+# 查看状态：Status 会多打印一行 watchdog=running pid=… childPid=… restarts=… lastCheck=…
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Status
+# 只停 watchdog，保留受管 frpc 继续运行
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Unwatch
+# Stop 会先停 watchdog（避免被重新拉起），再停受管 frpc
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\agent-pairing\agent_frpc_manager.ps1 -Action Stop
+```
+
+- watchdog 脚本：`agent_frpc_watchdog.ps1`（由 `Watch` 以 `Win32_Process.Create` 直接启动 `powershell.exe -WindowStyle Hidden`，不经 cmd 重定向、不继承工具管道）。它按 `ConfigPath` 识别受管 frpc；发现进程消失时调用 `agent_frpc_manager.ps1 -Action Start` 重新校验并拉起，等待登录/代理成功。
+- 状态/日志：`..\.cache\frp\agent-frpc-watchdog.json`（heartbeat：pid、childPid、restarts、lastCheck、lastStartExit）、`..\.cache\frp\agent-frpc-watchdog.log`（追加式事件）。更新器只匹配 `agent_frpc_watchdog.ps1` + 该 `ConfigPath`，不触碰其它 frpc。
+- `InstallAutoStart` 生成的登录自启 `.cmd` 现在调用 `-Action Watch`（受监督启动）；**本轮未运行 InstallAutoStart，未注册任何自启/计划任务**。
+- 实测（R136）：`Watch -WatchIntervalSeconds 5` → 强杀受管 frpc（pid 21172，10:51:18）→ watchdog 10:51:21 检测并调用 Start → 10:51:23 新 frpc pid 30264 上线、`restarts=1/lastStartExit=0`、隧道 `/health` 恢复 200（中断约 5 s）。`Unwatch` 只停 watchdog、frpc 继续 200；`Stop` 在 watchdog 运行时 `watchdogStopped=1` 同时停两者，12 s 后无重新拉起且 `/health` 失败；再次 `Watch` 恢复（watchdog pid 25308 / frpc 27592 / interval 10）。
+- 边界：若 **watchdog 进程自身被结束或主机重启**，且未启用登录自启，则无人监督/不会自动恢复；本轮未注册自启，也未做真实系统重启验证。watchdog 只负责重启受管 frpc，不修复 frps/网络/凭据/证书问题；频繁重启仍应查看 `agent-frpc-watchdog.log` 与最新 `agent-dsh-*.log`。分发签名/AV 问题仍在。
+
 注意：Microsoft Defender 会把官方 frp 0.72.1 Windows zip 报为威胁（误报），正式分发需代码签名/白名单或改用自研隧道 SDK；详见 `docs/production-readiness-0.4.1.md` §4.1 产品化缺口。

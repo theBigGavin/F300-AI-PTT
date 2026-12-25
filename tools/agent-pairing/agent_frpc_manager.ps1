@@ -1,12 +1,13 @@
 param(
-    [ValidateSet('Status', 'Install', 'Start', 'Stop', 'Restart', 'InstallAutoStart', 'RemoveAutoStart', 'Help')]
+    [ValidateSet('Status', 'Install', 'Start', 'Stop', 'Restart', 'Watch', 'Unwatch', 'InstallAutoStart', 'RemoveAutoStart', 'Help')]
     [string]$Action = 'Status',
     [string]$FrpcPath = 'C:\workspace\software\frp\frpc.exe',
     [string]$ConfigPath = '',
     [string]$SourcePath = '',
     [string]$LogDir = '',
     [string]$StartupDir = '',
-    [int]$WaitSeconds = 12
+    [int]$WaitSeconds = 12,
+    [int]$WatchIntervalSeconds = 10
 )
 
 # F300 Agent-side frpc installer / supervisor (Windows host).
@@ -17,6 +18,11 @@ param(
 #   Install   copy/verify a pinned frpc.exe (from an .exe or the official Windows zip) to FrpcPath
 #   Start     launch it hidden with ConfigPath, wait for "login to server success"/"start proxy
 #             success", write a state file (pid/log) -- refuses to start an unverified binary
+#   Watch     start a detached watchdog (agent_frpc_watchdog.ps1) in addition to Start; the watchdog
+#             checks every WatchIntervalSeconds (default 10) and relaunches frpc via -Action Start
+#             if it disappears (e.g. after a network blip or unexpected exit). Writes heartbeat/restart
+#             counters to agent-frpc-watchdog.json/.log in LogDir.
+#   Unwatch   stop only the watchdog (managed frpc keeps running)
 #   Stop      stop only the instance managed here (state file or matching command line)
 #   Status    report binary integrity, process state and recent frp login/proxy lines
 #   InstallAutoStart / RemoveAutoStart
@@ -58,6 +64,10 @@ $PinnedSha256 = '2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c5709458
 $PinnedZipSha256 = 'a84999c49c57a6a984b294b569b4432529a526d3772e213da21eb8a2802f4e25'
 $StartupFileName = 'F300-Agent-frpc.cmd'
 $scriptPath = $PSCommandPath
+$WatchdogPath = Join-Path $PSScriptRoot 'agent_frpc_watchdog.ps1'
+$WatchdogStateFile = Join-Path $LogDir 'agent-frpc-watchdog.json'
+$WatchdogStopFile = Join-Path $LogDir 'agent-frpc-watchdog.stop'
+$WatchdogLog = Join-Path $LogDir 'agent-frpc-watchdog.log'
 
 function Write-Info([string]$text) { Write-Output "AGENT-FRPC $text" }
 
@@ -117,6 +127,47 @@ function Get-ManagedProcess {
     return $null
 }
 
+function Get-WatchdogProcess {
+    # A watchdog instance is a powershell/pwsh process whose command line references this script's
+    # sibling agent_frpc_watchdog.ps1 and this ConfigPath (never matches unrelated frpc instances).
+    try {
+        $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(powershell|pwsh)\.exe$' })
+        foreach ($p in $procs) {
+            $cmd = [string]$p.CommandLine
+            if ($cmd -and $cmd.ToLowerInvariant().Contains('agent_frpc_watchdog.ps1') -and $cmd.ToLowerInvariant().Contains($ConfigPath.ToLowerInvariant())) {
+                return [pscustomobject]@{ pid = [int]$p.ProcessId; commandLine = $cmd }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Stop-Watchdog {
+    # Ask the watchdog to exit via its stop file, wait up to ~5 s, then force-stop any remaining
+    # instance matching this config. Removes stop/state files afterwards. Returns number stopped.
+    $stopped = 0
+    $wd = Get-WatchdogProcess
+    if (-not $wd) {
+        if (Test-Path -LiteralPath $WatchdogStateFile) { Remove-Item -LiteralPath $WatchdogStateFile -Force -ErrorAction SilentlyContinue }
+        return 0
+    }
+    try { [IO.File]::WriteAllText($WatchdogStopFile, 'stop', [Text.UTF8Encoding]::new($false)) } catch { }
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 250
+        if (-not (Get-Process -Id $wd.pid -ErrorAction SilentlyContinue)) { break }
+    }
+    $still = Get-WatchdogProcess
+    if ($still) {
+        try { Stop-Process -Id $still.pid -Force -ErrorAction SilentlyContinue; $stopped++ } catch { }
+        Start-Sleep -Milliseconds 400
+    } else {
+        $stopped++
+    }
+    Remove-Item -LiteralPath $WatchdogStopFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $WatchdogStateFile -Force -ErrorAction SilentlyContinue
+    return $stopped
+}
+
 function Read-LogText([string]$path) {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) { return '' }
     try {
@@ -167,6 +218,18 @@ function Invoke-Status {
     if ($summary) {
         Write-Info "status: log=$($summary.log) loginSuccess=$($summary.hasLogin) proxyStarted=$($summary.hasProxy)"
         foreach ($line in $summary.lastLines) { Write-Output "  | $line" }
+    }
+    $watchdog = Get-WatchdogProcess
+    if ($watchdog) {
+        $ws = $null
+        if (Test-Path -LiteralPath $WatchdogStateFile) { try { $ws = Get-Content -LiteralPath $WatchdogStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+        if ($ws) {
+            Write-Info "status: watchdog=running pid=$($watchdog.pid) childPid=$($ws.childPid) restarts=$($ws.restarts) lastCheck=$($ws.lastCheck) interval=$($ws.intervalSeconds)s log=$WatchdogLog"
+        } else {
+            Write-Info "status: watchdog=running pid=$($watchdog.pid) (state file pending) log=$WatchdogLog"
+        }
+    } else {
+        Write-Info "status: watchdog=stopped (use -Action Watch for automatic relaunch)"
     }
     if (-not $bin.ok) { exit 3 }
     if (-not $proc) { exit 1 }
@@ -276,10 +339,12 @@ function Invoke-Start {
 }
 
 function Invoke-Stop {
+    # Stop the watchdog first so it cannot relaunch frpc while we stop it.
+    $wdStopped = Stop-Watchdog
     $proc = Get-ManagedProcess
     if (-not $proc) {
         if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue }
-        Write-Info 'stop: no managed frpc process running (nothing to stop)'
+        Write-Info "stop: no managed frpc process running (nothing to stop) watchdogStopped=$wdStopped"
         exit 0
     }
     try { Stop-Process -Id $proc.pid -Force -ErrorAction Stop } catch { Write-Info "stop: ERROR $($_.Exception.Message)"; exit 2 }
@@ -288,7 +353,60 @@ function Invoke-Stop {
         if (-not (Get-Process -Id $proc.pid -ErrorAction SilentlyContinue)) { break }
     }
     if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue }
-    Write-Info "stop: OK stopped pid=$($proc.pid)"
+    Write-Info "stop: OK stopped pid=$($proc.pid) watchdogStopped=$wdStopped"
+    exit 0
+}
+
+function Invoke-Watch {
+    $bin = Test-FrpcBinary $FrpcPath
+    if (-not $bin.ok) { Write-Info "watch: REJECTED binary at $FrpcPath ($($bin.reason))"; exit 3 }
+    Resolve-Config
+    if (-not (Test-Path -LiteralPath $WatchdogPath -PathType Leaf)) { Write-Info "watch: ERROR watchdog script not found: $WatchdogPath"; exit 2 }
+    $existing = Get-WatchdogProcess
+    if ($existing) {
+        $procNow = Get-ManagedProcess
+        Write-Info "watch: already running watchdogPid=$($existing.pid) frpcPid=$(if ($procNow) { $procNow.pid } else { 0 })"
+        if ($procNow) { exit 0 }
+        # Watchdog exists but frpc is currently down; let the watchdog's next check handle it.
+        exit 0
+    }
+    Remove-Item -LiteralPath $WatchdogStopFile -Force -ErrorAction SilentlyContinue
+    # Make sure frpc is up first (same verified path as -Action Start).
+    $managed = Get-ManagedProcess
+    if (-not $managed) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Action Start -FrpcPath $FrpcPath -ConfigPath $ConfigPath -LogDir $LogDir -WaitSeconds $WaitSeconds | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Info "watch: ERROR initial Start failed exit=$LASTEXITCODE"; exit 1 }
+    }
+    try {
+        # Launch the watchdog directly through WMI without a cmd.exe wrapper or inherited stdout
+        # handles; the watchdog writes its own log/state files and supervises the managed frpc.
+        $cmdLine = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $WatchdogPath + '" -ManagerPath "' + $scriptPath + '" -FrpcPath "' + $FrpcPath + '" -ConfigPath "' + $ConfigPath + '" -LogDir "' + $LogDir + '" -IntervalSeconds ' + [int]$WatchIntervalSeconds + ' -StopFile "' + $WatchdogStopFile + '"'
+        $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
+        if ($created.ReturnValue -ne 0) { Write-Info "watch: ERROR Win32_Process.Create returned $($created.ReturnValue)"; exit 2 }
+        $watchdogPid = [int]$created.ProcessId
+    } catch { Write-Info "watch: ERROR failed to launch watchdog: $($_.Exception.Message)"; exit 2 }
+    $deadline = (Get-Date).AddSeconds(15)
+    $state = $null
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 400
+        if (Test-Path -LiteralPath $WatchdogStateFile) {
+            try {
+                $candidate = Get-Content -LiteralPath $WatchdogStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ([int]$candidate.pid -eq $watchdogPid) { $state = $candidate; break }
+            } catch { }
+        }
+        if (-not (Get-Process -Id $watchdogPid -ErrorAction SilentlyContinue)) { break }
+    }
+    if (-not $state) { Write-Info "watch: ERROR watchdog pid=$watchdogPid did not publish its heartbeat state"; exit 1 }
+    Write-Info "watch: OK watchdogPid=$watchdogPid childPid=$($state.childPid) interval=${WatchIntervalSeconds}s state=$WatchdogStateFile log=$WatchdogLog"
+    exit 0
+}
+
+function Invoke-Unwatch {
+    $wd = Get-WatchdogProcess
+    if (-not $wd) { Write-Info 'unwatch: no watchdog running (nothing to stop)'; exit 0 }
+    $stopped = Stop-Watchdog
+    Write-Info "unwatch: OK stopped watchdog pid=$($wd.pid) (managed frpc left running) stopped=$stopped"
     exit 0
 }
 
@@ -299,10 +417,10 @@ function Invoke-InstallAutoStart {
         '@echo off',
         'rem F300 Agent-side frpc autostart (generated by tools/agent-pairing/agent_frpc_manager.ps1).',
         'rem Starts the pinned frpc with the generated Agent proxy config in the background at logon.',
-        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptPath + '" -Action Start -FrpcPath "' + $FrpcPath + '" -ConfigPath "' + $ConfigPath + '" -LogDir "' + $LogDir + '" >> "' + (Join-Path $LogDir 'agent-frpc-autostart.log') + '" 2>&1')
+        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptPath + '" -Action Watch -FrpcPath "' + $FrpcPath + '" -ConfigPath "' + $ConfigPath + '" -LogDir "' + $LogDir + '" >> "' + (Join-Path $LogDir 'agent-frpc-autostart.log') + '" 2>&1')
     )
     try { [IO.File]::WriteAllText($target, ($lines -join "`r`n") + "`r`n", [Text.Encoding]::ASCII) } catch { Write-Info "autostart: ERROR $($_.Exception.Message)"; exit 2 }
-    Write-Info "autostart: OK wrote $target (per-user logon Startup folder; calls -Action Start)"
+    Write-Info "autostart: OK wrote $target (per-user logon Startup folder; calls -Action Watch = supervised start)"
     exit 0
 }
 
@@ -318,6 +436,8 @@ switch ($Action) {
     'Install' { Invoke-Install }
     'Start' { Invoke-Start }
     'Stop' { Invoke-Stop }
+    'Watch' { Invoke-Watch }
+    'Unwatch' { Invoke-Unwatch }
     'Restart' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Action Stop -FrpcPath $FrpcPath -ConfigPath $ConfigPath -LogDir $LogDir | Out-Null
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Action Start -FrpcPath $FrpcPath -ConfigPath $ConfigPath -LogDir $LogDir -WaitSeconds $WaitSeconds
@@ -326,8 +446,8 @@ switch ($Action) {
     'InstallAutoStart' { Invoke-InstallAutoStart }
     'RemoveAutoStart' { Invoke-RemoveAutoStart }
     'Help' {
-        Write-Output 'agent_frpc_manager.ps1 -Action Status|Install|Start|Stop|Restart|InstallAutoStart|RemoveAutoStart'
-        Write-Output '  -FrpcPath <path>  -ConfigPath <toml>  -SourcePath <exe|zip>  -LogDir <dir>  -StartupDir <dir>  -WaitSeconds <n>'
+        Write-Output 'agent_frpc_manager.ps1 -Action Status|Install|Start|Stop|Restart|Watch|Unwatch|InstallAutoStart|RemoveAutoStart'
+        Write-Output '  -FrpcPath <path>  -ConfigPath <toml>  -SourcePath <exe|zip>  -LogDir <dir>  -StartupDir <dir>  -WaitSeconds <n>  -WatchIntervalSeconds <n>'
         exit 0
     }
 }

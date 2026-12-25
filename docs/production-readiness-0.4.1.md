@@ -88,6 +88,9 @@
 | 信任与合规 | 中继承载 F300 与用户 PC Agent 之间的业务文本；语音识别/TTS 在端侧。运营方中继意味着信任转移。 | 明确 E2E 加密边界与是否落盘、数据出境/个保法评估；提供审计与数据保留策略；敏感客户走自带 frps/私有化 |
 | 其他商业化门槛 | 模型许可未通过（Piper lessac 等）；Windows 二进制/更新通道签名；托管控制面（OTA/审计锚点收集）与定价模型未定义。 | 法务复核或替换英文声音；代码签名证书与更新签名/回滚；云控制面与计费系统设计 |
 
+
+> **R136 更新（2026-12-25）**：`agent_frpc_manager.ps1` 新增 `-Action Watch/Unwatch` + `agent_frpc_watchdog.ps1` 守护：受管 frpc 被强杀后 watchdog 在一个间隔内检测并重新 `Start`（实测 ~5 s 恢复登录/代理与 `/health` 200，重启计数/心跳/日志落盘）；`Stop` 先停 watchdog。仍未纳入配对自动安装、未注册自启/计划任务、未解决 Defender 误报与签名分发，**零安装/分发缺口未关闭**；frpc 静默退出根因仍未定位。
+
 **建议路线**：近期把 Agent 侧 frpc 安装/自启纳入配对流程（`agent_frpc_manager.ps1` 可直接作为安装器内核）；中期上线默认 frps 托管 + 设备激活/订阅/配额 + 扫码即用配对，同时保留自带 frps；长期评估自研/内置隧道 SDK，降低对 frp 二进制的依赖与 AV 误报风险。
 
 ## 4.2 R123 复核：长语音 ASR 归因、长按连删与本 ROM 的 instrumentation 限制（2026-12-24）
@@ -293,6 +296,13 @@
 - 托管：提交 `cb74263` 的 **run 51711687638**（host-ci #21，02:45:23Z→02:45:54Z，约 31 s）`completed/success`（REST run detail 200；jobs/steps 接口限流；新步骤命令已本地验证）。
 - 无产品/APK 改动；kiosk `638e2e5a…` 与 R134 干净克隆 PASS（`6988af3`）继续适用；无设备操作。
 
+## 4.15 R136：Agent 侧 frpc 守护模式（`Watch` / `Unwatch`，2026-12-25）
+
+- 现象：主机 frpc 反复在重连后无日志退出（无 crash dump/WER/Application error）；`Start` 无监督，每次需手工重启，期间隧道 `/health` 失败。
+- 实现：`tools/agent-pairing/agent_frpc_watchdog.ps1`（WMI 直接启动的分离 PowerShell 循环，按 exe+ConfigPath 识别受管 frpc；缺失时调用 `manager -Action Start`；写 `agent-frpc-watchdog.json` 心跳/restarts 与 `agent-frpc-watchdog.log`）；管理器 `Watch/Unwatch/-WatchIntervalSeconds`、`Get-WatchdogProcess`/`Stop-Watchdog`、`Status` 增 watchdog 行、`Stop` 先停 watchdog、`InstallAutoStart` 模板改 `-Action Watch`（未注册）。
+- 实测：解析 `parse_ok`；`Watch -WatchIntervalSeconds 5`（watchdog 5948/frpc 21172）→ 强杀 frpc 21172（10:51:18）→ watchdog 10:51:21 检测、10:51:23 新 frpc **30264** 上线，`restarts=1,lastStartExit=0`，`/health` 200（约 5 s 恢复）；`Unwatch` 只停 watchdog，frpc 30264 仍健康；`Stop` 停 frpc；再次 `Watch`（10 s，watchdog 29864/frpc 13260）→ `Stop` 报 `watchdogStopped=1`、12 s 无重新拉起且 `/health` 失败；最终 `Watch` → watchdog **25308**/frpc **27592**，10:53:27 心跳正常、restarts=0、`/health` 200。无关 frpc 23796 未触碰。
+- 边界：frpc 退出根因未定位（守护仅缓解）；watchdog 自身被杀/主机重启且未启用自启时无人监督（未注册自启、未做真实重启验证）；崩溃循环会反复重启；仅 Windows PS5.1 手动验证；无产品/APK 改动，设备未变。
+
 ## 5. 下一次发布（0.4.1 / 38）建议门槛
 
 1. 版本号与 release notes/manifest 示例/文档一致；构建 + clean clone PASS；设备 37→38 真实 OTA（静默安装、自动重启、会话/草稿/审计/配置保留）。
@@ -303,6 +313,7 @@
 
 ## 6. 本轮（Round 74/84）动作
 
+- Round 132（R136）：Agent 侧 frpc 守护 `-Action Watch/Unwatch` + `agent_frpc_watchdog.ps1`（主机工具；强杀受管 frpc 后 ~5 s 自动拉起、restarts=1、隧道 `/health` 恢复 200；`Unwatch` 只停 watchdog、`Stop` 在有 watchdog 时 `watchdogStopped=1` 同时停且无重新拉起；最终 watchdog 25308/frpc 27592 受监督运行；未注册自启；根因未定位；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
 - Round 131（R135）：签名工具/已提交清单托管回归（`tools/release/test_sign_update_manifest.py` 4 项；host-ci 新步骤；本地 4 OK；run 51711687638 completed/success；无产品/APK 改动，kiosk `638e2e5a…` 未变）。
 - Round 130（R134）：更新清单 keyId 绑定 v2 签名 + 密钥轮换 Runbook（产品/发布安全改动；`UpdateSigning` keyring/`canonicalPayloadV2`/`verifyWithKeyId`，`AppUpdater` keyId 选择/拒绝/无降级，`sign_update_manifest.py --key-id`；StatusAndUpdateTest 10 项、JVM 60/297；真机 R134 kiosk `638e2e5a…`：`0.4.2-https-keyid` → 发现新版本、`release-2099` → 提示升级拒绝、旧 v1 仍接受；示例清单 canonical `8154e516…eb512e86e4`；旧 `36456f05…` 被取代；未来私钥未生成/轮换未执行；R134 干净克隆待跑）。
 - Round 129（R133）：审计上报状态文件 `audit-anchor-report-status.json` + `postDetailed`（产品改动；新 `AuditAnchorReportStatus`/`AuditAnchorReportStatusStore`；JVM 60/295；真机 R133 kiosk `36456f05…`：固定 CA 成功状态 `ok=true,httpCode=200,attempts=1,pinnedCa=true`；去 CA 失败状态 `ok=false,SSLHandshakeException,attempts=2,pendingRetained=true`，后台重试后同文件 `retryAttempt=1`、POST 数仍 2；恢复原配置后状态文件清除；示例清单 canonical `d9e81db6…ee867762`；旧 `d663d050…` 被取代；R133 干净克隆待跑）。
