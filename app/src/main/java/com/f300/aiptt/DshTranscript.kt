@@ -99,6 +99,12 @@ internal object HostTranscriptFormat {
         else -> "会话消息"
     }
 
+    /** R171: wording for the explicit per-message copy acknowledgement; never includes body text. */
+    fun copyConfirmation(message: HostTranscriptMessage): String {
+        val who = if (message.role == "assistant") "DSH 回复" else "你的主机消息"
+        return "已复制${who}正文（${message.text.length} 字符）到剪贴板"
+    }
+
     fun filterLabel(filter: String): String = when (filter) {
         "user" -> "只看你 · 用户消息"
         "assistant" -> "只看 DSH 回复"

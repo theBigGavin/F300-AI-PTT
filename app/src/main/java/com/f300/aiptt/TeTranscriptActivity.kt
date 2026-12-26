@@ -1,6 +1,9 @@
 package com.f300.aiptt
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -350,6 +353,9 @@ class TeTranscriptActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = if (isUser) ui.rounded(palette.inset, 14, palette.insetStroke) else ui.rounded(palette.card, 14, palette.cardStroke)
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showMessageCopyMenu(message) }
             val meta = LinearLayout(this@TeTranscriptActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -369,6 +375,37 @@ class TeTranscriptActivity : Activity() {
                 (params as LinearLayout.LayoutParams).topMargin = ui.dp(8)
                 it.layoutParams = params
             }
+        }
+    }
+
+    /**
+     * R171: explicit tap-only per-message copy. The self-drawn menu warns that clipboard content
+     * becomes visible to other apps on paste. Only the original message body is copied; role
+     * labels, timestamps, UI state and any other messages are excluded. No automatic copying,
+     * TTS, logging of the body, or disk persistence.
+     */
+    private fun showMessageCopyMenu(message: HostTranscriptMessage) {
+        if (loading || loadingOlder) {
+            TeToast.show(this, "正在处理会话记录，请稍候…")
+            return
+        }
+        val who = if (message.role == "assistant") "DSH 回复" else "用户消息"
+        val menu = TeMenu(this, "消息操作 · $who", "只读正文 ${message.text.length} 字符 · 仅点按后复制，不含角色、时间或其他消息")
+        menu.option("复制这条${who}正文", "写入系统剪贴板；其他应用粘贴时可能可见，请留意隐私") {
+            menu.dismiss()
+            copyMessageBody(message)
+        }
+        menu.option("关闭", "不写入剪贴板") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun copyMessageBody(message: HostTranscriptMessage) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("声谈主机会话消息", message.text))
+            TeToast.show(this, HostTranscriptFormat.copyConfirmation(message), 3000L)
+        } catch (_: Throwable) {
+            TeToast.show(this, "复制失败，系统剪贴板暂时不可用。", 3200L)
         }
     }
 

@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "3411ae79b7c57faf60a8dbebd52dd83ba8ba6034013732c49f3a3218c0967af1",
+  "sha256": "4cc4133365113e91b53060783b0dfcf181b84e7c38fa8989f44cbe36fe7da315",
   "size": 297432339,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R170）：主机会话记录连续加载全部时可中途停止：加载期间原连续按钮变橙色「停止连续加载（已加载X/总）」，点按即显示正在停止并禁用，当前已发出的页返回后保留所有已校验连续页并恢复单页/连续/筛选/导航操作，TeToast说明已停止与未加载数量；未发出的后续页不再请求。仍只读纯文本，不写盘无编辑删除导出或审批。其余同 R169。占位主机仅签名格式验证。",
-  "signature": "LfMIzb4a9lrkjdY3bpokpY4+EA0RP0zzNA1Kf32xwMNFF5flSpmbSzZTkHSypSees3EdlIvHNI45V2+wsyNmfzTlz3ndNwLC0fbu+b4Gw38vqkSaZEr3Hvb6d+hlO4FLFF3Z6I6HaLG01ZeBgETrFyza+t6e6N6k6K9kUYdns3L+xhnvJYQDp0Ju4zpPK+zRXravEj6gSWbia4YCaTRnARFWE9vNWbGpPtgbgqBnIYwUnpHVvyCLDn00VuRwK0TfPF4vxFGm+ohRWuBWpxMz07aRX7eVSQB2DZSJcZ4EOTjfrrjPqET1/NUXOt1RheCm2gjwIGvSKKvGHzN84EL7aw=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R171）：主机会话记录只读消息卡支持点按打开声谈自绘「消息操作」菜单，仅用户明确点选「复制这条回复/消息正文」才把该条原始文字写入 F300 系统剪贴板，并TeToast反馈角色与字符数；菜单提示剪贴板在其它应用粘贴时可能可见、需留意隐私，关闭不写入。只复制当前单条正文，不含角色、时间或其它消息；不自动复制、不记录正文、不落盘，无编辑删除或TTS。其余同 R170。占位主机仅签名格式验证。",
+  "signature": "hhXoRyQu9ayxGehHPFFfarcumaY+R6uIYzbJ8fdfkKDb6eAUOWhSpePMSTU23rAwVWXa7+NaLqd0bgIX02xlyxeyUvsmjdzjiOVlKd1wWFMkFZzKpCgzc4PEtjWIj6+AbOpLv3tFateQvTCQtV6d/YD44zkymsBAZnzCMIOXHK1HpUgMrNNEWFIz1e9/gNzfYaPCTFiO3ec5c+xZwlxoCJ33twroF2mV50/GWTt5zw6IFQVByAGfz91z5UMrR9/Dq7yxMb63Nfpz39KQxbFx39PaeIB5xZdCbyuCjMYTdehTmrJc9CA1/xQBxieB0mIsfJZBJhZfxHwdv1MWHPeEZg=="
 }
