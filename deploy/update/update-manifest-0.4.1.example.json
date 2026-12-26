@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "8c0df323078d1c0aed0bee3994d5a86e16102da1beab24bed6d693f0cc240bad",
+  "sha256": "3411ae79b7c57faf60a8dbebd52dd83ba8ba6034013732c49f3a3218c0967af1",
   "size": 297432339,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R169）：主机会话记录只读查看新增固定底部两枚46dp声谈导航按钮「跳到最早已加载」「回到最新消息」，加载/分页期间与筛选/刷新同步禁用；即使加载很多旧消息也能一触到达已加载范围最早或返回最新，无需大量上滑。仍纯文本只读内存，不写盘无编辑删除导出或审批。其余同 R168。占位主机仅签名格式验证。",
-  "signature": "ZwA6qjht4JLHUKSRj+2G2s1I4ZzMxDurX7QDqjIxhaD+R2AJdriWQ5Uf9l6OHSRoNfL7FoiaUJtFx2OF1SC1MGf+AvBLW5HiO8jn6Y+/3CBnevEZnhrir6pM/fNRPGGRCZRC1IQWEVLJI+b46l/Qd9nCm/08J7ib+TeGDBS6Ivl1fS1t6tEz+jy2L0oIgPBdTko72Ao6aMIupUa4dwbKWuntm7nbk25qmShRivatFCJYZ4fzaGaSkByYci0gRuVqCPaBAJI6ejspki5f6YVhmC8NxjrzuS937saRs4x9PcDpMAaovo1WUMs5hzHLQzrTGL1IYJSU32ZsYeobHOfNfg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R170）：主机会话记录连续加载全部时可中途停止：加载期间原连续按钮变橙色「停止连续加载（已加载X/总）」，点按即显示正在停止并禁用，当前已发出的页返回后保留所有已校验连续页并恢复单页/连续/筛选/导航操作，TeToast说明已停止与未加载数量；未发出的后续页不再请求。仍只读纯文本，不写盘无编辑删除导出或审批。其余同 R169。占位主机仅签名格式验证。",
+  "signature": "LfMIzb4a9lrkjdY3bpokpY4+EA0RP0zzNA1Kf32xwMNFF5flSpmbSzZTkHSypSees3EdlIvHNI45V2+wsyNmfzTlz3ndNwLC0fbu+b4Gw38vqkSaZEr3Hvb6d+hlO4FLFF3Z6I6HaLG01ZeBgETrFyza+t6e6N6k6K9kUYdns3L+xhnvJYQDp0Ju4zpPK+zRXravEj6gSWbia4YCaTRnARFWE9vNWbGpPtgbgqBnIYwUnpHVvyCLDn00VuRwK0TfPF4vxFGm+ohRWuBWpxMz07aRX7eVSQB2DZSJcZ4EOTjfrrjPqET1/NUXOt1RheCm2gjwIGvSKKvGHzN84EL7aw=="
 }

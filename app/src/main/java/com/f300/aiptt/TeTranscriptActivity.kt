@@ -35,6 +35,9 @@ class TeTranscriptActivity : Activity() {
     private var olderProgressTotal = 0
     private var olderProgressRemaining = 0
     private val olderControls = mutableListOf<TextView>()
+    private val olderStopControls = mutableListOf<TextView>()
+    @Volatile
+    private var cancelContinuousOlder = false
     private var scrollToNewestOnRender = false
     private var roleFilter = ""
     private val filterButtons = mutableMapOf<String, TextView>()
@@ -187,6 +190,7 @@ class TeTranscriptActivity : Activity() {
     private fun render() {
         content.removeAllViews()
         olderControls.clear()
+        olderStopControls.clear()
         val busyAny = loading || loadingOlder
         syncFilterBar(busyAny)
         syncBottomNav(busyAny)
@@ -289,25 +293,53 @@ class TeTranscriptActivity : Activity() {
     /** R168: a second explicit tap action loads older pages back-to-back with live progress. */
     private fun loadAllOlderControl(state: HostTranscript): TextView {
         val canLoadOlder = !loadingOlder && !loading
+        val canStop = autoLoadingOlder && !cancelContinuousOlder
+        val interactive = canLoadOlder || canStop
+        val loaded = if (olderProgressTotal > 0) olderProgressLoaded else state.returned
+        val total = if (olderProgressTotal > 0) olderProgressTotal else state.total
         val label = when {
-            autoLoadingOlder && olderProgressTotal > 0 -> "正在连续加载… $olderProgressLoaded/$olderProgressTotal"
-            autoLoadingOlder -> "正在连续加载更早消息…"
+            cancelContinuousOlder -> "正在停止连续加载…"
+            autoLoadingOlder -> "停止连续加载（已加载 $loaded/$total）"
             loadingOlder -> "正在加载更早消息…"
             else -> "连续加载全部（还有 ${state.start} 条）"
         }
-        return ui.txt(label, 13.5f, if (canLoadOlder) palette.tealInk else palette.muted, true).apply {
+        return ui.txt(label, 13.5f, if (canStop || cancelContinuousOlder) palette.inkOnSignal else if (canLoadOlder) palette.tealInk else palette.muted, true).apply {
             gravity = Gravity.CENTER
             minimumHeight = ui.dp(48)
             setPadding(ui.dp(12), 0, ui.dp(12), 0)
-            background = ui.rounded(palette.card, TeTokens.R_KEY, palette.cardStroke)
-            contentDescription = if (canLoadOlder) "连续加载全部更早消息，还有 ${state.start} 条未加载" else "正在加载更早消息，暂不可重复操作"
-            setOnClickListener { if (canLoadOlder) loadOlder(auto = true) }
-            isEnabled = canLoadOlder
-            isClickable = canLoadOlder
-            isFocusable = canLoadOlder
-            alpha = if (canLoadOlder) 1f else 0.52f
-            olderControls.add(this)
+            background = if (canStop || cancelContinuousOlder) ui.pressed(palette.orangeHi, palette.orange, TeTokens.R_KEY, palette.orangeLo)
+            else ui.rounded(palette.card, TeTokens.R_KEY, palette.cardStroke)
+            contentDescription = when {
+                cancelContinuousOlder -> "正在停止连续加载，已加载 $loaded 共 $total 条"
+                autoLoadingOlder -> "停止连续加载，已加载 $loaded 共 $total 条；点击保留已加载页并停止"
+                canLoadOlder -> "连续加载全部更早消息，还有 ${state.start} 条未加载"
+                else -> "正在加载更早消息，暂不可重复操作"
+            }
+            setOnClickListener {
+                if (canStop) requestStopContinuousOlder()
+                else if (canLoadOlder) loadOlder(auto = true)
+            }
+            isEnabled = interactive
+            isClickable = interactive
+            isFocusable = interactive
+            alpha = if (interactive) 1f else 0.52f
+            olderStopControls.add(this)
         }
+    }
+
+    /** R170: stop after the in-flight page; previously validated pages are still committed. */
+    private fun requestStopContinuousOlder() {
+        if (!autoLoadingOlder || cancelContinuousOlder) return
+        cancelContinuousOlder = true
+        for (button in olderStopControls) {
+            button.text = "正在停止连续加载…"
+            button.contentDescription = "正在停止连续加载，已请求停止，等待当前页返回"
+            button.isEnabled = false
+            button.isClickable = false
+            button.isFocusable = false
+            button.alpha = 0.6f
+        }
+        TeToast.show(this, "正在停止连续加载；已完成校验的页会保留。", 2600L)
     }
 
     private fun messageCard(message: HostTranscriptMessage): View {
@@ -398,6 +430,7 @@ class TeTranscriptActivity : Activity() {
         val oldHeight = content.height
         loadingOlder = true
         autoLoadingOlder = auto
+        cancelContinuousOlder = false
         olderProgressLoaded = 0
         olderProgressTotal = 0
         olderProgressRemaining = current.start
@@ -406,7 +439,7 @@ class TeTranscriptActivity : Activity() {
             var mergedState = current
             var pages = 0
             var failure = ""
-            while (mergedState.hasOlder && mergedState.start > 0 && pages < 32) {
+            while (mergedState.hasOlder && mergedState.start > 0 && pages < 32 && !cancelContinuousOlder) {
                 val result = client.fetchHostTranscript(cfg, sessionId, before = mergedState.start, limit = 40, role = roleFilter)
                 if (isDestroyed || myTicket != ticket) break
                 val next = if (result.ok) HostTranscriptFormat.prependOlder(mergedState, result) else null
@@ -422,6 +455,7 @@ class TeTranscriptActivity : Activity() {
                 val remaining = mergedState.start
                 handler.post {
                     if (isDestroyed || myTicket != ticket || !loadingOlder) return@post
+                    if (!autoLoadingOlder || cancelContinuousOlder) return@post
                     olderProgressLoaded = loaded
                     olderProgressTotal = total
                     olderProgressRemaining = remaining
@@ -429,10 +463,16 @@ class TeTranscriptActivity : Activity() {
                         button.text = "正在连续加载… $loaded/$total（更早 $remaining 条）"
                         button.contentDescription = "正在连续加载更早消息，已加载 $loaded 共 $total 条，更早 $remaining 条未加载"
                     }
+                    for (button in olderStopControls) {
+                        button.text = "停止连续加载（已加载 $loaded/$total）"
+                        button.contentDescription = "停止连续加载，已加载 $loaded 共 $total 条；点击保留已加载页并停止"
+                    }
                 }
             }
             handler.post {
                 if (isDestroyed || myTicket != ticket) return@post
+                val stoppedByUser = cancelContinuousOlder
+                cancelContinuousOlder = false
                 loadingOlder = false
                 autoLoadingOlder = false
                 if (pages > 0) {
@@ -444,6 +484,7 @@ class TeTranscriptActivity : Activity() {
                     val notice = when {
                         failure.isNotBlank() -> "已加载到最近 ${mergedState.returned} 条；继续加载中断：$failure"
                         !mergedState.hasOlder -> if (auto) "已加载全部 ${mergedState.returned} 条消息。" else ""
+                        stoppedByUser -> "已停止连续加载，当前已加载最近 ${mergedState.returned} 条；更早 ${mergedState.start} 条未加载。"
                         auto -> "已连续加载 $pages 页，当前已加载最近 ${mergedState.returned} 条；更早 ${mergedState.start} 条未加载。"
                         else -> ""
                     }
