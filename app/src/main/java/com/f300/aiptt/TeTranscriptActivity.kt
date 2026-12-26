@@ -24,6 +24,8 @@ class TeTranscriptActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var refreshButton: TextView
+    private lateinit var jumpOldestButton: TextView
+    private lateinit var jumpNewestButton: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val client = OpenAiClient()
     private var loading = false
@@ -60,6 +62,7 @@ class TeTranscriptActivity : Activity() {
         }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(bottomNav())
         setContentView(root)
         render()
         load()
@@ -134,11 +137,59 @@ class TeTranscriptActivity : Activity() {
         }
     }
 
+    /**
+     * R169: fixed tap-only navigation for long histories. Loading all older pages leaves the
+     * viewport at the newest end; one tap must be enough to reach the oldest loaded message and
+     * return. No drag gesture or keyboard shortcut is required.
+     */
+    private fun bottomNav(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ui.dp(18), ui.dp(6), ui.dp(18), ui.dp(10))
+        jumpOldestButton = ui.txt("跳到最早已加载", 13.5f, palette.onCard, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(46)
+            setPadding(ui.dp(10), 0, ui.dp(10), 0)
+            background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            contentDescription = "跳到已加载消息的最早一条"
+            setOnClickListener {
+                if (!loading && !loadingOlder) {
+                    scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_UP) }
+                }
+            }
+        }
+        jumpNewestButton = ui.txt("回到最新消息", 13.5f, palette.tealInk, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(46)
+            setPadding(ui.dp(10), 0, ui.dp(10), 0)
+            background = ui.pressed(palette.card, palette.inset, TeTokens.R_KEY, palette.cardStroke)
+            contentDescription = "回到最新消息，滚到已加载内容的末尾"
+            setOnClickListener {
+                if (!loading && !loadingOlder) {
+                    scroll.post { if (!isDestroyed) scroll.fullScroll(View.FOCUS_DOWN) }
+                }
+            }
+        }
+        addView(jumpOldestButton, LinearLayout.LayoutParams(0, ui.dp(46), 1f))
+        addView(jumpNewestButton, LinearLayout.LayoutParams(0, ui.dp(46), 1f).apply { marginStart = ui.dp(6) })
+    }
+
+    private fun syncBottomNav(busy: Boolean) {
+        if (!::jumpOldestButton.isInitialized || !::jumpNewestButton.isInitialized) return
+        for (button in listOf(jumpOldestButton, jumpNewestButton)) {
+            button.alpha = if (busy) 0.45f else 1f
+            button.isEnabled = !busy
+            button.isClickable = !busy
+            button.isFocusable = !busy
+        }
+    }
+
     private fun render() {
         content.removeAllViews()
         olderControls.clear()
         val busyAny = loading || loadingOlder
         syncFilterBar(busyAny)
+        syncBottomNav(busyAny)
         refreshButton.alpha = if (busyAny) 0.45f else 1f
         refreshButton.isEnabled = !busyAny
         val scrollToNewest = scrollToNewestOnRender

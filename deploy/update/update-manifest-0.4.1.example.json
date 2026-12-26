@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "8dfbf5f4eb819ddf22a31b61e8a77b55fb23ca098187ebe915bfa5535f7b8ce4",
+  "sha256": "8c0df323078d1c0aed0bee3994d5a86e16102da1beab24bed6d693f0cc240bad",
   "size": 297432339,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R168）：主机会话记录只读查看保留单页加载，并在底部新增独立「连续加载全部（还有N条）」动作；点按后连续向前取页、显示实时进度「正在连续加载… 已加载X/总条数（更早N条）」，全部完成后页脚显示已加载全部并隐藏加载动作，保留加载前底部阅读位置；校验不连续/角色/总数不符即停止保留现有列表。仍仅净化纯文本只读，不写盘无编辑删除导出或审批。其余同 R167。占位主机仅签名格式验证。",
-  "signature": "7D6aK4cbrqWy0UDwlAovBZbw1jpTA6v4ZbegwTHW4calblQTyGS6dnPk3tLXoAg67lNK8lbQV2ZxwXv8qpOH+BwnDzEPAVn6tIAf/4DFLXRuLbLfvPHi1jY2kl2z8/PMKIK7yjO6TH6JmHlGYFJYNRkTm3N1Z8Qa54XkkPFVM5p+jeDgkRv8RcuzXezgL0zU9h8QNHCIomsbxC8Eced7u8eJCnvSs8jUolUOuDLuCvwtw77lR3HOZF3MO4AH9sEHXCLONiCFEG/GceaUiNoa6N1IzlZuqiauzA7l6jz0aRoOGrdhKK4MTAf89XBnMIxaBIhswXccL2ShhKVrl5MDCA=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R169）：主机会话记录只读查看新增固定底部两枚46dp声谈导航按钮「跳到最早已加载」「回到最新消息」，加载/分页期间与筛选/刷新同步禁用；即使加载很多旧消息也能一触到达已加载范围最早或返回最新，无需大量上滑。仍纯文本只读内存，不写盘无编辑删除导出或审批。其余同 R168。占位主机仅签名格式验证。",
+  "signature": "ZwA6qjht4JLHUKSRj+2G2s1I4ZzMxDurX7QDqjIxhaD+R2AJdriWQ5Uf9l6OHSRoNfL7FoiaUJtFx2OF1SC1MGf+AvBLW5HiO8jn6Y+/3CBnevEZnhrir6pM/fNRPGGRCZRC1IQWEVLJI+b46l/Qd9nCm/08J7ib+TeGDBS6Ivl1fS1t6tEz+jy2L0oIgPBdTko72Ao6aMIupUa4dwbKWuntm7nbk25qmShRivatFCJYZ4fzaGaSkByYci0gRuVqCPaBAJI6ejspki5f6YVhmC8NxjrzuS937saRs4x9PcDpMAaovo1WUMs5hzHLQzrTGL1IYJSU32ZsYeobHOfNfg=="
 }
