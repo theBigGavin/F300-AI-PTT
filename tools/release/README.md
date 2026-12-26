@@ -977,3 +977,5 @@ R172 让 F300 真正处理 DSH 交互式工具审批；桥接不抢瀑布 answer
 ## R173 审批加固测试记录
 
 R173 审批竞态加固（仅桥接）：重复点按/并发POST在同一决定在途时返回 `approval_in_progress`，不会第二次发往网关，首个显式决定保持唯一；通道未就绪返回 `approval_channel_not_ready` 不提交；网关抛错/传输结果未知返回 `approval_unconfirmed`，不自动重试并保留本地待办供用户刷新后显式重试；网关明确非待办仍409并清理。桥接单测 **41/41**（新增延迟首答并发测试：重复提交拦截、首答保持、抛错保留、自动重试次数为0、显式重试成功）。应用APK本轮未改，六项哈希与R172归一后完全一致，gate仍43/43；真实主机重载后 channelReady=true/pending0。真机成功路径仍是R172的允许一次；真实拒绝与双机竞态未在R173单独真机演练。
+
+- **R173 干净克隆已完成：HEAD `9a02b054d8747bc8d4fc983c4673bfe46f40e524`（mainDirty=False），`BUILD SUCCESSFUL in 9m 51s`，桥接 **41/41**、gate **43/43**、compared=6、mismatches=0、elapsed=618.8s，六项首次全部匹配，包括 debug `c50af09a…`，无需归一重建；clone自动清理。**
