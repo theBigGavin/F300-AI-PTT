@@ -2011,8 +2011,11 @@ export async function apply(ctx, rawConfig) {
   }
 
   async function submitApprovalDecision(entry, decision) {
-    if (approvalRelay.answering.has(entry.eventId) || !approvalRelay.ready || approvalRelay.clientId === '') {
-      return { ok: false, pending: false, message: '该审批正在提交、通道尚未就绪，或已不再等待。' }
+    if (approvalRelay.answering.has(entry.eventId)) {
+      return { ok: false, pending: true, code: 'approval_in_progress', message: '该审批正在提交，本次重复请求未发送到 DSH 网关；请稍候刷新状态。' }
+    }
+    if (!approvalRelay.ready || approvalRelay.clientId === '') {
+      return { ok: false, pending: true, code: 'approval_channel_not_ready', message: '审批网关通道尚未就绪，本次决定未提交；请稍后刷新重试。' }
     }
     approvalRelay.answering.add(entry.eventId)
     try {
@@ -2030,11 +2033,11 @@ export async function apply(ctx, rawConfig) {
       logWarn(`approval result rejected code=${code}`)
       const notPending = /not.?pending|not.?found|already|settled|unknown.?event/i.test(code)
       if (notPending) approvalRelay.pending.delete(entry.eventId)
-      return { ok: false, pending: !notPending, code, message: notPending ? '审批已由桌面或其他客户端处理、已取消，或网关不再接受该应答。' : `网关未接受本次提交（${code}）；未自动重试，请以刷新后的待办与桌面状态为准。` }
+      return { ok: false, pending: !notPending, code: notPending ? 'approval_not_pending' : code, message: notPending ? '审批已由桌面或其他客户端处理、已取消，或网关不再接受该应答。' : `网关未接受本次提交（${code}）；未自动重试，请以刷新后的待办与桌面状态为准。` }
     } catch (error) {
       const code = safeErrorCode(error)
       logWarn(`approval result unconfirmed code=${code}`)
-      return { ok: false, pending: true, code, message: '审批提交结果未确认，未自动重试；请以刷新后的待办与桌面/DSH会话状态为准。' }
+      return { ok: false, pending: true, code: 'approval_unconfirmed', message: '审批提交结果未确认，未自动重试；请以刷新后的待办与桌面/DSH会话状态为准。' }
     } finally {
       approvalRelay.answering.delete(entry.eventId)
     }

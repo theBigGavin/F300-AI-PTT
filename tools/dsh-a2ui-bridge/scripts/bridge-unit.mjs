@@ -2206,6 +2206,73 @@ await test('approval relay shares official gateway events, scopes by session, an
   return { gatewayReady: true, sessionScoped: true, ownerPeerSame: true, decisionSubmittedOnce: true, lateAnswer409: true, desktopAlreadyWonNoClaim: true };
 });
 
+await test('approval relay rejects concurrent duplicate submission and preserves pending on uncertain explicit failures', async () => {
+  const token = 'b'.repeat(32);
+  const sid = 'session-00000000-0000-0000-0000-000000000333';
+  const calls = [];
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let throwNext = true;
+  const gateway = {
+    wireStream: {
+      async open(_endpoint, _payload, _uplink, _peer, signal) {
+        return (async function* frames() {
+          yield { type: 'ready', clientId: 'f300-bridge-concurrency' };
+          for (const id of ['busy-1', 'uncertain-2']) yield { type: 'waterfall', event: 'approval/request', eventId: id, agentId: sid, request: { toolName: 'pwsh', callId: `call-${id}`, reason: '受控并发测试' } };
+          await new Promise((resolve) => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); });
+        })();
+      },
+    },
+    async dispatchRpc(endpoint, envelope, _signal, peer) {
+      calls.push({ endpoint, args: envelope.args, peer });
+      if (envelope.args.eventId === 'busy-1') { await firstGate; return { ok: true, value: undefined }; }
+      if (throwNext) { throwNext = false; throw new Error('transport_lost_after_send'); }
+      return { ok: true, value: undefined };
+    },
+  };
+  const created = { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal };
+  const approvalGateway = { connection: { createPeer: () => created }, gateway };
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-approval-concurrency-none.json') }, approvalGateway });
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const respond = (eventId, decision = 'rejected') => fetch(`${bridge.url}/shengtan/approval`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId: sid, eventId, decision }) });
+  try {
+    let list;
+    for (let i = 0; i < 40; i++) {
+      list = await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json();
+      if (list.channelReady && list.pending.length === 2) break;
+      await sleep(15);
+    }
+    assert.deepEqual(list.pending.map((item) => item.eventId), ['busy-1', 'uncertain-2']);
+    const first = respond('busy-1');
+    await waitFor(() => calls.length === 1, 'first approval dispatch');
+    const duplicateResponse = await respond('busy-1', 'allowed-once');
+    const duplicateBody = await duplicateResponse.json();
+    releaseFirst();
+    const firstResponse = await first;
+    assert.equal(firstResponse.status, 200);
+    assert.equal(duplicateResponse.status, 503);
+    assert.equal(duplicateBody.error.code, 'approval_in_progress');
+    assert.equal(calls.length, 1, 'duplicate click never reaches the gateway');
+    assert.equal(calls[0].args.outcome.value, 'rejected', 'first explicit decision wins locally, duplicate cannot upgrade it');
+    assert.equal((await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json()).pending.length, 1);
+    const uncertain = await respond('uncertain-2', 'allowed-once');
+    assert.equal(uncertain.status, 503);
+    assert.equal((await uncertain.json()).error.code, 'approval_unconfirmed');
+    assert.equal(calls.length, 2, 'bridge does not automatically retry an uncertain submission');
+    const stillPending = await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json();
+    assert.deepEqual(stillPending.pending.map((item) => item.eventId), ['uncertain-2'], 'uncertain attempt retains local pending for explicit user refresh/retry');
+    const explicitRetry = await respond('uncertain-2', 'rejected');
+    assert.equal(explicitRetry.status, 200);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].args.outcome.value, 'rejected');
+    assert.equal((await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json()).pending.length, 0);
+  } finally {
+    releaseFirst();
+    await bridge.stop();
+  }
+  return { duplicateNeverSent: true, firstDecisionWins: true, uncertainRetained: true, noAutoRetry: true, explicitRetryAccepted: true };
+});
+
 await test('attachment object inventory infers image metadata, sorts/paginates safely, and exact-id reads refuse traversal', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'shengtan-attachments-'));
   const objectsDir = path.join(root, 'objects');
