@@ -221,3 +221,7 @@ R177 合成语音声学回环初验（非真人验收）：核对本机确有可
 ## R178 已修复：真实合成语音发送暴露 VoiceReply 恢复崩溃
 
 R178 合成语音验收发现并修复真实生产崩溃：真实本机合成语音经F300 PTT进入离线ASR，经硬件B发送给真实DSH Agent后返回了结构化 `A2UI · VoiceReply`；卡片渲染/恢复时重复 `addView`，导致「声谈屡次停止运行」崩溃循环（日志：`The specified child already has a parent`, `TeMainScreen.renderSurfaces -> MainActivity.restoreConversation`）。修复：`assistantBubble(attach=true)`封装自身挂载，`voiceReplySimpleBubble(attach=false)`把挂载交给`renderSurfaces`，不再重复挂到thread。全量JVM fresh73 suites/350 tests通过。新kiosk `ef09b176…`（297,448,723B）真机覆盖安装于崩溃现场数据，t225正常恢复并展示持久化的结构化回复、草稿为空，无新FATAL，证明不是靠清数据恢复。release`71473ca2…`、standalone`7a6705a7…`、debug主树`64968f38…`（448,596,095B待克隆归一）；桥接41/41、gate43/43；清单重签发布，临时私钥删除。边界：本轮修复恢复崩溃并证实真实合成声发送到模型/结构化回复落盘；完整排队/插话流程尚未完成，留后续；R178克隆待收尾。
+
+## R179 R178修复后合成语音回归（2026-12-26）
+
+R179 R178修复后的合成语音连续回归：R178 kiosk `ef09b176…` 在F300上连续多轮真实合成声→麦克风→离线ASR→硬件发送→eyuai结构化VoiceReply均正常，最终Activity t225、ASR/TTS均IDLE、草稿为空、进程存活无新FATAL，UI树可见结构化A2UI回复；R178重复父容器崩溃未复发。尝试在真实模型回合在途时用第二个合成语音验证R149排队/立即插话，但模型回复常常很快，事后只能观察到TTS SPEAK、没有捕获到队列条或立即插话节点的确定证据，无法区分“已排队并自动发送”与“首个回合已先完成”，因此R149排队与立即插话仍不冒称真机通过。仅合成实验室语音，无真人录音。无代码/APK改动；R178克隆归一待后续。
