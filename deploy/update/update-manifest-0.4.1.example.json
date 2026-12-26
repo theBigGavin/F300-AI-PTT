@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "190e57be63179a1db82dcfde7d946f6c7fec9ca51b8231a74ff0cd7dc4ee9145",
+  "sha256": "ef09b176149df833d1de590f058a0bd8c0bc9c3e7d0946430c4525f65b8f75b4",
   "size": 297448723,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R175）：F300 设置停留在前台时每2.5秒自动发现绑定会话新到的 DSH 官方网关审批待办，无需手点刷新；onPause/onDestroy停轮询。沿用官方 $events 单次结算与允许一次/拒绝二次确认，后台不轮询、不落盘、不自动批准。其余同 R174。占位主机仅签名格式验证。",
-  "signature": "AH/yjdz/9tyUHHpitWL9A/4FwUtfAT8aWUlJSdhB5pIrPsyjfpkWESF6tinJ8UMjdWHXDofvFIY4T20G7L09jRtzWqZOa4g4Y2vkkIVrcpj1rx8wbiaZQ1KtSXNYIHlK7hfz21u6TgPgABKylufHDIIPTbvMFJ/SrVzMWdYe8QPpauo8B5mXLiabd98g3rhSP8j14R1ZFCKfR+1g/PKv52/hLJ1pAr2/ZbuGD/gw7m6iWa1Mi8KKdm4AXaMELB88Kk03nRKNhnTD6IU88BULNrh0ro8CDEi1x0VC1/dOKTrzEkKjNzSS46SNjoad18Yx9YdcdpYbsdQ3n0vKsXOOQQ=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R178）：修复真实语音发送收到结构化VoiceReply后重启恢复崩溃循环：renderSurfaces统一挂载视图，assistantBubble仅普通回复自行挂载，VoiceReply不再重复addView。保留崩溃现场数据升级后正常恢复。其余同 R175。占位主机仅签名格式验证。",
+  "signature": "jyMPL5e0oUPT4XQtAypAKNgWBkx6zAlzIaUUWTF2u66Xj9XnTh/jGBlvbvyjMaUXMnugnu60xOhwOznVfIoPxc04dUon9Xbb+liMUnL5eKrKSoiGPUatSL7VqHrvpKPZqLtSyX96tDuFSQqmADpdSer3whEv3jF0LT5RGj66XO6aDL5TRq32hRrsA2ml5wk1jwP6GBUfBOBGim2R/h8LoBt8JKFW3UBsHFzZw9uJ/KXBFSvW7O4U4iAtBq9Pt6ooYqys7ynqQIc+LRTcc2+cGUrOXBJ7/jTUmbuZic4XER2kl2VRvuAgmcNWzbXQP0tVkNsRlAKF6NS2bfZxmvkU2g=="
 }

@@ -274,8 +274,12 @@ internal class TeMainScreen(
             timeMs = surfaceTimes[surfaceId] ?: 0L,
             meta = surfaceMeta[surfaceId].orEmpty(),
             a2uiBadge = badge,
-            speechText = MarkdownFormatter.plainText(markdown),
-            replayHint = "▶ 点按重播 · $label",
+        speechText = MarkdownFormatter.plainText(markdown),
+        replayHint = "▶ 点按重播 · $label",
+        // renderSurfaces() owns attaching this view. assistantBubble's normal plain-reply path
+        // attaches itself; adding the returned card a second time crashes with
+        // "The specified child already has a parent" when a persisted VoiceReply is restored.
+        attach = false,
         )
     }
 
@@ -292,8 +296,9 @@ internal class TeMainScreen(
         a2uiBadge: String = "",
         speechText: String = "",
         replayHint: String = "▶ 点按重播",
+        attach: Boolean = true,
     ): View {
-        thread.removeView(emptyView)
+        if (attach) thread.removeView(emptyView)
         val timeLabel = MessageClock.format(timeMs)
         val durationMs = try { org.json.JSONObject(meta.ifBlank { "{}" }).optLong("durationMs", 0L) } catch (_: Throwable) { 0L }
         val traceLines = ArrayList<String>()
@@ -352,8 +357,10 @@ internal class TeMainScreen(
                 })
             })
         }
-        thread.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
-        scrollToLatest()
+        if (attach) {
+            thread.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+            scrollToLatest()
+        }
         return card
     }
 

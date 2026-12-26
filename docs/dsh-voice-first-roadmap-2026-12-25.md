@@ -217,3 +217,7 @@ R176 真实模型驱动上下文压缩已在用户明确授权的当前绑定会
 ## R177 合成语音声学回环初验（2026-12-26）
 
 R177 合成语音声学回环初验（非真人验收）：核对本机确有可用 Realtek 扬声器/麦克风阵列。用 Windows SAPI 中文女声 Huihui 生成合成句 WAV，经本机扬声器真实播放，同时用原始 F300 硬件PTT事件按住麦克风采集；首次原电平只识别尾部「嗯。」，适度增益（均值约-20.1dB、峰值-5.2dB）后离线ASR产生**7字符草稿**，内容与提示句有差异（漏字/近音误识），但完整本地解码并写草稿，证明声音确实经空气进入F300麦克风而非注入文本。空录音还会误识别噪声，故未自动发送并已清除草稿。该验证只覆盖单个合成语音→麦克风→离线ASR草稿，不宣称真人自然度、排队/插话全链路通过；无代码/APK改动。
+
+## R178 已修复：真实合成语音发送暴露 VoiceReply 恢复崩溃
+
+R178 合成语音验收发现并修复真实生产崩溃：真实本机合成语音经F300 PTT进入离线ASR，经硬件B发送给真实DSH Agent后返回了结构化 `A2UI · VoiceReply`；卡片渲染/恢复时重复 `addView`，导致「声谈屡次停止运行」崩溃循环（日志：`The specified child already has a parent`, `TeMainScreen.renderSurfaces -> MainActivity.restoreConversation`）。修复：`assistantBubble(attach=true)`封装自身挂载，`voiceReplySimpleBubble(attach=false)`把挂载交给`renderSurfaces`，不再重复挂到thread。全量JVM fresh73 suites/350 tests通过。新kiosk `ef09b176…`（297,448,723B）真机覆盖安装于崩溃现场数据，t225正常恢复并展示持久化的结构化回复、草稿为空，无新FATAL，证明不是靠清数据恢复。release`71473ca2…`、standalone`7a6705a7…`、debug主树`64968f38…`（448,596,095B待克隆归一）；桥接41/41、gate43/43；清单重签发布，临时私钥删除。边界：本轮修复恢复崩溃并证实真实合成声发送到模型/结构化回复落盘；完整排队/插话流程尚未完成，留后续；R178克隆待收尾。
