@@ -94,6 +94,15 @@ class TeSettingsActivity : Activity() {
     private var approvalLoaded = false
     private var approvalError = ""
     private var approvalLoadTicket = 0
+    /** R175: while settings is foreground, discover pending approvals without a manual refresh tap. */
+    private val approvalPoll = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            if (!approvalBusy && !approvalLoading) loadPendingApprovals()
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, 2_500L)
+        }
+    }
     private var teamState: Boolean? = null
     private var teamLive = true
     private var teamPersisted = true
@@ -222,6 +231,10 @@ class TeSettingsActivity : Activity() {
         if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
         if (::sessionModelSub.isInitialized && !sessionModelLoading && !sessionModelBusy) loadSessionModel()
         if (::approvalSub.isInitialized && !approvalLoading && !approvalBusy) loadPendingApprovals()
+        if (::approvalSub.isInitialized) {
+            handler.removeCallbacks(approvalPoll)
+            handler.postDelayed(approvalPoll, 2_500L)
+        }
         if (::teamSub.isInitialized && !teamLoading && !teamBusy) loadTeamState()
         if (::contextSub.isInitialized) {
             if (contextBusy) {
@@ -2417,11 +2430,13 @@ class TeSettingsActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(reportStatusRefresh)
         handler.removeCallbacks(contextBusyTicker)
+        handler.removeCallbacks(approvalPoll)
         super.onPause()
     }
 
     override fun onDestroy() {
         previewGeneration++
+        handler.removeCallbacks(approvalPoll)
         if (::ttsLed.isInitialized) ttsLed.release()
         appUpdater.release()
         previewPlayer.release()

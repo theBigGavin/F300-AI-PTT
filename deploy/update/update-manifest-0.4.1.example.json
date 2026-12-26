@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "97a65dbdcd1ae5913c0d42eff5d7ce68e133dcaff472caed93c21406788556f1",
+  "sha256": "190e57be63179a1db82dcfde7d946f6c7fec9ca51b8231a74ff0cd7dc4ee9145",
   "size": 297448723,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R172）：新增 DSH 交互式工具审批：桥接以官方 typertGateway $events 额外客户端共享待办，不抢桌面 waterfall；F300「工具审批」自绘菜单显示当前绑定会话待办的工具名/说明，允许一次需再次确认，拒绝亦确认，通过官方 $events/result 单次提交，先答生效、其他端由网关 cancel 撤卡，超时/错误 fail-close 不自动重试。仍不包含消息编辑删除、搜索导出或持久缓存。占位主机仅签名格式验证。",
-  "signature": "JRTVml5kl1TCc63G2ycokrKLhq1340BI/MZYDw/5GH3QbWt6L3fYoisVHimGySjF+DAO73hJ3+RUfF7cpS10cqDNS22nHXNJWiALM6ophERHaEYW5BQxlRJitsblB4JwjzYQY3anjdu5mt5kdszt9YO6Z/dOVCBrvu0tBupsFrExswfPeTvT6TD1qiQLxxi5jOn9rMYlX6QuLCs9c1QNVAAk7t8pLdhEoh47wc29cJcgkUvMDr9gnPYA6wPsHNOejrgK8p7Xrh7xl2cWrszuq1C4qya/A4BdXQuMpRuv2MCsaN88aQl+hdqo9PQVCZceaAErn81y6wlfWkUPpt/Lyw=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R175）：F300 设置停留在前台时每2.5秒自动发现绑定会话新到的 DSH 官方网关审批待办，无需手点刷新；onPause/onDestroy停轮询。沿用官方 $events 单次结算与允许一次/拒绝二次确认，后台不轮询、不落盘、不自动批准。其余同 R174。占位主机仅签名格式验证。",
+  "signature": "AH/yjdz/9tyUHHpitWL9A/4FwUtfAT8aWUlJSdhB5pIrPsyjfpkWESF6tinJ8UMjdWHXDofvFIY4T20G7L09jRtzWqZOa4g4Y2vkkIVrcpj1rx8wbiaZQ1KtSXNYIHlK7hfz21u6TgPgABKylufHDIIPTbvMFJ/SrVzMWdYe8QPpauo8B5mXLiabd98g3rhSP8j14R1ZFCKfR+1g/PKv52/hLJ1pAr2/ZbuGD/gw7m6iWa1Mi8KKdm4AXaMELB88Kk03nRKNhnTD6IU88BULNrh0ro8CDEi1x0VC1/dOKTrzEkKjNzSS46SNjoad18Yx9YdcdpYbsdQ3n0vKsXOOQQ=="
 }
