@@ -38,7 +38,7 @@ async function waitFor(predicate, label, timeoutMs = 3000) {
   }
 }
 
-function makeHarness({ createAgent, resumeAgent = null, webServer = false, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null, tokenMeter = null, compaction = null, agentPresets = null, permissionPresets = null }) {
+function makeHarness({ createAgent, resumeAgent = null, webServer = false, approvalGateway = null, selection = { provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }, workspaceRegistry = null, sessionQuery = null, goals = null, liveAgents = null, modelController = null, onSaveSelection = null, agentTeams = null, tokenMeter = null, compaction = null, agentPresets = null, permissionPresets = null }) {
   const state = { effects: [], logs: [], creations: [], resumes: [], disposedSessions: [], cancelled: [], routes: new Map(), savedSelections: [] };
   let currentSelection = { ...selection };
   const ctx = {
@@ -85,22 +85,25 @@ function makeHarness({ createAgent, resumeAgent = null, webServer = false, selec
       }),
     },
   };
-  if (webServer) {
+  if (webServer || approvalGateway !== null) {
     ctx.inject = (deps, callback) => {
-      if (!Array.isArray(deps) || !deps.includes('webServer')) return;
-      callback({
+      if (!Array.isArray(deps)) return;
+      const scope = {
         effect(execute) {
           const disposer = execute();
           state.effects.push(typeof disposer === 'function' ? disposer : () => {});
           return disposer;
         },
-        webServer: {
+        ...(approvalGateway === null ? {} : { connection: approvalGateway.connection, typertGateway: approvalGateway.gateway }),
+        ...(!webServer ? {} : { webServer: {
           register(route) {
             state.routes.set(route.path, route);
             return () => { state.routes.delete(route.path); };
           },
-        },
-      });
+        } }),
+      };
+      if (deps.includes('webServer') && webServer) callback(scope);
+      if (deps.includes('connection') && deps.includes('typertGateway') && approvalGateway !== null) callback(scope);
     };
   }
   return { ctx, state };
@@ -2124,6 +2127,83 @@ await test('session model API reads/selects the Agent-owned model choice with ca
     await bridge.stop();
   }
   return { readCurrent: true, sameNoop: true, switchedOnlySession: true, globalUntouched: true, errorRedacted: true };
+});
+
+await test('approval relay shares official gateway events, scopes by session, and submits one first-wins decision', async () => {
+  const token = 'a'.repeat(32);
+  const sid = 'session-00000000-0000-0000-0000-000000000111';
+  const other = 'session-00000000-0000-0000-0000-000000000222';
+  const calls = [];
+  const openCalls = [];
+  const gateway = {
+    wireStream: {
+      async open(endpoint, payload, uplink, peer, signal) {
+        openCalls.push({ endpoint, payload, peer, hasUplink: typeof uplink?.[Symbol.asyncIterator] === 'function' });
+        return (async function* frames() {
+          yield { type: 'ready', clientId: 'f300-bridge-client' };
+          yield { type: 'waterfall', event: 'approval/request', eventId: 'event-1', agentId: `session:${sid}`, request: { toolName: 'pwsh', callId: 'call-1', reason: '工作区外写入测试' } };
+          yield { type: 'waterfall', event: 'approval/request', eventId: 'event-2', agentId: sid, request: { toolName: 'bash', callId: 'call-2', reason: 'desktop already answered' } };
+          yield { type: 'waterfall', event: 'approval/request', eventId: 'event-3', agentId: other, request: { toolName: 'edit', callId: 'call-3', reason: 'other session must stay private' } };
+          await new Promise((resolve) => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); });
+        })();
+      },
+    },
+    async dispatchRpc(endpoint, envelope, _signal, peer) {
+      calls.push({ endpoint, args: envelope.args, peer });
+      if (envelope.args.eventId === 'event-2') return { ok: false, error: { code: 'PERMISSION_NOT_PENDING' } };
+      return { ok: true, value: undefined };
+    },
+  };
+  const peer = { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal };
+  const approvalGateway = { connection: { createPeer: (options) => ({ ...peer, requested: options }) }, gateway };
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-approval-none.json') }, liveAgents: new Map([[sid, { id: sid, session: { id: sid } }]]), approvalGateway });
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  try {
+    let list;
+    for (let i = 0; i < 30; i++) {
+      list = await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json();
+      if (list.channelReady && list.pending.length === 2) break;
+      await sleep(20);
+    }
+    assert.equal((await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`)).status, 401);
+    assert.equal(list.channelReady, true);
+    assert.deepEqual(list.pending.map((item) => item.eventId), ['event-1', 'event-2']);
+    assert.equal(list.pending[0].toolName, 'pwsh');
+    assert.equal(list.pending[0].reason, '工作区外写入测试');
+    const otherList = await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${other}`, { headers: auth })).json();
+    assert.deepEqual(otherList.pending.map((item) => item.eventId), ['event-3'], 'other session approvals are not exposed under bound session');
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].endpoint, '$events');
+    assert.deepEqual(openCalls[0].payload, { args: {} });
+    assert.equal(openCalls[0].hasUplink, true);
+    assert.equal(openCalls[0].peer.interactions, 'answer');
+    const respond = (body) => fetch(`${bridge.url}/shengtan/approval`, { method: 'POST', headers: auth, body: JSON.stringify(body) });
+    assert.equal((await respond({ sessionId: sid, eventId: 'event-1', decision: 'always' })).status, 400);
+    assert.equal((await respond({ sessionId: other, eventId: 'event-1', decision: 'allowed-once' })).status, 409);
+    assert.equal(calls.length, 0);
+    const accepted = await respond({ sessionId: sid, eventId: 'event-1', decision: 'allowed-once' });
+    assert.equal(accepted.status, 200);
+    const acceptedBody = await accepted.json();
+    assert.equal(acceptedBody.confirmed, true);
+    assert.equal(acceptedBody.decision, 'allowed-once');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].endpoint, '$events/result');
+    assert.deepEqual(calls[0].args, { clientId: 'f300-bridge-client', eventId: 'event-1', outcome: { kind: 'result', value: 'allowed-once' } });
+    assert.equal(calls[0].peer, openCalls[0].peer, 'gateway result uses the same created owner peer as the event stream');
+    const late = await respond({ sessionId: sid, eventId: 'event-1', decision: 'rejected' });
+    assert.equal(late.status, 409);
+    assert.equal((await late.json()).error.code, 'approval_not_pending');
+    assert.equal(calls.length, 1, 'late answer is never submitted again');
+    const desktopWon = await respond({ sessionId: sid, eventId: 'event-2', decision: 'allowed-once' });
+    assert.equal(desktopWon.status, 409);
+    assert.equal(calls.length, 2);
+    const remaining = await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json();
+    assert.equal(remaining.pending.length, 0);
+    assert.equal((await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${other}`, { headers: auth })).json()).pending.length, 1);
+  } finally {
+    await bridge.stop();
+  }
+  return { gatewayReady: true, sessionScoped: true, ownerPeerSame: true, decisionSubmittedOnce: true, lateAnswer409: true, desktopAlreadyWonNoClaim: true };
 });
 
 await test('attachment object inventory infers image metadata, sorts/paginates safely, and exact-id reads refuse traversal', async () => {

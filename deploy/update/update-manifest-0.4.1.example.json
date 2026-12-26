@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "4cc4133365113e91b53060783b0dfcf181b84e7c38fa8989f44cbe36fe7da315",
-  "size": 297432339,
+  "sha256": "97a65dbdcd1ae5913c0d42eff5d7ce68e133dcaff472caed93c21406788556f1",
+  "size": 297448723,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R171）：主机会话记录只读消息卡支持点按打开声谈自绘「消息操作」菜单，仅用户明确点选「复制这条回复/消息正文」才把该条原始文字写入 F300 系统剪贴板，并TeToast反馈角色与字符数；菜单提示剪贴板在其它应用粘贴时可能可见、需留意隐私，关闭不写入。只复制当前单条正文，不含角色、时间或其它消息；不自动复制、不记录正文、不落盘，无编辑删除或TTS。其余同 R170。占位主机仅签名格式验证。",
-  "signature": "hhXoRyQu9ayxGehHPFFfarcumaY+R6uIYzbJ8fdfkKDb6eAUOWhSpePMSTU23rAwVWXa7+NaLqd0bgIX02xlyxeyUvsmjdzjiOVlKd1wWFMkFZzKpCgzc4PEtjWIj6+AbOpLv3tFateQvTCQtV6d/YD44zkymsBAZnzCMIOXHK1HpUgMrNNEWFIz1e9/gNzfYaPCTFiO3ec5c+xZwlxoCJ33twroF2mV50/GWTt5zw6IFQVByAGfz91z5UMrR9/Dq7yxMb63Nfpz39KQxbFx39PaeIB5xZdCbyuCjMYTdehTmrJc9CA1/xQBxieB0mIsfJZBJhZfxHwdv1MWHPeEZg=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R172）：新增 DSH 交互式工具审批：桥接以官方 typertGateway $events 额外客户端共享待办，不抢桌面 waterfall；F300「工具审批」自绘菜单显示当前绑定会话待办的工具名/说明，允许一次需再次确认，拒绝亦确认，通过官方 $events/result 单次提交，先答生效、其他端由网关 cancel 撤卡，超时/错误 fail-close 不自动重试。仍不包含消息编辑删除、搜索导出或持久缓存。占位主机仅签名格式验证。",
+  "signature": "JRTVml5kl1TCc63G2ycokrKLhq1340BI/MZYDw/5GH3QbWt6L3fYoisVHimGySjF+DAO73hJ3+RUfF7cpS10cqDNS22nHXNJWiALM6ophERHaEYW5BQxlRJitsblB4JwjzYQY3anjdu5mt5kdszt9YO6Z/dOVCBrvu0tBupsFrExswfPeTvT6TD1qiQLxxi5jOn9rMYlX6QuLCs9c1QNVAAk7t8pLdhEoh47wc29cJcgkUvMDr9gnPYA6wPsHNOejrgK8p7Xrh7xl2cWrszuq1C4qya/A4BdXQuMpRuv2MCsaN88aQl+hdqo9PQVCZceaAErn81y6wlfWkUPpt/Lyw=="
 }

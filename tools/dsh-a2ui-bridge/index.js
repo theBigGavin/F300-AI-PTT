@@ -1898,6 +1898,186 @@ export async function apply(ctx, rawConfig) {
   }
 
   // -------------------------------------------------------------------------
+  // R172: read/write relay for DSH interactive tool approvals. We deliberately do NOT
+  // register an approval/request waterfall answerer (that would compete with the desktop).
+  // Instead the bridge opens its own in-process typertGateway "$events" client, observes
+  // approval/request broadcasts for the explicitly requested live session, and submits at
+  // most one "$events/result" per gateway eventId. The official gateway settles first-wins
+  // and broadcasts cancel frames to every other client (desktop, F300 or another phone).
+  // -------------------------------------------------------------------------
+
+  const approvalRelay = {
+    ready: false,
+    clientId: '',
+    peer: undefined,
+    gateway: undefined,
+    abort: new AbortController(),
+    pending: new Map(),
+    answering: new Set(),
+    lastError: '',
+    everReady: false,
+  }
+  const MAX_PENDING_APPROVALS = 64
+
+  function approvalGatewayPeer(runtime = ctx) {
+    if (approvalRelay.peer !== undefined) return approvalRelay.peer
+    try {
+      const connection = runtime.connection ?? runtime.get?.('connection')
+      if (typeof connection?.createPeer !== 'function') return undefined
+      approvalRelay.peer = connection.createPeer({ principal: { kind: 'owner' }, interactions: 'answer' })
+    } catch (error) {
+      logWarn(`approval gateway peer unavailable code=${safeErrorCode(error)}`)
+      approvalRelay.peer = undefined
+    }
+    return approvalRelay.peer
+  }
+
+  function normalizeApprovalFrame(frame) {
+    if (!isRecord(frame) || frame.type !== 'waterfall' || frame.event !== 'approval/request') return null
+    if (typeof frame.eventId !== 'string' || frame.eventId === '') return null
+    const rawAgent = boundedText(frame.agentId).replace(/^session:/, '')
+    if (rawAgent === '') return null
+    const request = isRecord(frame.request) ? frame.request : {}
+    const toolName = boundedText(request.toolName).slice(0, 120)
+    if (toolName === '') return null
+    return {
+      eventId: frame.eventId,
+      sessionId: rawAgent,
+      toolName,
+      callId: boundedText(request.callId).slice(0, 180),
+      reason: boundedText(request.reason).slice(0, 800),
+      receivedAt: Date.now(),
+    }
+  }
+
+  function trimPendingApprovals() {
+    while (approvalRelay.pending.size > MAX_PENDING_APPROVALS) {
+      const oldest = approvalRelay.pending.keys().next().value
+      if (oldest === undefined) break
+      approvalRelay.pending.delete(oldest)
+    }
+  }
+
+  function handleApprovalGatewayFrame(frame) {
+    if (!isRecord(frame)) return
+    if (frame.type === 'ready' && typeof frame.clientId === 'string' && frame.clientId !== '') {
+      approvalRelay.clientId = frame.clientId
+      approvalRelay.ready = true
+      approvalRelay.everReady = true
+      approvalRelay.lastError = ''
+      logInfo('approval gateway events client ready')
+      return
+    }
+    if (frame.type === 'cancel' && typeof frame.eventId === 'string') {
+      approvalRelay.pending.delete(frame.eventId)
+      return
+    }
+    const item = normalizeApprovalFrame(frame)
+    if (!item) return
+    if (!approvalRelay.pending.has(item.eventId)) approvalRelay.pending.set(item.eventId, item)
+    trimPendingApprovals()
+    logInfo(`approval gateway pending tool=${item.toolName}`)
+  }
+
+  async function runApprovalGatewaySubscription(runtime = ctx) {
+    const signal = approvalRelay.abort.signal
+    let failures = 0
+    while (!signal.aborted && !closing) {
+      try {
+        const gateway = runtime.typertGateway ?? runtime.get?.('typertGateway')
+        if (!gateway || typeof gateway.wireStream?.open !== 'function') throw new Error('gateway_unavailable')
+        approvalRelay.gateway = gateway
+        const peer = approvalGatewayPeer(runtime)
+        if (!peer) throw new Error(`approval_peer_unavailable:${approvalRelay.lastError}`)
+        const emptyUplink = (async function* emptyApprovalUplink() {})()
+        const stream = await gateway.wireStream.open('$events', { args: {} }, emptyUplink, peer, signal)
+        for await (const frame of stream) {
+          if (signal.aborted || closing) break
+          try { handleApprovalGatewayFrame(frame) } catch (error) { logWarn(`approval frame ignored code=${safeErrorCode(error)}`) }
+        }
+        if (!signal.aborted && !closing) approvalRelay.lastError = 'stream_ended'
+      } catch (error) {
+        if (!signal.aborted && !closing) approvalRelay.lastError = safeErrorCode(error)
+      }
+      approvalRelay.ready = false
+      approvalRelay.clientId = ''
+      approvalRelay.pending.clear()
+      approvalRelay.answering.clear()
+      if (signal.aborted || closing) break
+      failures += 1
+      const delay = approvalRelay.everReady ? Math.min(3000 * (2 ** Math.min(failures, 4)), 30000) : Math.min(1000 * failures, 5000)
+      await new Promise((resolve) => { const timer = setTimeout(resolve, delay); timer.unref?.(); signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true }) })
+    }
+  }
+
+  async function submitApprovalDecision(entry, decision) {
+    if (approvalRelay.answering.has(entry.eventId) || !approvalRelay.ready || approvalRelay.clientId === '') {
+      return { ok: false, pending: false, message: '该审批正在提交、通道尚未就绪，或已不再等待。' }
+    }
+    approvalRelay.answering.add(entry.eventId)
+    try {
+      const gateway = approvalRelay.gateway ?? ctx.get('typertGateway')
+      if (!gateway || typeof gateway.dispatchRpc !== 'function') return { ok: false, pending: false, message: '当前 DSH 未提供审批网关应答入口。' }
+      const args = { clientId: approvalRelay.clientId, eventId: entry.eventId, outcome: { kind: 'result', value: decision } }
+      // Compiled gateway methods may report a shorter Function.length; this DSH
+      // generation always takes (endpoint, payload, signal, peer).
+      const full = await gateway.dispatchRpc('$events/result', { args }, undefined, approvalRelay.peer)
+      if (full?.ok === true) {
+        approvalRelay.pending.delete(entry.eventId)
+        return { ok: true, pending: true, message: decision === 'allowed-once' ? '已提交「允许一次」，由 DSH 网关结算；其他客户端将自动收卡。' : '已提交「拒绝此次调用」，由 DSH 网关结算；其他客户端将自动收卡。' }
+      }
+      const code = boundedText(full?.error?.code || full?.error || 'gateway_rejected').slice(0, 80)
+      logWarn(`approval result rejected code=${code}`)
+      const notPending = /not.?pending|not.?found|already|settled|unknown.?event/i.test(code)
+      if (notPending) approvalRelay.pending.delete(entry.eventId)
+      return { ok: false, pending: !notPending, code, message: notPending ? '审批已由桌面或其他客户端处理、已取消，或网关不再接受该应答。' : `网关未接受本次提交（${code}）；未自动重试，请以刷新后的待办与桌面状态为准。` }
+    } catch (error) {
+      const code = safeErrorCode(error)
+      logWarn(`approval result unconfirmed code=${code}`)
+      return { ok: false, pending: true, code, message: '审批提交结果未确认，未自动重试；请以刷新后的待办与桌面/DSH会话状态为准。' }
+    } finally {
+      approvalRelay.answering.delete(entry.eventId)
+    }
+  }
+
+  function handleApprovalListRequest(req, res, url) {
+    requireBearer(req)
+    if (req.method !== 'GET') { sessionModelError(res, 405, 'method_not_allowed', 'Use GET for /shengtan/approvals.'); return }
+    const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '')
+    if (sessionId === '') { sessionModelError(res, 400, 'invalid_session', '缺少有效的 sessionId。'); return }
+    const pending = [...approvalRelay.pending.values()].filter((item) => item.sessionId === sessionId)
+      .map((item) => ({ eventId: item.eventId, toolName: item.toolName, callId: item.callId, reason: item.reason, receivedAt: item.receivedAt }))
+    sendJson(res, 200, {
+      status: 'ok', channelReady: approvalRelay.ready, channelError: approvalRelay.ready ? '' : approvalRelay.lastError, live: liveAgentFor(sessionId) !== undefined, pending, readOnly: false,
+      message: approvalRelay.ready ? (pending.length > 0 ? '当前会话有待处理审批。' : '当前会话没有待处理审批。') : '主机审批网关通道尚未就绪；桌面审批不受影响。',
+    }, { 'Cache-Control': 'no-store' })
+  }
+
+  async function handleApprovalDecisionRequest(req, res) {
+    requireBearer(req)
+    if (req.method !== 'POST') { sessionModelError(res, 405, 'method_not_allowed', 'Use POST for /shengtan/approval.'); return }
+    let body
+    try { body = await readJsonBody(req, config.maxBodyBytes) } catch (error) { if (error instanceof BridgeError && error.status === 413) req.resume(); throw error }
+    const sessionId = normalizeSessionId(isRecord(body) ? body.sessionId : '')
+    const eventId = isRecord(body) && typeof body.eventId === 'string' ? body.eventId : ''
+    const decision = isRecord(body) && typeof body.decision === 'string' ? body.decision : ''
+    if (sessionId === '' || eventId === '') { sessionModelError(res, 400, 'invalid_approval', '缺少有效的 sessionId 或 eventId。'); return }
+    if (decision !== 'allowed-once' && decision !== 'rejected') { sessionModelError(res, 400, 'invalid_approval_decision', 'decision 只能是 allowed-once 或 rejected。'); return }
+    const entry = approvalRelay.pending.get(eventId)
+    if (!approvalRelay.ready || !entry || entry.sessionId !== sessionId) {
+      sessionModelError(res, 409, 'approval_not_pending', '该审批已由桌面或其他客户端处理、已取消，或不属于当前会话。');
+      return
+    }
+    const result = await submitApprovalDecision(entry, decision)
+    if (result.ok) {
+      sendJson(res, 200, { status: 'ok', eventId, sessionId, decision, confirmed: true, message: result.message }, { 'Cache-Control': 'no-store' })
+      logInfo(`approval submitted decision=${decision}`)
+    } else {
+      sessionModelError(res, result.pending ? 503 : 409, result.code || (result.pending ? 'approval_unconfirmed' : 'approval_not_pending'), result.message, { eventId })
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // R158: DSH Agent Teams switch for the live root session.
   // Uses the documented agentTeams.isEnabled()/setEnabled(agent, enabled) API.
   // The selection is a `team/mode` event in the Session log; no task, child
@@ -3526,6 +3706,14 @@ async function runCompletion(prompt, entry, res, options = {}) {
         await handleSessionModelRequest(req, res, requestUrl);
         return;
       }
+      if (pathname === '/shengtan/approvals') {
+        handleApprovalListRequest(req, res, requestUrl);
+        return;
+      }
+      if (pathname === '/shengtan/approval') {
+        await handleApprovalDecisionRequest(req, res);
+        return;
+      }
       if (pathname === '/v1/chat/completions') {
         if (req.method !== 'POST') {
           sendJson(res, 405, openAIError(new BridgeError(405, 'method_not_allowed', 'Use POST for /v1/chat/completions.', 'invalid_request_error')), { Allow: 'POST' });
@@ -3775,6 +3963,19 @@ async function runCompletion(prompt, entry, res, options = {}) {
 
   try {
     ctx.effect(() => () => stop(), `${PLUGIN_NAME}.http-server()`);
+    ctx.effect(() => () => { approvalRelay.abort.abort(); approvalRelay.pending.clear(); approvalRelay.answering.clear() }, `${PLUGIN_NAME}.approval-relay()`);
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['connection', 'typertGateway'], (scope) => {
+        try {
+          approvalRelay.peer = scope.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'answer' })
+          approvalRelay.gateway = scope.typertGateway
+        } catch (error) {
+          approvalRelay.lastError = `peer_failed:${boundedText(error?.message).slice(0, 120)}`
+          logWarn(`approval gateway peer creation failed code=${safeErrorCode(error)}`)
+        }
+        void runApprovalGatewaySubscription(scope)
+      })
+    }
   } catch (error) {
     closing = true;
     try { server.closeAllConnections?.(); server.close(); } catch { /* ignore */ }

@@ -128,6 +128,11 @@
 - **验证边界**：app成功反馈证明`setPrimaryClip`正常返回；adb shell `cmd clipboard get`在此F300返回“No shell command implementation.”，`service call clipboard`以uid2000仅得包属主诊断，**未从shell独立读回并比对剪贴板字节**，不夸称外部内容校验。真机只点助手消息卡；用户消息文案纯单测覆盖、同复制路径，未单独真机点按。无剪贴板清理按钮；无批量复制/导出/搜索、编辑删除撤回重试/审批、Markdown/附件。
 - **验证/产物**：全量JVM fresh72 suites/347 tests/0 failed；桥接未改39/39（刷新时间戳）；gate43/43；Gradle1m59s。kiosk`4cc4133365113e91b53060783b0dfcf181b84e7c38fa8989f44cbe36fe7da315`（297,432,339B）；release`8e0199c2…`、standalone`27a65809…`（297,432,323B）；debug主树增量`5592e73a…`（448,585,880B待归一）。示例canonical`fb61a8a1…`、演示`d9e84729…`；源200/APK SHA一致，临时私钥删除。证据只记标签/长度，私密截图ignored。
 
+## R172 已落地：F300 真机交互式工具审批（2026-12-26，用户授权使用当前绑定会话）
+
+R172 让 F300 真正处理 DSH 交互式工具审批；桥接不抢瀑布 answerer，而以 owner peer 接入官方 typertGateway `$events` 共享通道。桌面与 F300 都是客户端，官方网关首个 `$events/result` 结算并广播 cancel，其他端撤卡；事件以唯一 eventId 标识，提交只一次、非 pending 或不确定不自动重试。F300 设置新增「工具审批」：仅读取当前绑定会话待办，展示工具名/理由；「允许一次」必须二次确认，「拒绝」也确认。真实 F300 t207：账号当前会话出现真实 pwsh 越界写审批，F300 显示「待处理1项」→自绘菜单→确认「允许一次工具调用？」→点允许→TeToast「已提交『允许一次』，由 DSH 网关结算；其他客户端将自动收卡。」，待办归零，主机实际生成探针文件并完成回合；随后恢复 danger-full-access、删除探针文件/临时测试入口。桥接单测 **40/40**（新增真实 fanout 模型：session隔离、一次提交同peer、迟到409、桌面已答不冒领），全量 JVM fresh **73 suites/350 tests**（新增审批模型/文案/MockWebServer3项），gate仍43/43，最终kiosk `97a65dbd…`（297,448,723B）已安装base SHA一致。边界：真实设备只点允许一次；拒绝/并发桌面点击/超时/不确定结果由 mock/代码路径覆盖；审批帧只有工具名/callId/reason无完整参数，不能当完整风险审阅；消息编辑删除/搜索等仍未实现。
+
+
 ## 下一批：DSH 完整体验设计（语音优先）
 
 ### 1. 消息排队 / 编辑 / 删除 / 立即插话

@@ -84,6 +84,16 @@ class TeSettingsActivity : Activity() {
     private var sessionModelBusy = false
     private var sessionModelError = ""
     private var sessionModelLoadTicket = 0
+    /** R172: pending tool approvals relayed through official DSH gateway events; tap-only decisions. */
+    private lateinit var approvalSub: TextView
+    private lateinit var approvalButton: TextView
+    private var approvals: List<DshPendingApproval> = emptyList()
+    private var approvalChannelReady = false
+    private var approvalLoading = false
+    private var approvalBusy = false
+    private var approvalLoaded = false
+    private var approvalError = ""
+    private var approvalLoadTicket = 0
     private var teamState: Boolean? = null
     private var teamLive = true
     private var teamPersisted = true
@@ -211,6 +221,7 @@ class TeSettingsActivity : Activity() {
         renderAgentSummary()
         if (::modelSub.isInitialized && !modelLoading && !modelBusy) loadModelCatalog()
         if (::sessionModelSub.isInitialized && !sessionModelLoading && !sessionModelBusy) loadSessionModel()
+        if (::approvalSub.isInitialized && !approvalLoading && !approvalBusy) loadPendingApprovals()
         if (::teamSub.isInitialized && !teamLoading && !teamBusy) loadTeamState()
         if (::contextSub.isInitialized) {
             if (contextBusy) {
@@ -413,6 +424,10 @@ class TeSettingsActivity : Activity() {
                 startActivity(Intent(this@TeSettingsActivity, TeTranscriptActivity::class.java))
             }
             rows.addView(transcript.first)
+            val approvals = deviceRow("lock", "工具审批", "正在读取官方网关的待处理审批…", "读取中…") { onApprovalRowClick() }
+            approvalSub = approvals.second
+            approvalButton = approvals.third
+            rows.addView(approvals.first)
             addView(rows)
         }
 
@@ -700,6 +715,135 @@ class TeSettingsActivity : Activity() {
                         loadModelCatalog()
                     }
                 }
+            }
+        }
+    }
+
+    // R172: interactive tool approvals shared through official DSH gateway $events.
+    private fun renderApprovalState() {
+        if (!::approvalSub.isInitialized) return
+        approvalSub.setTextColor(palette.muted)
+        val (label, enabled) = when {
+            approvalBusy -> "提交中…" to false
+            approvalLoading -> "读取中…" to false
+            !approvalLoaded -> "重试" to true
+            !approvalChannelReady -> "不可用" to false
+            approvals.isNotEmpty() -> "查看" to true
+            else -> "刷新" to true
+        }
+        approvalSub.text = when {
+            approvalLoading -> "正在读取官方网关的待处理审批…"
+            approvalBusy -> "正在向 DSH 官方网关提交本次决定…"
+            !approvalLoaded -> "读取失败：$approvalError".take(90)
+            !approvalChannelReady -> "官方审批通道尚未就绪 · 桌面审批不受影响"
+            approvals.isNotEmpty() -> "待处理 ${approvals.size} 项 · 点按允许一次或拒绝，先答生效"
+            else -> "当前会话没有待处理审批 · 桌面可同时处理"
+        }
+        if (approvals.isNotEmpty() && !approvalBusy) approvalSub.setTextColor(palette.danger)
+        approvalButton.contentDescription = when {
+            approvals.isNotEmpty() -> "工具审批，当前有${approvals.size}项待处理，点按查看"
+            else -> "工具审批：${approvalSub.text}"
+        }
+        setApprovalButton(label, enabled)
+    }
+
+    private fun setApprovalButton(label: String, enabled: Boolean) {
+        if (!::approvalButton.isInitialized) return
+        approvalButton.text = label
+        approvalButton.isEnabled = enabled
+        approvalButton.alpha = if (enabled) 1f else 0.5f
+        approvalButton.setTextColor(palette.onCard)
+    }
+
+    private fun loadPendingApprovals() {
+        if (approvalLoading || approvalBusy) return
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) {
+            approvals = emptyList()
+            approvalLoaded = true
+            approvalChannelReady = false
+            approvalError = ""
+            renderApprovalState()
+            return
+        }
+        approvalLoading = true
+        approvalError = ""
+        val ticket = ++approvalLoadTicket
+        renderApprovalState()
+        dshExecutor.execute {
+            val result = aiClient.fetchPendingApprovals(cfg, sid)
+            handler.post {
+                if (isDestroyed || ticket != approvalLoadTicket) return@post
+                approvalLoading = false
+                if (result.ok) {
+                    approvalLoaded = true
+                    approvalChannelReady = result.channelReady
+                    approvals = result.pending
+                    approvalError = ""
+                } else {
+                    approvalLoaded = false
+                    approvalChannelReady = false
+                    approvalError = result.errorMessage.ifBlank { "无法读取审批待办。" }
+                }
+                renderApprovalState()
+            }
+        }
+    }
+
+    private fun onApprovalRowClick() {
+        if (approvalBusy) { TeToast.show(this, "正在提交审批决定，请稍候…"); return }
+        if (approvalLoading) { TeToast.show(this, "正在读取审批待办，请稍候…"); return }
+        if (!approvalLoaded) { loadPendingApprovals(); return }
+        if (!approvalChannelReady) { TeToast.show(this, "官方审批网关通道尚未就绪；请先在桌面处理，F300 稍后刷新。", 3400L); return }
+        if (approvals.isEmpty()) { loadPendingApprovals(); TeToast.show(this, "当前绑定会话没有待处理审批，已刷新。", 2400L); return }
+        val menu = TeMenu(this, "工具审批 · ${approvals.size} 项待处理", "仅当前会话 · 先答生效，桌面与其他客户端会自动撤卡")
+        for (item in approvals) {
+            val reason = DshApprovalFormat.reason(item).replace('\n', ' ').take(52)
+            menu.option("允许一次 · ${item.toolName}", "仅本次调用，需再确认 · $reason", primary = false) {
+                menu.dismiss(); confirmApproval(item, allow = true)
+            }
+            menu.option("拒绝 · ${item.toolName}", "拒绝此次调用 · $reason", primary = false) {
+                menu.dismiss(); confirmApproval(item, allow = false)
+            }
+        }
+        menu.option("刷新状态", "重新读取官方网关待办；不会提交任何决定") { menu.dismiss(); loadPendingApprovals() }
+        menu.option("关闭", "不提交任何决定") { menu.dismiss() }
+        menu.show()
+    }
+
+    private fun confirmApproval(item: DshPendingApproval, allow: Boolean) {
+        val title = if (allow) "允许一次工具调用？" else "拒绝此次工具调用？"
+        val message = if (allow) DshApprovalFormat.allowMessage(item) else DshApprovalFormat.rejectMessage(item)
+        TeDialogs.confirm(this, title = title, message = message,
+            positive = if (allow) "允许一次" else "拒绝此次调用", negative = "取消",
+            destructive = allow, onPositive = { performApproval(item, if (allow) "allowed-once" else "rejected") })
+    }
+
+    private fun performApproval(item: DshPendingApproval, decision: String) {
+        if (approvalBusy || approvalLoading) { TeToast.show(this, "正在处理审批，请稍候…"); return }
+        val agent = runtime.current()
+        val sid = agent?.let { sessionStore.sessionId(it.agentId) }.orEmpty()
+        val cfg = if (agent != null) AppConfig.load(this).forDshAgent(agent) else null
+        if (cfg == null || sid.isBlank()) { TeToast.show(this, "当前会话绑定不可用，无法提交审批。"); return }
+        approvalBusy = true
+        renderApprovalState()
+        TeToast.show(this, if (decision == "allowed-once") "正在向 DSH 官方网关提交「允许一次」…" else "正在向 DSH 官方网关提交「拒绝此次调用」…", 2600L)
+        dshExecutor.execute {
+            val result = aiClient.respondToApproval(cfg, sid, item.eventId, decision)
+            handler.post {
+                if (isDestroyed) return@post
+                approvalBusy = false
+                if (result.ok && result.confirmed) {
+                    approvals = approvals.filterNot { it.eventId == item.eventId }
+                    renderApprovalState()
+                    TeToast.show(this, result.message.ifBlank { "审批决定已提交 DSH 官方网关。" }, 4400L)
+                } else {
+                    renderApprovalState()
+                    TeToast.show(this, "审批未确认：${result.errorMessage.ifBlank { "请刷新状态。" }}", 5000L)
+                }
+                loadPendingApprovals()
             }
         }
     }
@@ -2285,6 +2429,7 @@ class TeSettingsActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         modelLoadTicket++
         sessionModelLoadTicket++
+        approvalLoadTicket++
         teamLoadTicket++
         contextLoadTicket++
         permissionLoadTicket++

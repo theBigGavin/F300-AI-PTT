@@ -45,6 +45,13 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
         .callTimeout(COMPACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
+    /** R172: approval decisions are one-shot; never transparently retry an uncertain submission. */
+    private val approvalClient = client.newBuilder()
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
     fun cancel() {
         val call = activeCall
         activeCall = null
@@ -616,6 +623,44 @@ class OpenAiClient(private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS) {
             }
         } catch (_: Throwable) {
             HostAttachmentDownload(ok = false, errorCode = "network", errorMessage = "下载主机附件失败，请检查连接后重试。")
+        }
+    }
+
+    /** R172: list pending tool approvals for the bound session from the official gateway relay. */
+    internal fun fetchPendingApprovals(config: AppConfig, sessionId: String): DshApprovalList {
+        if (config.testMode) return DshApprovalList(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH。")
+        if (sessionId.isBlank()) return DshApprovalList(ok = false, errorCode = "no_session", errorMessage = "当前会话尚未建立。")
+        return try {
+            val sid = java.net.URLEncoder.encode(sessionId.trim(), "UTF-8")
+            val request = Request.Builder().url(bridgeRoot(config.baseUrl) + "/shengtan/approvals?sessionId=$sid")
+                .header("Authorization", "Bearer ${config.apiKey}").get().build()
+            approvalClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) DshApprovalJson.parseList(body)
+                else DshApprovalJson.errorList(body, "http_${response.code}", "无法读取待处理审批（HTTP ${response.code}）。")
+            }
+        } catch (_: Throwable) {
+            DshApprovalList(ok = false, errorCode = "network", errorMessage = "无法连接 DSH 桥接读取审批待办。")
+        }
+    }
+
+    /** R172: submit exactly one decision for one gateway eventId; uncertain results are not retried. */
+    internal fun respondToApproval(config: AppConfig, sessionId: String, eventId: String, decision: String): DshApprovalDecisionResult {
+        if (config.testMode) return DshApprovalDecisionResult(ok = false, errorCode = "test_mode", errorMessage = "本机测试模式不连接 DSH。")
+        if (sessionId.isBlank() || eventId.isBlank()) return DshApprovalDecisionResult(ok = false, errorCode = "invalid_approval", errorMessage = "审批待办标识无效。")
+        if (decision != "allowed-once" && decision != "rejected") return DshApprovalDecisionResult(ok = false, errorCode = "invalid_approval_decision", errorMessage = "审批决定无效。")
+        return try {
+            val payload = JSONObject().put("sessionId", sessionId.trim()).put("eventId", eventId).put("decision", decision)
+            val request = Request.Builder().url(bridgeRoot(config.baseUrl) + "/shengtan/approval")
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA)).build()
+            approvalClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) DshApprovalJson.parseDecision(body)
+                else DshApprovalJson.errorDecision(body, "http_${response.code}", "审批提交未被主机接受（HTTP ${response.code}）。")
+            }
+        } catch (_: Throwable) {
+            DshApprovalDecisionResult(ok = false, errorCode = "network_unconfirmed", errorMessage = "审批提交结果未确认，未自动重试；请刷新状态并以桌面/DSH会话为准。")
         }
     }
 
