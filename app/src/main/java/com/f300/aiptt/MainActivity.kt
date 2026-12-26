@@ -41,6 +41,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private val recorder = PttRecorder()
     private val player = SpeechPlayer()
     private val aiClient = OpenAiClient()
+    /** R182: in-process instrumentation can route only its isolated test turns to a loopback server. */
+    private var directAiForTest = false
     private val asrExecutor = VoiceThreads.single("f300-asr", Process.THREAD_PRIORITY_FOREGROUND)
     private val ttsExecutor = VoiceThreads.single("f300-tts-loader", Process.THREAD_PRIORITY_FOREGROUND)
     private val aiExecutor = VoiceThreads.single("f300-ai-network", Process.THREAD_PRIORITY_BACKGROUND)
@@ -878,6 +880,11 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         stopSpeaking()
     }
 
+    /** R182: keep an instrumented slow-backend test independent from any bound desktop Agent. */
+    fun useDirectAiForTest() {
+        directAiForTest = true
+    }
+
     fun isEngineReadyForTest(): Boolean = engineReady
 
     fun isSpeakingForTest(): Boolean = speaking
@@ -1217,7 +1224,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         if (text.isBlank() || sending || recognizing || recording || newChatConfirming) return
         config = AppConfig.load(this)
         AgentLinkTracker.syncConfig(config)
-        val agent = runtime.current()
+        val agent = if (directAiForTest) null else runtime.current()
         if (agent == null && !config.isAiConfigured) {
             showError("尚未配置 AI 接口，也未绑定 Agent。草稿已保留；可先绑定 DSH Agent 或使用本机测试模式。")
             return
