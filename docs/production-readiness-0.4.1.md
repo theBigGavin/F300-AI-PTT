@@ -670,3 +670,7 @@ R178 合成语音验收发现并修复真实生产崩溃：真实本机合成语
 ## R183 增量：立即插话客户端确定性通过
 
 R183 按用户授权B在F300完成确定性慢后端立即插话真机instrumentation：`VoiceInterjectInstrumentedTest`取消@Ignore，临时安装releaseTest APK、force-stop并隔离直连loopback；备份加密会话/配置/UI偏好并在finally恢复。loopback首答故意延迟6.5秒，第二答180ms；测试通过（**OK (1 test)，12.64s**）：首稿发送在途→第二稿进入到队列（可见排队中1条、草稿清空、仅1个HTTP请求）；调用真实可见可点的声谈自绘「立即插话」后同步退出旧发送态、显示「已打断上一轮」；队列短句成为替代请求并只持久化一次 `NEW_INTERJECT_REPLY_OK`；超过原6.5秒延迟后旧 `OLD_STALLED_REPLY_MUST_NOT_BE_SAVED` 从未入库，HTTP总尝试恰2次无重试。修复了测试自身3个问题：ActivityScenario主线程常驻ticker等待超时→手动启动；HTTP Content-Length按UTF8字符读取中文body挂起→ISO-8859-1按字节；误把第二请求历史中的首轮prompt当重试→精确核对两次请求顶层正文。恢复：卸载测试APK、复位键并重启，MainActivity t246/LOCKED/100%，生产旧会话及DSH-LOCAL绑定保留、无隔离测试串写入，ASR/TTS IDLE草稿空，主机health200。全量JVM fresh73 suites/350 tests、桥接41/41、gate43/43；kiosk仍`26fda93d…`，仅测试APK更新。**验证边界**：确定性证明了F300侧立即插话按钮/客户端取消/旧回调抑制/队列替换/新回复落库；不证明真实远端DSH模型断开后立即停止内部计算（桥接onClose会abort AbortController并协作调用agent.cancel），R181真实主机表现仍提示服务端取消/并发回合语义需单独核对。R182/R183克隆归一待后续。
+
+## R184 增量：断连取消传播单测
+
+R184 新增桥接真实HTTP客户端断开单测：真实本地桥接+受控停滞Agent，客户端fetch在followup在途后由AbortController断开，客户端收到AbortError；桥接恰好一次调用`agent.cancel({kind:"hook",reason:"a2ui-bridge client_closed"})`、恰好一次dispose句柄，之后`/health`仍200，无超时强杀、无重复取消。桥接单测 **42/42通过**，release管线Gradle3秒/总27秒、BRIDGE42/42、gate43/43；仅测试与证据变化，六项APK哈希与R183归一结果完全相同。结合R183，现在确定性证据覆盖两端契约：F300客户端立即插话会取消旧HTTP并抑制旧回调，桥接检测真实断连后传播一次协作取消并释放句柄。**边界仍是远端DSH真实模型内部计算的停止速度/回合并发隔离**：mock的cancel同步完成，不能量化真实模型何时停止消耗或是否仍产生后台输出；R181真实主机两用户回合迹象仍需单独集成核对。无新生产代码/APK，R184测试文件变更未单跑克隆（二进制未变）。

@@ -396,6 +396,53 @@ await test('timeout cancels the real agent activity with hook cause, returns 504
   return { status: 504, code: 'upstream_timeout', cancelCause: { kind: 'hook', reason: 'a2ui-bridge timeout' }, serverHealthyAfter: true };
 });
 
+await test('client disconnect maps to one hook cancellation with client_closed cause, disposes the live turn, and keeps bridge healthy', async () => {
+  const bridge = await startBridge({
+    config: { timeoutMs: 0 },
+    createAgent(options, state) {
+      const idle = deferred();
+      return {
+        agent: {
+          id: options.sessionId,
+          followup() { state.connectedTurnStarted = true; },
+          whenIdle: () => idle.promise,
+          cancel(cause) { state.cancelled.push({ cause }); idle.resolve(); },
+          session: {
+            async readEvents() {
+              return [{ type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'a2ui-bridge client_closed' } } } }];
+            },
+          },
+        },
+        async dispose() { state.disposedSessions.push(options.sessionId); },
+      };
+    },
+  });
+  try {
+    const controller = new AbortController();
+    const pending = fetch(`${bridge.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: '模拟 F300 立即插话时取消在途请求' }] }),
+      signal: controller.signal,
+    }).then(() => ({ ended: false }), (error) => ({ ended: true, name: error?.name }));
+    await waitFor(() => bridge.state.connectedTurnStarted === true, 'real stalled agent followup');
+    assert.equal(bridge.state.cancelled.length, 0, 'in-flight turn is still running before client disconnect');
+    assert.equal(bridge.state.disposedSessions.length, 0, 'live handle is not disposed before disconnect');
+    controller.abort();
+    const outcome = await pending;
+    assert.equal(outcome.ended, true);
+    assert.equal(outcome.name, 'AbortError', 'client observes aborted HTTP, not a fabricated successful reply');
+    await waitFor(() => bridge.state.cancelled.length === 1, 'agent.cancel after client disconnect');
+    assert.deepEqual(bridge.state.cancelled[0].cause, { kind: 'hook', reason: 'a2ui-bridge client_closed' });
+    await waitFor(() => bridge.state.disposedSessions.length === 1, 'live turn handle disposed after disconnect');
+    await sleep(40);
+    assert.equal(bridge.state.cancelled.length, 1, 'disconnect cancellation is delivered exactly once');
+    const health = await fetch(`${bridge.url}/health`);
+    assert.equal(health.status, 200);
+    return { disconnectObserved: true, cancelCause: { kind: 'hook', reason: 'a2ui-bridge client_closed' }, cancelCount: 1, disposed: true, bridgeHealthyAfter: true };
+  } finally { await bridge.stop(); }
+});
+
 await test('maxConcurrent rejects excess request with 429 while first still completes; each accepted request gets its own session', async () => {
   const gates = new Map();
   const bridge = await startBridge({
