@@ -496,3 +496,7 @@ R181 真机尝试合成语音立即插话：第一轮长计数请求发送后，
 ## R182 确定性立即插话instrumentation（WIP，@Ignore未计验证）
 
 R182 按用户选择A尝试确定性慢后端立即插话验收：编写实验性`VoiceInterjectInstrumentedTest`（标记`@Ignore`，未计通过）与仅进程内测试开关`useDirectAiForTest`（默认false，不改变正常绑定路径）。测试拟用loopback ServerSocket首答延迟6.5秒、第二答180ms，备份/恢复加密会话、config.json、UI偏好，真实MainActivity注入两稿并点击声谈自绘「立即插话」，断言旧回复不落库、新回复仅一次。实跑：ActivityScenario冷/热两次卡在45秒idle等待；改手动启动后成功到达Activity，但首轮虽显示直连AI发送态，loopback未在10秒内读到请求且可见树出现ASR ACTIVE残留。失败发生在行为断言前，属共享生产F300不够隔离的测试环境问题，不能作为产品通过或失败依据。已卸载测试APK、复位键并回到正常MainActivity t236，ASR/TTS IDLE草稿空LOCKED、health200。R182产物Kiosk`26fda93d…`等已构建安装但仅属WIP；无插话行为通过证据，仍需独立干净测试设备/测试包或用户明确授权B备份恢复。
+
+## R183 授权B确定性instrumentation通过：F300立即插话客户端路径
+
+R183 按用户授权B在F300完成确定性慢后端立即插话真机instrumentation：`VoiceInterjectInstrumentedTest`取消@Ignore，临时安装releaseTest APK、force-stop并隔离直连loopback；备份加密会话/配置/UI偏好并在finally恢复。loopback首答故意延迟6.5秒，第二答180ms；测试通过（**OK (1 test)，12.64s**）：首稿发送在途→第二稿进入到队列（可见排队中1条、草稿清空、仅1个HTTP请求）；调用真实可见可点的声谈自绘「立即插话」后同步退出旧发送态、显示「已打断上一轮」；队列短句成为替代请求并只持久化一次 `NEW_INTERJECT_REPLY_OK`；超过原6.5秒延迟后旧 `OLD_STALLED_REPLY_MUST_NOT_BE_SAVED` 从未入库，HTTP总尝试恰2次无重试。修复了测试自身3个问题：ActivityScenario主线程常驻ticker等待超时→手动启动；HTTP Content-Length按UTF8字符读取中文body挂起→ISO-8859-1按字节；误把第二请求历史中的首轮prompt当重试→精确核对两次请求顶层正文。恢复：卸载测试APK、复位键并重启，MainActivity t246/LOCKED/100%，生产旧会话及DSH-LOCAL绑定保留、无隔离测试串写入，ASR/TTS IDLE草稿空，主机health200。全量JVM fresh73 suites/350 tests、桥接41/41、gate43/43；kiosk仍`26fda93d…`，仅测试APK更新。**验证边界**：确定性证明了F300侧立即插话按钮/客户端取消/旧回调抑制/队列替换/新回复落库；不证明真实远端DSH模型断开后立即停止内部计算（桥接onClose会abort AbortController并协作调用agent.cancel），R181真实主机表现仍提示服务端取消/并发回合语义需单独核对。R182/R183克隆归一待后续。

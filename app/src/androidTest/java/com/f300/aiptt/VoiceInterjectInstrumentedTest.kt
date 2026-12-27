@@ -12,7 +12,6 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -35,7 +34,6 @@ import java.util.Collections
  * restored in finally so the user's real conversation and config remain unchanged.
  */
 @RunWith(AndroidJUnit4::class)
-@Ignore("R182 WIP: live Kiosk F300 manual Activity launch reached old capture overlay and loopback request did not arrive within 10s; test not yet counted as verification.")
 class VoiceInterjectInstrumentedTest {
     @Test
     fun interjectAbortsStalledTurnAndSendsQueuedDraft() {
@@ -142,7 +140,9 @@ class VoiceInterjectInstrumentedTest {
                 assertTrue("first optimistic user message remains in history", messages.any { it.role == "user" && it.content == firstText })
                 assertTrue("queued interjection persisted as replacement user turn", messages.any { it.role == "user" && it.content == queuedText })
                 assertTrue("action CTA hidden after new reply", !hasDescription(scenario, "取消发送"))
-                assertEquals("old request must not have been sent twice", 1, requestBodies.count { it.contains(firstText) })
+                assertEquals("exactly two HTTP attempts: one cancelled old request and one replacement", 2, requestBodies.size)
+                assertTrue("first HTTP attempt carried old prompt", requestBodies[0].contains(firstText) && !requestBodies[0].contains(queuedText))
+                assertTrue("second HTTP attempt is replacement and its history may include prior user turn", requestBodies[1].contains(queuedText))
             } finally {
                 try { scenario.onActivity { it.cancelSpeechForTest() } } catch (_: Throwable) {}
                 try { scenario.onActivity { it.finish() } } catch (_: Throwable) {}
@@ -161,7 +161,10 @@ class VoiceInterjectInstrumentedTest {
         try {
             socket.soTimeout = 6_000
             socket.use { s ->
-                val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
+                // HTTP Content-Length counts bytes, not decoded UTF-16 chars. ISO-8859-1 is a
+                // one-byte-per-char view for the ASCII headers and lets us read exactly N bytes
+                // before decoding the JSON body (which contains Chinese text) as UTF-8.
+                val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
                 var contentLength = 0
                 while (true) {
                     val line = reader.readLine() ?: break
@@ -175,7 +178,7 @@ class VoiceInterjectInstrumentedTest {
                     if (count < 0) break
                     read += count
                 }
-                requestBodies.add(String(body, 0, read))
+                requestBodies.add(String(body, 0, read).toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8))
                 if (index == 0) {
                     try { Thread.sleep(6_500) } catch (_: InterruptedException) { return@use }
                 } else {
