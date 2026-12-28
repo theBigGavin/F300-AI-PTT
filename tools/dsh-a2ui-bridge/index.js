@@ -3306,6 +3306,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
     try {
     let handle;
     let ownsHandle = false;
+    let waitLiveIdle = false;
       // Voice turns are plain conversation by default. A scoped, documented ToolRestriction
       // removes every inherited Host tool from this Agent only; it does not change other
       // sessions or the global registry.
@@ -3326,6 +3327,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
           handle = { agent: live };
           resumed = true;
           ownsHandle = false;
+          waitLiveIdle = true;
           logInfo(`session attached live id=${requestedSessionId}`);
         } else if (typeof ctx.agents.resume === 'function') {
           try {
@@ -3376,6 +3378,26 @@ async function runCompletion(prompt, entry, res, options = {}) {
           }
         }
       }
+      if (waitLiveIdle) {
+        // DSH accepts followup() while a desktop turn is still running, but the bridge cannot
+        // observe a completed queued turn reliably by sampling readEvents at the first idle edge:
+        // the current turn may end before the queued followup has actually started. Wait until
+        // the live Agent is idle before capturing baseline/followup. Until then entry.agent stays
+        // undefined, so cancelling this F300 waiter cannot cancel the unrelated desktop turn.
+        if (config.timeoutMs > 0) {
+          timer = setTimeout(() => entry.abort('timeout'), config.timeoutMs);
+          timer.unref?.();
+        }
+        try {
+          await waitForIdle(handle.agent, aborter.signal);
+        } catch (error) {
+          if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+          logWarn(`live session idle wait failed (${safeErrorCode(error)})`);
+          throw new BridgeError(500, 'session_wait_failed', 'The bridge could not wait for the selected live DSH session to become idle.', 'server_error');
+        }
+        if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+        logInfo(`session live idle ready id=${requestedSessionId}`);
+      }
       entry.handle = ownsHandle ? handle : undefined;
       entry.agent = handle.agent;
       entry.sessionId = handle.agent.id;
@@ -3395,7 +3417,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
 
       if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
 
-      if (config.timeoutMs > 0) {
+      if (config.timeoutMs > 0 && timer === undefined) {
         timer = setTimeout(() => entry.abort('timeout'), config.timeoutMs);
         timer.unref?.();
       }

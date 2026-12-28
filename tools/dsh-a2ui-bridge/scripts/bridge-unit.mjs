@@ -1060,6 +1060,7 @@ await test('X-F300-Session-Id attaches to an already-live desktop session instea
   const liveId = 'session-c97d40ae-f91b-4677-a3f1-f78f0fb6dcaf';
   const captured = { followups: [], cancelled: [], readCount: 0 };
   const idle = deferred();
+  idle.resolve();
   let events = [
     { type: 'turn/start', seq: 1, data: { turn: 1 } },
     { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', content: [{ type: 'text', text: '之前的真实桌面回复' }] }, usage: { inputTokens: 900, outputTokens: 90 } } },
@@ -1074,7 +1075,6 @@ await test('X-F300-Session-Id attaches to an already-live desktop session instea
         { type: 'assistant/message', seq: events.length + 2, data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '接续当前桌面对话的新回复' }] }, usage: { inputTokens: 12, outputTokens: 7 } } },
         { type: 'turn/end', seq: events.length + 3, data: { turn: 2, reason: { kind: 'completed' } } },
       ]);
-      idle.resolve();
     },
     whenIdle: () => idle.promise,
     cancel(cause) { captured.cancelled.push(cause); idle.resolve(); },
@@ -1103,6 +1103,52 @@ await test('X-F300-Session-Id attaches to an already-live desktop session instea
     assert.equal(health.status, 200);
   } finally { await bridge.stop(); }
   return { attachedToLiveSameId: true, resumes: 0, creations: 0, borrowedNotDisposed: true, noResetHeader: true };
+});
+
+await test('F300 voice sent while the selected live desktop turn is busy waits for idle, then follows up the same Agent without cancelling it', async () => {
+  const liveId = 'session-00000000-0000-0000-0000-000000000367';
+  const busy = deferred();
+  const captured = { followups: [], cancelled: [], reads: 0 };
+  const events = [
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', content: [{ type: 'text', text: '桌面正在进行中的回合' }] } } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+  ];
+  const live = {
+    id: liveId,
+    followup(message) {
+      captured.followups.push(message);
+      events.push(
+        { type: 'turn/start', seq: 4, data: { turn: 2 } },
+        { type: 'assistant/message', seq: 5, data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '桌面空闲后收到的 F300 新回复' }] } } },
+        { type: 'turn/end', seq: 6, data: { turn: 2, reason: { kind: 'completed' } } },
+      );
+    },
+    whenIdle: () => busy.promise,
+    cancel(cause) { captured.cancelled.push(cause); },
+    session: { async readEvents() { captured.reads += 1; return events.slice(); } },
+  };
+  const bridge = await startBridge({ liveAgents: new Map([[liveId, live]]), createAgent() { throw new Error('no fresh session allowed'); } });
+  try {
+    const pending = postChat(bridge.url, { messages: [{ role: 'user', content: '排队等待桌面当前回合完成' }] }, { headers: { 'X-F300-Session-Id': liveId } });
+    await sleep(90);
+    assert.equal(captured.followups.length, 0, 'must not submit followup while desktop turn is still busy');
+    assert.equal(bridge.state.creations.length, 0);
+    assert.equal(bridge.state.resumes.length, 0);
+    busy.resolve();
+    const response = await pending;
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get('x-dsh-session-id'), liveId);
+    assert.equal(response.headers.get('x-f300-session-reset'), null);
+    assert.equal(captured.followups.length, 1, 'F300 message submitted only after observed idle');
+    assert.equal(captured.followups[0].content[0].text, '排队等待桌面当前回合完成');
+    assert.ok(response.json.choices[0].message.content.includes('桌面空闲后收到的 F300 新回复'));
+    assert.equal(captured.cancelled.length, 0, 'waiting/subsequent turn must not cancel desktop Agent');
+    assert.equal(bridge.state.disposedSessions.length, 0);
+    assert.equal(bridge.state.creations.length, 0);
+    assert.ok(bridge.state.logs.some((line) => line.includes(`session live idle ready id=${liveId}`)));
+  } finally { await bridge.stop(); }
+  return { waitedForBusyDesktop: true, followupAfterIdle: true, sameLiveAgent: true, desktopNotCancelled: true };
 });
 
 await test('X-F300-Session-Id resumes the stored DSH session, sends only the new user text and reports only this turn usage', async () => {
