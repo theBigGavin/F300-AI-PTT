@@ -58,3 +58,9 @@
 
 - 新增 `DshOfficialVoiceTurnTest`：真实Android客户端对本地MockWebServer并发GET官方流、在snapshot回调POST official prompt，返回起点之后新official assistant文本，不带入旧回复/推理；409拒绝返回失败空回复无回退。
 - 官方协议/客户端/回合编排定向JVM共8/8通过。未构建安装APK，安装设备仍R185；真实主机回合仍待受控真机验证。
+
+## R192 发布候选与真机安装
+
+- warm retry BUILD SUCCESSFUL6s，BRIDGE46/46，gate43/43；kiosk SHA `00c8c11e…`已安装F300（MainActivity t252 LOCKED，实装base一致），发布清单已重签并校验。
+- 这是实验性官方语音回合首次上真机：用户下一句F300语音应走官方订阅+prompt。尚未收到真实主机新回合验收，不宣布完成；旧代理代码仍保留以便定位/回退。
+
