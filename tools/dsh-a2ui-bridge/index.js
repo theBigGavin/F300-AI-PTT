@@ -3304,7 +3304,8 @@ async function runCompletion(prompt, entry, res, options = {}) {
     let resumed = false;
 
     try {
-      let handle;
+    let handle;
+    let ownsHandle = false;
       // Voice turns are plain conversation by default. A scoped, documented ToolRestriction
       // removes every inherited Host tool from this Agent only; it does not change other
       // sessions or the global registry.
@@ -3315,20 +3316,33 @@ async function runCompletion(prompt, entry, res, options = {}) {
       // the new user message (DSH already owns the prior turns). If resume fails (deleted/corrupt
       // session, older runtime), fall back to a fresh session using the bounded prompt and tell
       // the client to replace its stored session id.
-      if (requestedSessionId !== '' && typeof ctx.agents.resume === 'function') {
-        try {
-          const resumeOptions = {
-            resumeSessionId: requestedSessionId,
-            agentOptions: { ...selection },
-            signal: aborter.signal,
-          };
-          if (restrictTools !== undefined) resumeOptions.setup = restrictTools;
-          handle = await ctx.agents.resume(resumeOptions);
+      if (requestedSessionId !== '') {
+        // A session opened by the desktop is already live in this Host and cannot be resumed a
+        // second time (the registry permits one entry per id). Attach to that exact live Agent
+        // instead of treating "already live" as failure and silently starting another session.
+        // We do not own this Agent, so it must never be disposed by this HTTP turn.
+        const live = liveAgentFor(requestedSessionId);
+        if (live !== undefined) {
+          handle = { agent: live };
           resumed = true;
-          logInfo(`session resumed id=${handle.agent.id}`);
-        } catch (error) {
-          if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
-          logWarn(`session resume failed requested=${requestedSessionId} (${safeErrorCode(error)}); starting a new session`);
+          ownsHandle = false;
+          logInfo(`session attached live id=${requestedSessionId}`);
+        } else if (typeof ctx.agents.resume === 'function') {
+          try {
+            const resumeOptions = {
+              resumeSessionId: requestedSessionId,
+              agentOptions: { ...selection },
+              signal: aborter.signal,
+            };
+            if (restrictTools !== undefined) resumeOptions.setup = restrictTools;
+            handle = await ctx.agents.resume(resumeOptions);
+            ownsHandle = true;
+            resumed = true;
+            logInfo(`session resumed id=${handle.agent.id}`);
+          } catch (error) {
+            if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
+            logWarn(`session resume failed requested=${requestedSessionId} (${safeErrorCode(error)}); starting a new session`);
+          }
         }
       }
       if (!resumed) {
@@ -3348,6 +3362,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
           };
           if (restrictTools !== undefined) createOptions.setup = restrictTools;
           handle = await ctx.agents.create(createOptions);
+          ownsHandle = true;
         } catch (error) {
           if (entry.abortKind !== null) throw abortKindToError(entry.abortKind);
           logWarn(`agent creation failed (${safeErrorCode(error)})`);
@@ -3361,7 +3376,7 @@ async function runCompletion(prompt, entry, res, options = {}) {
           }
         }
       }
-      entry.handle = handle;
+      entry.handle = ownsHandle ? handle : undefined;
       entry.agent = handle.agent;
       entry.sessionId = handle.agent.id;
       entry.resumed = resumed;

@@ -1,9 +1,9 @@
 {
   "versionCode": 38,
   "versionName": "0.4.1",
-  "sha256": "ef09b176149df833d1de590f058a0bd8c0bc9c3e7d0946430c4525f65b8f75b4",
+  "sha256": "76a4ea301e5846007d9da9a4276439b2f033e8397bea2ca2f74d4bc0def044e7",
   "size": 297448723,
   "apkUrl": "https://updates.example.invalid/F300-ShengTan-0.4.1-kiosk.apk",
-  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R178）：修复真实语音发送收到结构化VoiceReply后重启恢复崩溃循环：renderSurfaces统一挂载视图，assistantBubble仅普通回复自行挂载，VoiceReply不再重复addView。保留崩溃现场数据升级后正常恢复。其余同 R175。占位主机仅签名格式验证。",
-  "signature": "jyMPL5e0oUPT4XQtAypAKNgWBkx6zAlzIaUUWTF2u66Xj9XnTh/jGBlvbvyjMaUXMnugnu60xOhwOznVfIoPxc04dUon9Xbb+liMUnL5eKrKSoiGPUatSL7VqHrvpKPZqLtSyX96tDuFSQqmADpdSer3whEv3jF0LT5RGj66XO6aDL5TRq32hRrsA2ml5wk1jwP6GBUfBOBGim2R/h8LoBt8JKFW3UBsHFzZw9uJ/KXBFSvW7O4U4iAtBq9Pt6ooYqys7ynqQIc+LRTcc2+cGUrOXBJ7/jTUmbuZic4XER2kl2VRvuAgmcNWzbXQP0tVkNsRlAKF6NS2bfZxmvkU2g=="
+  "notes": "示例更新清单（0.4.1 / BUILD 38 最终构建 R185）：修复F300已切换到当前桌面会话但语音回复落入声谈目录新会话：桥接对requestedSessionId先查ctx.agents.get活会话，直接向同一live Agent followup并等待完成，不再重复resume失败后静默新建；不dispose借用的桌面Agent。真正resume失败仍兼容fallback并返回重置头，F300会明确TeToast告知原会话无法继续已新建。其余同R183。占位主机仅签名格式验证。",
+  "signature": "ZVPEGjJmPJCQn6r6IQjlkv6qMJhSvBCCPcIEuyXAa9vNPaGE2BsvWU+dTytSk5ntcSEuGdXLfxBoEIU65d+/gE+JfiHwbRECbMvuhlYQKnxsUIihwSqgEAci0MrkZWBFdq17ieNIHmpwU9LMkduJJHGmrbZuSBDqGlfTOB1NrvC08nEhFTgdQRAqAWRgLNnhvfNtfcKZP0u+ThnIGWLKycn8NRZ7UassfwQOE33TZaZ/Eh9jntPjEk/xkdhOdB5EsCF7weiLUKNrf0VRyJTb8gu33rUTjQPMFBcF3cRHha+2WK05xJ+KLHB5Kj+6rdhZfBDyGJf1RaX1vdTXcY9nZA=="
 }

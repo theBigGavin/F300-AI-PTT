@@ -1246,6 +1246,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         sendNoticeTarget = targetName
         sendStartedAt = SystemClock.elapsedRealtime()
         val turnId = "turn-" + java.util.UUID.randomUUID().toString()
+        var sessionWasReset = false
         activeTurnId = turnId
         progressConfig = agent?.let {
             config.copy(
@@ -1288,6 +1289,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                         workspaceId = if (storedSession.isBlank()) storedWorkspace else "",
                         turnId = turnId,
                     )
+                    sessionWasReset = result.sessionReset
                     if (result.sessionId.isNotBlank()) sessionStore.saveSession(agent.agentId, result.sessionId)
                     result.reply
                 } else {
@@ -1327,6 +1329,9 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     }
                     setIdleStatus()
                     render()
+                    if (sessionWasReset) {
+                        TeToast.show(this, "原会话无法继续，主机已新建会话；这条回复属于新会话。下一条语音将继续新会话。", 5200L)
+                    }
                     val speech = if (parsed.structured) parsed.speechText else parsed.plainText
                     if (speech.isNotBlank()) speak(speech)
                     // R149: after a completed turn, automatically send the next queued voice message.

@@ -1056,6 +1056,55 @@ await test('voice sessions run in the explicit workspace cwd, register/attach th
   return { workspaceCwd: true, attached: true, healthWorkspace: true };
 });
 
+await test('X-F300-Session-Id attaches to an already-live desktop session instead of creating a fresh one', async () => {
+  const liveId = 'session-c97d40ae-f91b-4677-a3f1-f78f0fb6dcaf';
+  const captured = { followups: [], cancelled: [], readCount: 0 };
+  const idle = deferred();
+  let events = [
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    { type: 'assistant/message', seq: 2, data: { message: { role: 'assistant', content: [{ type: 'text', text: '之前的真实桌面回复' }] }, usage: { inputTokens: 900, outputTokens: 90 } } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+  ];
+  const live = {
+    id: liveId,
+    followup(message) {
+      captured.followups.push(message);
+      events = events.concat([
+        { type: 'turn/start', seq: events.length + 1, data: { turn: 2 } },
+        { type: 'assistant/message', seq: events.length + 2, data: { message: { role: 'assistant', source: { provider: 'mock-provider', model: 'mock-model' }, content: [{ type: 'text', text: '接续当前桌面对话的新回复' }] }, usage: { inputTokens: 12, outputTokens: 7 } } },
+        { type: 'turn/end', seq: events.length + 3, data: { turn: 2, reason: { kind: 'completed' } } },
+      ]);
+      idle.resolve();
+    },
+    whenIdle: () => idle.promise,
+    cancel(cause) { captured.cancelled.push(cause); idle.resolve(); },
+    session: { async readEvents() { captured.readCount += 1; return events; } },
+  };
+  const bridge = await startBridge({
+    liveAgents: new Map([[liveId, live]]),
+    createAgent() { throw new Error('must not create a replacement session'); },
+  });
+  try {
+    const response = await postChat(bridge.url, { messages: [{ role: 'user', content: '继续当前对话' }] }, { headers: { 'X-F300-Session-Id': liveId, 'X-F300-Workspace-Id': 'workspace-must-not-be-used-for-live-attach' } });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get('x-dsh-session-id'), liveId, 'response must report the selected live session');
+    assert.equal(response.headers.get('x-f300-session-reset'), null, 'live attach must not signal a replacement session');
+    assert.equal(bridge.state.resumes.length, 0, 'already-live session must not be resumed twice');
+    assert.equal(bridge.state.creations.length, 0, 'already-live session must never create another session/workspace');
+    assert.equal(captured.followups.length, 1);
+    assert.equal(captured.followups[0].content[0].text, '继续当前对话', 'existing live session receives only the new user text');
+    assert.ok(response.json.choices[0].message.content.includes('接续当前桌面对话的新回复'));
+    assert.equal(bridge.state.disposedSessions.length, 0, 'borrowed desktop Agent must never be disposed by voice HTTP turn');
+    assert.equal(captured.cancelled.length, 0);
+    assert.ok(captured.readCount >= 2, 'bridge reads baseline and new events from same live Agent');
+    assert.ok(bridge.state.logs.some((line) => line.includes(`session attached live id=${liveId}`)));
+    assert.ok(!bridge.state.logs.some((line) => line.includes('starting a new session')), 'no silent fresh fallback');
+    const health = await fetch(`${bridge.url}/health`);
+    assert.equal(health.status, 200);
+  } finally { await bridge.stop(); }
+  return { attachedToLiveSameId: true, resumes: 0, creations: 0, borrowedNotDisposed: true, noResetHeader: true };
+});
+
 await test('X-F300-Session-Id resumes the stored DSH session, sends only the new user text and reports only this turn usage', async () => {
   const storedId = 'session-11111111-2222-3333-4444-555555555555';
   const captured = {};
