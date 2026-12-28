@@ -123,3 +123,7 @@
 - HEAD `b5799ba…` mainDirty=False，克隆BUILD SUCCESSFUL15m49s，BRIDGE46/46、gate43/43，compared6五项匹配。
 - debug归一`fbe8b95b…`（447,975,509B）后重跑warm发布管线5s，六项SHA全部匹配克隆；F300安装kiosk`610795…`对应已真机通过只播最终答复的版本。
 
+### R197 全量 JVM 回归
+
+- 19:01 fresh `:app:testDebugUnitTest --rerun-tasks`：BUILD SUCCESSFUL4m58s，**77 suites / 361 tests / 0 failures / 0 errors / 0 skipped**。包含新增官方协议、传输、时间线、最终回复回合编排测试；此前定向11/11、桥接46/46、gate43/43、克隆六项保持。
+
