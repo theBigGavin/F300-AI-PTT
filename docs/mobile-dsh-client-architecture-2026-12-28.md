@@ -89,3 +89,10 @@
 - 修正 `DshOfficialProtocol.visible` 只显示`source.kind=="user"`的用户输入，避免持续订阅把目标轮次/时间包装渲染为气泡；定向官方JVM11/11通过。
 - 仅源码/测试，未重装APK；设备仍R193已验证版本，持续后台观察器尚未接入。
 
+## R196 用户决定：后台允许、只展示不自动朗读；常驻观察器首装
+
+- 用户明确：只展示不自动朗读；允许常驻通知保持后台连接；测试由电脑端发。
+- 在既有Kiosk前台VoiceResidentService中加入DshOfficialObserver：官方session/follow快照建基线，仅投递之后真实用户输入/正式助手最终文本；不prompt、不建会话、不调用speak。MainActivity收到后仅追加自绘界面与本地显示缓存，不自动朗读。
+- R196 kiosk `2845fdc4…`已安装F300 t258 LOCKED，build warm retry成功bridge46/46 gate43/43，签名清单已发布。
+- **尚未观察安装后的真实桌面主动消息到达F300，也缺专门单元/真机验证、回显竞争与断线重连测试、克隆归一。**
+

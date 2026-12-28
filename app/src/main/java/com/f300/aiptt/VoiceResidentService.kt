@@ -22,6 +22,7 @@ import android.util.Log
 class VoiceResidentService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var foreground = false
+    private val officialObserver by lazy { DshOfficialObserver(applicationContext) }
     private val recoverUi = Runnable {
         if (AppPreferences.kioskEnabled(this) && !mainActivityAlive) openMainActivity()
     }
@@ -37,6 +38,7 @@ class VoiceResidentService : Service() {
         when (intent?.action) {
             ACTION_BOOT -> scheduleUiRecovery(BOOT_RECOVERY_DELAY_MS)
             ACTION_RECOVER -> scheduleUiRecovery(RECOVERY_DELAY_MS)
+            ACTION_OFFICIAL_SYNC -> { officialObserver.start(); officialObserver.refresh() }
             ACTION_START -> Unit
             null -> scheduleUiRecovery(RECOVERY_DELAY_MS)
         }
@@ -52,6 +54,7 @@ class VoiceResidentService : Service() {
     }
 
     override fun onDestroy() {
+        officialObserver.stop()
         handler.removeCallbacksAndMessages(null)
         val shouldRecover = AppPreferences.kioskEnabled(this)
         if (shouldRecover) scheduleServiceRestart(applicationContext)
@@ -118,6 +121,7 @@ class VoiceResidentService : Service() {
         private const val ACTION_START = "com.f300.aiptt.action.START"
         private const val ACTION_BOOT = "com.f300.aiptt.action.BOOT"
         private const val ACTION_RECOVER = "com.f300.aiptt.action.RECOVER"
+        private const val ACTION_OFFICIAL_SYNC = "com.f300.aiptt.action.OFFICIAL_SYNC"
         private const val RECOVERY_DELAY_MS = 600L
         private const val BOOT_RECOVERY_DELAY_MS = 1_500L
 
@@ -137,6 +141,13 @@ class VoiceResidentService : Service() {
         fun recover(context: Context) {
             if (!AppPreferences.kioskEnabled(context)) return
             context.startService(Intent(context, VoiceResidentService::class.java).setAction(ACTION_RECOVER))
+        }
+
+        /** R196: MainActivity asks the already-resident kiosk service to attach the display-only
+         * official observer for the currently selected session. No speech is initiated here. */
+        fun refreshOfficialSync(context: Context) {
+            if (!AppPreferences.kioskEnabled(context)) return
+            try { context.startService(Intent(context, VoiceResidentService::class.java).setAction(ACTION_OFFICIAL_SYNC)) } catch (_: Throwable) {}
         }
 
         fun startAfterBoot(context: Context) {

@@ -43,6 +43,24 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private val aiClient = OpenAiClient()
     private val officialClient = DshOfficialSessionClient()
     private val officialVoice = DshOfficialVoiceTurn(officialClient)
+    // R196: desktop-originated official turns are shown only. This listener never calls speak().
+    private val officialDisplayListener: (DshOfficialVisibleTurn) -> Unit = { turn ->
+        handler.post {
+            if (isDestroyed || isFinishing) return@post
+            // Own official voice turn is already rendered optimistically and answered on screen.
+            // Suppress the parallel observer copy while this app is recording/recognizing/sending.
+            if (sending || recording || recognizing) return@post
+            val role = if (turn.role == "assistant") "assistant" else "user"
+            val official = DshOfficialVisibleTurn(turn.seq, turn.time, role, turn.text)
+            store.append(ChatMessage(role, turn.text, if (turn.time > 0L) turn.time else System.currentTimeMillis()))
+            if (role == "user") screen.addUserMessage(turn.text, official.time)
+            else screen.addPlainAssistantReply(turn.text, official.time, "")
+            notice = "已同步桌面新消息（仅展示，不自动朗读）"
+            AgentLinkTracker.markOnline()
+            setIdleStatus()
+            render()
+        }
+    }
     /** R182: in-process instrumentation can route only its isolated test turns to a loopback server. */
     private var directAiForTest = false
     private val asrExecutor = VoiceThreads.single("f300-asr", Process.THREAD_PRIORITY_FOREGROUND)
@@ -247,6 +265,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
             }
         }
         restoreConversation()
+        runtime.current()?.let { VoiceResidentService.refreshOfficialSync(this) }
         setIdleStatus()
         updateAgentLabel()
         screen.refreshSystemStatus()
@@ -271,8 +290,10 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 recreate()
                 return
             }
-            runtime = TeAgentRuntime.shared(applicationContext)
-            updateAgentLabel()
+        runtime = TeAgentRuntime.shared(applicationContext)
+        DshOfficialInbox.register(officialDisplayListener)
+        runtime.current()?.let { if (sessionStore.sessionId(it.agentId).isNotBlank()) VoiceResidentService.refreshOfficialSync(this) }
+        updateAgentLabel()
             screen.refreshSystemStatus()
             screen.startClock()
             if (!speaking) ttsLed.idle()
@@ -1544,6 +1565,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     }
 
     override fun onDestroy() {
+        DshOfficialInbox.unregister(officialDisplayListener)
         stopDeleteKeyRepeat()
         unlockReceiver?.let { unregisterReceiver(it) }
         unlockReceiver = null
