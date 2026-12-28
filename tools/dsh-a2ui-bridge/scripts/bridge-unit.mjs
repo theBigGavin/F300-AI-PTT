@@ -2271,6 +2271,41 @@ await test('session model API reads/selects the Agent-owned model choice with ca
   return { readCurrent: true, sameNoop: true, switchedOnlySession: true, globalUntouched: true, errorRedacted: true };
 });
 
+await test('official prompt transport submits exact session/prompt input for a live desktop session without creating a reply', async () => {
+  const token = '9'.repeat(32);
+  const sid = 'session-00000000-0000-0000-0000-000000000819';
+  const calls = [];
+  const peer = { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal };
+  const gateway = {
+    wireStream: { async open(_e, _p, _u, _peer, signal) { return (async function* () { yield { type: 'ready', clientId: 'official-client' }; await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })); })(); } },
+    async dispatchRpc(endpoint, envelope, _signal, sentPeer) { calls.push({ endpoint, args: envelope.args, peer: sentPeer }); return endpoint === 'session/prompt' ? { ok: true, value: { accepted: true } } : { ok: false }; },
+  };
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-official-prompt-none.json') }, liveAgents: new Map([[sid, { id: sid }]]), approvalGateway: { connection: { createPeer: () => peer }, gateway } });
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  try {
+    for (let i = 0; i < 30; i++) { if ((await (await fetch(`${bridge.url}/shengtan/approvals?sessionId=${sid}`, { headers: auth })).json()).channelReady) break; await sleep(20); }
+    const post = (body, headers = auth) => fetch(`${bridge.url}/shengtan/official/prompt`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal((await post({ sessionId: sid, text: '你好' }, { 'Content-Type': 'application/json' })).status, 401);
+    assert.equal((await post({ sessionId: 'session-00000000-0000-0000-0000-000000000999', text: '不能离线新建' })).status, 409);
+    assert.equal((await post({ sessionId: sid, text: '你好', mode: 'replace-history' })).status, 400);
+    assert.equal((await post({ sessionId: sid, text: '   ' })).status, 400);
+    assert.equal(calls.length, 0);
+    const response = await post({ sessionId: sid, text: '  语音转写内容  ', mode: 'queue' });
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = await response.json();
+    assert.equal(result.accepted, true);
+    assert.equal(result.transport, 'official-session-prompt');
+    assert.equal(result.sessionId, sid);
+    assert.match(result.requestId, /^[0-9a-f-]{36}$/);
+    assert.equal('choices' in result, false, 'transport never generates an assistant response');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].endpoint, 'session/prompt');
+    assert.equal(calls[0].peer, peer);
+    assert.deepEqual(calls[0].args, { request: { requestId: result.requestId, sessionId: sid, mode: 'queue', content: [{ type: 'text', text: '语音转写内容' }] } });
+  } finally { await bridge.stop(); }
+  return { officialEndpoint: 'session/prompt', acceptedReceiptOnly: true, samePeer: true, liveOnly: true, noSyntheticReply: true };
+});
+
 await test('approval relay shares official gateway events, scopes by session, and submits one first-wins decision', async () => {
   const token = 'a'.repeat(32);
   const sid = 'session-00000000-0000-0000-0000-000000000111';

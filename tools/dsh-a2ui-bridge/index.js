@@ -2056,6 +2056,40 @@ export async function apply(ctx, rawConfig) {
     }, { 'Cache-Control': 'no-store' })
   }
 
+  // R187 first official-client transport primitive. Submit the user's recognized text through
+  // DSH's SessionCommands.prompt instead of inventing a fresh chat or writing directly into an
+  // Agent inbox. The official controller owns admission/queueing and broadcasts the user event
+  // to all attached clients (including desktop). This endpoint returns only the official
+  // acceptance receipt; it never generates or reformats an assistant reply.
+  async function handleOfficialPromptRequest(req, res) {
+    requireBearer(req)
+    if (req.method !== 'POST') { sessionModelError(res, 405, 'method_not_allowed', 'Use POST for /shengtan/official/prompt.'); return }
+    let body
+    try { body = await readJsonBody(req, config.maxBodyBytes) } catch (error) { if (error instanceof BridgeError && error.status === 413) req.resume(); throw error }
+    const sessionId = normalizeSessionId(isRecord(body) ? body.sessionId : '')
+    const text = isRecord(body) && typeof body.text === 'string' ? body.text.trim() : ''
+    const mode = isRecord(body) && typeof body.mode === 'string' ? body.mode : 'queue'
+    if (sessionId === '' || text === '' || text.length > 12000) { sessionModelError(res, 400, 'invalid_official_prompt', '缺少有效的 sessionId 或文本内容。'); return }
+    if (mode !== 'queue') { sessionModelError(res, 400, 'invalid_prompt_mode', '语音输入只允许通过官方队列提交。'); return }
+    if (liveAgentFor(sessionId) === undefined) { sessionModelError(res, 409, 'official_session_not_live', '只能向当前实时打开的桌面会话提交语音输入。'); return }
+    const gateway = approvalRelay.gateway ?? ctx.get('typertGateway')
+    if (!gateway || typeof gateway.dispatchRpc !== 'function' || approvalRelay.peer === undefined) { sessionModelError(res, 503, 'official_transport_unavailable', '当前 DSH 未提供正式客户端传输入口。'); return }
+    const requestId = randomUUID()
+    try {
+      const full = await gateway.dispatchRpc('session/prompt', { args: { request: { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }] } } }, undefined, approvalRelay.peer)
+      if (full?.ok === true && full.value?.accepted === true) {
+        sendJson(res, 200, { status: 'ok', requestId, sessionId, accepted: true, transport: 'official-session-prompt', message: '已提交到当前 DSH 会话的官方输入队列。' }, { 'Cache-Control': 'no-store' })
+        logInfo(`official prompt accepted session=${sessionId} request=${requestId}`)
+      } else {
+        const code = boundedText(full?.error?.code || 'official_prompt_rejected').slice(0, 100)
+        sessionModelError(res, /not-found|busy|unavailable|invalid/.test(code) ? 409 : 502, code, 'DSH 会话控制器未接受这次语音输入；没有创建替代会话。')
+      }
+    } catch (error) {
+      logWarn(`official prompt failed code=${safeErrorCode(error)}`)
+      sessionModelError(res, 502, 'official_prompt_unconfirmed', '官方输入提交结果未确认，未自动重试；请查看桌面会话状态。')
+    }
+  }
+
   async function handleApprovalDecisionRequest(req, res) {
     requireBearer(req)
     if (req.method !== 'POST') { sessionModelError(res, 405, 'method_not_allowed', 'Use POST for /shengtan/approval.'); return }
@@ -3752,6 +3786,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/approval') {
         await handleApprovalDecisionRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/official/prompt') {
+        await handleOfficialPromptRequest(req, res);
         return;
       }
       if (pathname === '/v1/chat/completions') {

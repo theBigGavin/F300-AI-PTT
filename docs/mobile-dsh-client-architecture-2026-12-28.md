@@ -1,0 +1,30 @@
+# F300 作为移动 DSH 客户端：架构纠偏与迁移记录（2026-12-28）
+
+## 已确认的偏差
+
+历史语音链路 `/v1/chat/completions` 是声谈专用代理：桥接驱动 Agent 后自行生成回复，F300 本地 `ConversationStore` 保存副本。它不能代表 F300 是正式 DSH 客户端。R185/R186 只修正“语音送进哪个实时 Agent”，是过渡修复。
+
+## 目标真相源
+
+1. DSH 会话控制器是唯一真相；F300 本地库只作显示缓存。
+2. F300 语音识别文字通过官方 `session/prompt` 提交到所选实时会话，桥接不生成或改写回复。
+3. F300 订阅官方会话事件/控制流，与桌面看到同一用户输入、助手流、工具进度、取消、模型、权限和压缩状态。
+4. 桌面输入也能实时到 F300 并被语音播报；重连带回同一记录。
+5. 桥接只负责认证、隧道、协议适配与事件投影，不另建会话。
+
+## 已确认的官方契约（本机安装版本）
+
+- `SessionCommands.prompt` / gateway endpoint `session/prompt`；参数 `{ request: { requestId, sessionId, mode, content } }`。
+- `session/control` 是流式端点，首帧基线，后续增量；不可当普通 unary 调用。
+- 官方客户端传输层还提供会话日志 replace/prepend/append、assistant-stream 通知、队列与投影。
+- 官方 fork 只创建新会话，不删除原历史；不能包装成“删除/撤回”。
+
+## 已落地的第一块（R187）
+
+桥接 `POST /shengtan/official/prompt` 已实现并有 mock gateway 契约测试：只接受实时会话和 queue 模式，调用官方 `session/prompt`，返回 `requestId/accepted` 受理回执，不返回模型回复。桥接单测 45/45。
+
+**尚未完成**：F300 还没改接该入口，官方事件投影还没接入，旧 `/v1/chat/completions` 仍服务当前安装版。R187 未热重载到运行桥接，未做真实输入注入；不得把它说成移动 DSH 客户端已交付。
+
+## 后续验收
+
+同一实时会话：F300 发一句 → 桌面立刻出现用户消息 → 官方回复同时到达两端/由 F300 TTS 播出；桌面发一句 → F300 实时显示并播报；取消、队列、模型、压缩状态一致；断线重连恢复同一会话。
