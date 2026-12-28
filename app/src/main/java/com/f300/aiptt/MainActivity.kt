@@ -847,7 +847,12 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                 enqueueDraft(queued)
                 return
             }
-            cancelPendingSend()
+            // R193: hardware/send key must never cancel an in-flight official or legacy turn.
+            // Repeated key-up/bounce was previously interpreted as cancellation, making a
+            // successfully submitted voice prompt look lost. Cancellation is explicit via the
+            // app-drawn cancel control (onCancelSend).
+            notice = "正在等待回复；发送键不会取消。如需取消，请点屏幕上的「取消发送」。"
+            render()
             return
         }
         if (!acceptAction()) return
