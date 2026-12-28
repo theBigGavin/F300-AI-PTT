@@ -107,3 +107,8 @@
 - HEAD `47a15ba…` mainDirty=False，克隆BUILD SUCCESSFUL16m48s，BRIDGE46/46、gate43/43，compared6首轮五项匹配。
 - debug主包增量不同，经`:app:packageDebug --rerun-tasks`2m49s归一为`0764ac51…`（447,975,509B）；重跑发布管线3s后六项SHA256全部等于克隆。F300安装kiosk `2845fdc4…`保持且真实后台只读展示已通过。
 
+### R196 连续观察第二次
+
+- 17:38:22：未操作F300，第二条后续电脑端官方助手最终报告（843字符渲染文本）自动显示，提示仍为只展示不自动朗读，ASR/TTS均IDLE。
+- F300OfficialSync最新警告仍为17:08 transient failures，此后至17:38无新断线警告。证明常驻订阅跨后续桌面回合继续工作。未进行进程强杀/整夜电池/受控断网注入。
+
