@@ -2306,6 +2306,46 @@ await test('official prompt transport submits exact session/prompt input for a l
   return { officialEndpoint: 'session/prompt', acceptedReceiptOnly: true, samePeer: true, liveOnly: true, noSyntheticReply: true };
 });
 
+await test('official events relay forwards unmodified session/follow snapshot, live event and assistant-stream frames for a live session', async () => {
+  const token = 'e'.repeat(32);
+  const sid = 'session-00000000-0000-0000-0000-000000000920';
+  const opened = [];
+  const peer = { principal: { kind: 'owner' }, interactions: 'answer', signal: new AbortController().signal };
+  const frames = [
+    { type: 'snapshot', header: { id: sid }, cursor: 7, records: [{ event: { type: 'user/message', data: { content: [{ type: 'text', text: '桌面已有消息' }] } } }], hasMore: false },
+    { type: 'event', event: { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '实时回复' }] } } } },
+    { type: 'assistant-stream', frame: { type: 'chunk', index: 0, chunk: '实时' } },
+  ];
+  const gateway = {
+    wireStream: {
+      async open(endpoint, payload, uplink, sentPeer, signal) {
+        opened.push({ endpoint, payload, uplink, peer: sentPeer, signal });
+        if (endpoint === 'session/follow') return (async function* () { for (const frame of frames) yield frame; })();
+        return (async function* () { yield { type: 'ready', clientId: 'events-test' }; await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })); })();
+      },
+    },
+    async dispatchRpc() { return { ok: false }; },
+  };
+  const bridge = await startBridge({ config: { authToken: token, pairingConfigPath: path.join(os.tmpdir(), 'shengtan-official-events-none.json') }, liveAgents: new Map([[sid, { id: sid }]]), approvalGateway: { connection: { createPeer: () => peer }, gateway } });
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    assert.equal((await fetch(`${bridge.url}/shengtan/official/events?sessionId=${sid}`)).status, 401);
+    assert.equal((await fetch(`${bridge.url}/shengtan/official/events?sessionId=session-00000000-0000-0000-0000-000000000999`, { headers: auth })).status, 409);
+    const response = await fetch(`${bridge.url}/shengtan/official/events?sessionId=${sid}`, { headers: auth });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
+    const lines = (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(lines.length, 3);
+    assert.deepEqual(lines.map((line) => line.frame), frames, 'raw official frames must pass through without rewriting');
+    assert.ok(lines.every((line) => line.official === 'session/follow' && line.sessionId === sid));
+    const follow = opened.find((entry) => entry.endpoint === 'session/follow');
+    assert.deepEqual(follow.payload, { args: { request: { address: { kind: 'session', sessionId: sid }, activate: true, assistantStream: true } } });
+    assert.equal(follow.peer, peer);
+    assert.equal(typeof follow.uplink?.[Symbol.asyncIterator], 'function');
+  } finally { await bridge.stop(); }
+  return { rawFramesForwarded: 3, officialEndpoint: 'session/follow', snapshotEventAssistantStream: true, bearerRequired: true, liveOnly: true };
+});
+
 await test('approval relay shares official gateway events, scopes by session, and submits one first-wins decision', async () => {
   const token = 'a'.repeat(32);
   const sid = 'session-00000000-0000-0000-0000-000000000111';

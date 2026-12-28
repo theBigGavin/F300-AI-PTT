@@ -2090,6 +2090,42 @@ export async function apply(ctx, rawConfig) {
     }
   }
 
+  // R188: official session.follow projection. This is a transport relay only: the Host emits
+  // the opening snapshot, ordered durable events and optional assistant-stream frames; the
+  // bridge never synthesizes content. F300 consumes these NDJSON frames as the authoritative
+  // view of the same live session shown on desktop.
+  async function handleOfficialEventsRequest(req, res, url) {
+    requireBearer(req)
+    if (req.method !== 'GET') { sessionModelError(res, 405, 'method_not_allowed', 'Use GET for /shengtan/official/events.'); return }
+    const sessionId = normalizeSessionId(url.searchParams.get('sessionId') || '')
+    if (sessionId === '') { sessionModelError(res, 400, 'invalid_official_events', '缺少有效的 sessionId。'); return }
+    if (liveAgentFor(sessionId) === undefined) { sessionModelError(res, 409, 'official_session_not_live', '只能订阅当前实时打开的桌面会话。'); return }
+    const gateway = approvalRelay.gateway ?? ctx.get('typertGateway')
+    if (!gateway || typeof gateway.wireStream?.open !== 'function' || approvalRelay.peer === undefined) { sessionModelError(res, 503, 'official_transport_unavailable', '当前 DSH 未提供正式客户端事件流。'); return }
+    const abort = new AbortController()
+    const onClose = () => abort.abort()
+    res.once('close', onClose)
+    let started = false
+    try {
+      const emptyUplink = (async function* officialEventsEmptyUplink() {})()
+      const stream = await gateway.wireStream.open('session/follow', { args: { request: { address: { kind: 'session', sessionId }, activate: true, assistantStream: true } } }, emptyUplink, approvalRelay.peer, abort.signal)
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
+      started = true
+      for await (const frame of stream) {
+        if (abort.signal.aborted || res.destroyed) break
+        res.write(JSON.stringify({ official: 'session/follow', sessionId, frame }) + '\n')
+      }
+      if (!res.destroyed && !res.writableEnded) res.end()
+    } catch (error) {
+      logWarn(`official events failed code=${safeErrorCode(error)}`)
+      if (!started && !res.headersSent) sessionModelError(res, 502, 'official_events_unavailable', '未能打开官方会话实时事件流；未创建替代会话。')
+      else if (!res.writableEnded) res.end(JSON.stringify({ official: 'session/follow', sessionId, error: { code: 'stream_unavailable', message: '官方事件流中断，请重新连接。' } }) + '\n')
+    } finally {
+      res.removeListener('close', onClose)
+      abort.abort()
+    }
+  }
+
   async function handleApprovalDecisionRequest(req, res) {
     requireBearer(req)
     if (req.method !== 'POST') { sessionModelError(res, 405, 'method_not_allowed', 'Use POST for /shengtan/approval.'); return }
@@ -3790,6 +3826,10 @@ async function runCompletion(prompt, entry, res, options = {}) {
       }
       if (pathname === '/shengtan/official/prompt') {
         await handleOfficialPromptRequest(req, res);
+        return;
+      }
+      if (pathname === '/shengtan/official/events') {
+        await handleOfficialEventsRequest(req, res, requestUrl);
         return;
       }
       if (pathname === '/v1/chat/completions') {

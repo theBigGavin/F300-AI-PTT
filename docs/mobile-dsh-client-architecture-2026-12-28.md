@@ -28,3 +28,10 @@
 ## 后续验收
 
 同一实时会话：F300 发一句 → 桌面立刻出现用户消息 → 官方回复同时到达两端/由 F300 TTS 播出；桌面发一句 → F300 实时显示并播报；取消、队列、模型、压缩状态一致；断线重连恢复同一会话。
+
+## R188：正式事件投影通道已打通到桥接
+
+- `GET /shengtan/official/events?sessionId=`（Bearer，仅实时会话）转出官方 `session/follow` 的原始 NDJSON 帧：`{official:"session/follow",sessionId,frame}`；首个真实主机探测收到 snapshot，866,030字节一行。
+- wire payload 经实测确认须为 `{args:{request:{address:{kind:"session",sessionId},activate:true,assistantStream:true}}}`。
+- 桥接单测46/46，真实流打开成功；原始含私有内容的流文件立刻删除。
+- 尚未接入F300：下一步是让应用消费snapshot/event/assistant-stream投影，并把语音发送切到official prompt。目前不能宣称移动客户端完成。
