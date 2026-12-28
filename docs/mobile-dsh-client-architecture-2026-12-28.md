@@ -35,3 +35,9 @@
 - wire payload 经实测确认须为 `{args:{request:{address:{kind:"session",sessionId},activate:true,assistantStream:true}}}`。
 - 桥接单测46/46，真实流打开成功；原始含私有内容的流文件立刻删除。
 - 尚未接入F300：下一步是让应用消费snapshot/event/assistant-stream投影，并把语音发送切到official prompt。目前不能宣称移动客户端完成。
+
+## R189：F300端官方帧投影纯逻辑层
+
+- 新增 `DshOfficialProtocol.kt`：解析 official session/follow 的 snapshot/event/assistant-stream NDJSON；只把官方 user/message 文本和 assistant/message 非空文本投影为语音可显示回合，忽略推理、工具调用/结果与空白助手消息。
+- 合成数据 JVM 测试3/3通过；没有读取真实内容进测试。
+- 尚未接入 Android 网络/UI/TTS，未构建安装新 APK；当前 F300 仍走旧语音路径。
