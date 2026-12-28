@@ -53,3 +53,8 @@
 - agent绑定路径先打开官方事件流，在snapshot后以cursor为baseline提交official prompt，随后只返回下一非空官方assistant/message文本；官方取消/错误不回退旧代理、不建新会话。
 - MainActivity改用此路径，取消发送同时取消官方流。定向JVM编译及DshOfficialProtocol/SessionClient测试6/6通过。
 - **未构建/安装APK，未真机验证；安装版仍为R185旧链路。** 仍缺并发prompt+stream单测、真实主机回合、官方增量TTS、主机主动消息同步、重连与克隆。
+
+## R192：官方语音回合并发单测补全
+
+- 新增 `DshOfficialVoiceTurnTest`：真实Android客户端对本地MockWebServer并发GET官方流、在snapshot回调POST official prompt，返回起点之后新official assistant文本，不带入旧回复/推理；409拒绝返回失败空回复无回退。
+- 官方协议/客户端/回合编排定向JVM共8/8通过。未构建安装APK，安装设备仍R185；真实主机回合仍待受控真机验证。
