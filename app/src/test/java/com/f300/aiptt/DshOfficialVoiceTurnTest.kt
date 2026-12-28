@@ -14,8 +14,10 @@ import org.junit.Test
 class DshOfficialVoiceTurnTest {
     private val sid = "session-00000000-0000-0000-0000-000000000192"
     private val snap = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"snapshot","header":{"id":"$sid"},"cursor":10,"hasMore":false,"records":[{"type":"event","event":{"type":"assistant/message","seq":9,"time":1,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"之前的旧回复不能当成本轮"}]}}}}],"projections":{"values":{}},"assistantStream":{"revision":0}}}"""
-    private val userDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"user/message","seq":11,"time":2,"data":{"role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"合成语音输入"}]}}}}"""
-    private val assistantDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"assistant/message","seq":12,"time":3,"data":{"message":{"role":"assistant","content":[{"type":"reasoning","text":"不播报的推理"},{"type":"text","text":"来自官方事件的合成回复"}]}}}}}"""
+    private val userDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"user/message","seq":11,"time":2,"data":{"role":"user","source":{"kind":"user","rpcId":"req-192"},"content":[{"type":"text","text":"合成语音输入"}]}}}}"""
+    private val assistantDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"assistant/message","seq":12,"time":3,"data":{"turn":1,"message":{"role":"assistant","content":[{"type":"text","text":"稍微等一下，我看一下。"}]}}}}}"""
+    private val finalDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"assistant/message","seq":13,"time":4,"data":{"turn":1,"message":{"role":"assistant","content":[{"type":"reasoning","text":"不播报的推理"},{"type":"text","text":"来自官方事件的最终合成回复"}]}}}}}"""
+    private val endDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"turn/end","seq":14,"time":5,"data":{"turn":1,"reason":{"kind":"completed"}}}}}"""
 
     private fun server(promptResponse: String, promptCode: Int = 200): Pair<MockWebServer, MutableList<RecordedRequest>> {
         val requests = ArrayList<RecordedRequest>()
@@ -24,7 +26,7 @@ class DshOfficialVoiceTurnTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 synchronized(requests) { requests.add(request) }
                 return if (request.method == "GET" && request.path?.startsWith("/shengtan/official/events?sessionId=") == true) {
-                    MockResponse().setResponseCode(200).setHeader("Content-Type", "application/x-ndjson").setBody(snap + "\n" + userDelta + "\n" + assistantDelta + "\n")
+                    MockResponse().setResponseCode(200).setHeader("Content-Type", "application/x-ndjson").setBody(snap + "\n" + userDelta + "\n" + assistantDelta + "\n" + finalDelta + "\n" + endDelta + "\n")
                 } else if (request.method == "POST" && request.path == "/shengtan/official/prompt") {
                     MockResponse().setResponseCode(promptCode).setHeader("Content-Type", "application/json").setBody(promptResponse)
                 } else MockResponse().setResponseCode(404)
@@ -41,9 +43,10 @@ class DshOfficialVoiceTurnTest {
             val cfg = AppConfig(baseUrl = server.url("/v1").toString().trimEnd('/'), apiKey = "official-voice-secret", model = "dsh-a2ui")
             val result = DshOfficialVoiceTurn(DshOfficialSessionClient()).execute(cfg, sid, "合成语音输入")
             assertTrue(result.errorMessage, result.ok)
-            assertEquals("来自官方事件的合成回复", result.reply)
+            assertEquals("来自官方事件的最终合成回复", result.reply)
             assertFalse(result.reply.contains("之前的旧回复"))
             assertFalse(result.reply.contains("不播报的推理"))
+            assertFalse(result.reply.contains("稍微等一下"))
             assertEquals(2, requests.size)
             val get = requests.firstOrNull { it.method == "GET" }!!
             val post = requests.firstOrNull { it.method == "POST" }!!

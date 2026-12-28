@@ -18,6 +18,8 @@ internal class DshOfficialVoiceTurn(private val official: DshOfficialSessionClie
         var baseline = -1L
         var submitted = false
         var requestId = ""
+        var ownTurnStarted = false
+        val assistantParts = ArrayList<String>()
         var reply = ""
         var failure: Throwable? = null
         official.events(config, sessionId, { snapshot, delta ->
@@ -31,9 +33,19 @@ internal class DshOfficialVoiceTurn(private val official: DshOfficialSessionClie
                 requestId = receipt.requestId
                 submitted = true
             } else if (submitted && delta?.frameType == "event" && delta.record != null && delta.record.seq > baseline) {
-                val assistant = DshOfficialProtocol.visible(listOf(delta.record)).firstOrNull { it.role == "assistant" }
-                if (assistant != null) {
-                    reply = assistant.text
+                val record = delta.record
+                if (record.type == "user/message") {
+                    val source = record.data.optJSONObject("source")
+                    val rpcId = source?.optString("rpcId").orEmpty()
+                    if (rpcId == requestId) { ownTurnStarted = true; assistantParts.clear() }
+                } else if (ownTurnStarted && record.type == "assistant/message") {
+                    // Tool-using turns may emit preliminary assistant messages such as progress
+                    // preambles. Keep them out of voice output until this turn reaches its end.
+                    DshOfficialProtocol.visible(listOf(record)).firstOrNull { it.role == "assistant" }?.let { assistantParts.add(it.text) }
+                } else if (ownTurnStarted && record.type == "turn/end") {
+                    val kind = record.data.optJSONObject("reason")?.optString("kind").orEmpty()
+                    if (kind == "completed" || kind == "max-tokens") reply = assistantParts.lastOrNull().orEmpty()
+                    else failure = IOException("官方回合未完成（$kind）。")
                     throw TurnFinished()
                 }
             }
