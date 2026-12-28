@@ -10,7 +10,7 @@ import org.junit.Test
 class DshOfficialTimelineTest {
     private fun event(seq: Long, type: String, role: String, text: String): DshOfficialDelta {
         val payload = if (type == "assistant/message") JSONObject().put("message", JSONObject().put("role", role).put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text))))
-        else JSONObject().put("role", role).put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        else JSONObject().put("role", role).put("source", JSONObject().put("kind", "user")).put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text)))
         return DshOfficialDelta("event", DshOfficialRecord(seq, type, seq, payload), JSONObject().put("type", "event"))
     }
     private fun snapshot(cursor: Long, vararg records: DshOfficialRecord) = DshOfficialSnapshot("s", cursor, false, records.toList(), JSONObject(), JSONObject())

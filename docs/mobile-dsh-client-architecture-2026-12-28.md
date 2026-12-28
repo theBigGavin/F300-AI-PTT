@@ -83,3 +83,9 @@
 - 新增 `DshOfficialTimeline`：snapshot重建窗口，后续event必须seq连续，重复/旧事件去重忽略，缺口标needsResync不编造不应用，有界2048窗口、可见源最多256条；流式chunk不冒充当正式回合。
 - 合成JVM3/3通过。尚未接入MainActivity生命周期/重连，也未重新构建安装；设备仍R193真机已通过版本。
 
+## R195：官方可见用户投影过滤主机内部包装
+
+- 真实快照元数据：assistant38；user按source.kind为goal7、time-context4、真实user1。
+- 修正 `DshOfficialProtocol.visible` 只显示`source.kind=="user"`的用户输入，避免持续订阅把目标轮次/时间包装渲染为气泡；定向官方JVM11/11通过。
+- 仅源码/测试，未重装APK；设备仍R193已验证版本，持续后台观察器尚未接入。
+

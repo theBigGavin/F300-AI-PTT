@@ -45,7 +45,7 @@ class DshOfficialSessionClientTest {
 
     @Test fun eventsForwardsOfficialFramesInOrderAndReportsCleanEnd() {
         val server = MockWebServer()
-        val snap = """{"official":"session/follow","sessionId":"session-a","frame":{"type":"snapshot","header":{"id":"session-a"},"cursor":1,"hasMore":false,"records":[{"type":"event","event":{"type":"user/message","seq":1,"time":10,"data":{"role":"user","content":[{"type":"text","text":"桌面消息"}]}}}],"projections":{"values":{}},"assistantStream":{"revision":0}}}"""
+        val snap = """{"official":"session/follow","sessionId":"session-a","frame":{"type":"snapshot","header":{"id":"session-a"},"cursor":1,"hasMore":false,"records":[{"type":"event","event":{"type":"user/message","seq":1,"time":10,"data":{"role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"桌面消息"}]}}}],"projections":{"values":{}},"assistantStream":{"revision":0}}}"""
         val delta = """{"official":"session/follow","sessionId":"session-a","frame":{"type":"event","event":{"type":"assistant/message","seq":2,"time":11,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"官方回复"}]}}}}}"""
         server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/x-ndjson; charset=utf-8").setBody(snap + "\n" + delta + "\n"))
         server.start()

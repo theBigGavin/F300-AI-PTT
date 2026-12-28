@@ -14,7 +14,7 @@ import org.junit.Test
 class DshOfficialVoiceTurnTest {
     private val sid = "session-00000000-0000-0000-0000-000000000192"
     private val snap = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"snapshot","header":{"id":"$sid"},"cursor":10,"hasMore":false,"records":[{"type":"event","event":{"type":"assistant/message","seq":9,"time":1,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"之前的旧回复不能当成本轮"}]}}}}],"projections":{"values":{}},"assistantStream":{"revision":0}}}"""
-    private val userDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"user/message","seq":11,"time":2,"data":{"role":"user","content":[{"type":"text","text":"合成语音输入"}]}}}}"""
+    private val userDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"user/message","seq":11,"time":2,"data":{"role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"合成语音输入"}]}}}}"""
     private val assistantDelta = """{"official":"session/follow","sessionId":"$sid","frame":{"type":"event","event":{"type":"assistant/message","seq":12,"time":3,"data":{"message":{"role":"assistant","content":[{"type":"reasoning","text":"不播报的推理"},{"type":"text","text":"来自官方事件的合成回复"}]}}}}}"""
 
     private fun server(promptResponse: String, promptCode: Int = 200): Pair<MockWebServer, MutableList<RecordedRequest>> {

@@ -59,7 +59,9 @@ internal object DshOfficialProtocol {
      */
     fun visible(records: List<DshOfficialRecord>): List<DshOfficialVisibleTurn> = records.mapNotNull { r ->
         when (r.type) {
-            "user/message" -> texts(r.data.optJSONArray("content")).takeIf { it.isNotBlank() }?.let { DshOfficialVisibleTurn(r.seq, r.time, "user", it) }
+            // Human/desktop/voice inputs are source.kind=="user". Goal-round injections and
+            // time-context wrappers also use role user but are host plumbing, never chat bubbles.
+            "user/message" -> obj(r.data.opt("source"))?.takeIf { it.optString("kind") == "user" }?.let { texts(r.data.optJSONArray("content")).takeIf { text -> text.isNotBlank() }?.let { text -> DshOfficialVisibleTurn(r.seq, r.time, "user", text) } }
             "assistant/message" -> {
                 val message = obj(r.data.opt("message"))
                 texts(message?.optJSONArray("content")).takeIf { it.isNotBlank() && message?.optString("role") == "assistant" }?.let { DshOfficialVisibleTurn(r.seq, r.time, "assistant", it) }
