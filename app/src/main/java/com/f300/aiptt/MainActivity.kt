@@ -41,6 +41,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
     private val recorder = PttRecorder()
     private val player = SpeechPlayer()
     private val aiClient = OpenAiClient()
+    private val officialClient = DshOfficialSessionClient()
+    private val officialVoice = DshOfficialVoiceTurn(officialClient)
     /** R182: in-process instrumentation can route only its isolated test turns to a loopback server. */
     private var directAiForTest = false
     private val asrExecutor = VoiceThreads.single("f300-asr", Process.THREAD_PRIORITY_FOREGROUND)
@@ -1282,16 +1284,13 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                         testMode = false, loadError = null,
                     )
                     val storedSession = sessionStore.sessionId(agent.agentId)
-                    val storedWorkspace = sessionStore.workspaceId(agent.agentId)
-                    val result = aiClient.chatWithSession(
-                        agentConfig, history, text,
-                        sessionId = storedSession,
-                        workspaceId = if (storedSession.isBlank()) storedWorkspace else "",
-                        turnId = turnId,
-                    )
-                    sessionWasReset = result.sessionReset
-                    if (result.sessionId.isNotBlank()) sessionStore.saveSession(agent.agentId, result.sessionId)
-                    result.reply
+                    if (storedSession.isBlank()) {
+                        throw java.io.IOException("尚未选择当前桌面会话。请先在「工作区与会话」中载入实时会话；官方客户端不会私建替代会话。")
+                    }
+                    // R191: agent-bound voice turns use DSH's official follow/prompt path.
+                    val officialResult = officialVoice.execute(agentConfig, storedSession, text)
+                    if (!officialResult.ok) throw java.io.IOException(officialResult.errorMessage)
+                    officialResult.reply
                 } else {
                     aiClient.chat(config, history, text)
                 }
@@ -1562,6 +1561,7 @@ class MainActivity : Activity(), TeMainScreen.Listener {
         recognitionTicket++
         speechTicket++
         aiClient.cancel()
+        officialVoice.cancel()
         if (::ttsLed.isInitialized) ttsLed.release()
         player.release()
         handler.removeCallbacksAndMessages(null)

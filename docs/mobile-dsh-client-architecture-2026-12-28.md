@@ -47,3 +47,9 @@
 - 新增 `DshOfficialSessionClient`：官方 prompt 回执提交（Bearer、sessionId/text、queue，仅匹配accepted回执算成功，不重试）；官方 events 长读流（无读超时、application/x-ndjson、逐行交DshOfficialProtocol、错误或畸形不当文本、可cancel）。
 - MockWebServer JVM：SessionClient3/3 + Protocol3/3通过。仅合成数据，没有真实F300内容进入测试。
 - **尚未接入MainActivity/TTS，未构建安装APK；安装版仍走旧链路。** 仍需 Android生命周期订阅、语音切官方回执、官方助手事件驱动TTS、真机双向同步。
+
+## R191：官方语音回合开始接入MainActivity（源码已编译，未发APK）
+
+- agent绑定路径先打开官方事件流，在snapshot后以cursor为baseline提交official prompt，随后只返回下一非空官方assistant/message文本；官方取消/错误不回退旧代理、不建新会话。
+- MainActivity改用此路径，取消发送同时取消官方流。定向JVM编译及DshOfficialProtocol/SessionClient测试6/6通过。
+- **未构建/安装APK，未真机验证；安装版仍为R185旧链路。** 仍缺并发prompt+stream单测、真实主机回合、官方增量TTS、主机主动消息同步、重连与克隆。

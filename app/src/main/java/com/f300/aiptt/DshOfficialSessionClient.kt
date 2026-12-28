@@ -18,6 +18,8 @@ internal data class DshOfficialReceipt(val ok: Boolean, val requestId: String = 
  * the projection layer. The legacy /v1/chat/completions client remains separate during migration.
  */
 internal class DshOfficialSessionClient {
+    @Volatile private var activeStream: Call? = null
+    fun cancelActive() { try { activeStream?.cancel() } catch (_: Throwable) {} }
     private val oneShot = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).build()
@@ -61,6 +63,7 @@ internal class DshOfficialSessionClient {
         val request = Request.Builder().url(root(config.baseUrl) + "/shengtan/official/events?sessionId=$encoded")
             .header("Authorization", "Bearer ${config.apiKey}").header("Accept", "application/x-ndjson").get().build()
         val call = stream.newCall(request)
+        activeStream = call
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) throw IOException("官方会话事件流未建立（HTTP ${response.code}）")
@@ -79,6 +82,8 @@ internal class DshOfficialSessionClient {
             }
         } catch (error: Throwable) {
             onEnd(if (call.isCanceled()) null else error)
+        } finally {
+            if (activeStream === call) activeStream = null
         }
         return call
     }
