@@ -41,3 +41,9 @@
 - 新增 `DshOfficialProtocol.kt`：解析 official session/follow 的 snapshot/event/assistant-stream NDJSON；只把官方 user/message 文本和 assistant/message 非空文本投影为语音可显示回合，忽略推理、工具调用/结果与空白助手消息。
 - 合成数据 JVM 测试3/3通过；没有读取真实内容进测试。
 - 尚未接入 Android 网络/UI/TTS，未构建安装新 APK；当前 F300 仍走旧语音路径。
+
+## R190：F300 Android 端官方收发传输代码
+
+- 新增 `DshOfficialSessionClient`：官方 prompt 回执提交（Bearer、sessionId/text、queue，仅匹配accepted回执算成功，不重试）；官方 events 长读流（无读超时、application/x-ndjson、逐行交DshOfficialProtocol、错误或畸形不当文本、可cancel）。
+- MockWebServer JVM：SessionClient3/3 + Protocol3/3通过。仅合成数据，没有真实F300内容进入测试。
+- **尚未接入MainActivity/TTS，未构建安装APK；安装版仍走旧链路。** 仍需 Android生命周期订阅、语音切官方回执、官方助手事件驱动TTS、真机双向同步。
