@@ -11,4 +11,14 @@
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
     </domain-config>
+    <!-- R200: Android 7.0 predates ISRG Root X1 in its system store. Trust the pinned
+         Let's Encrypt root ONLY for the production update host; hostname, validity, HTTPS,
+         signed manifest and APK signature checks all remain enforced. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">f300.hermes.cc.cd</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>
