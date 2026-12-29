@@ -1,0 +1,9 @@
+{
+  "versionCode": 38,
+  "versionName": "0.4.1",
+  "sha256": "610795209fea5b66d89fc228552cf4cd313fb7f4c55bd4d937be7ef1c430a8d0",
+  "size": 297448723,
+  "apkUrl": "https://f300.hermes.cc.cd/F300-ShengTan-0.4.1-kiosk.apk",
+  "notes": "声谈 R197 内测更新：F300 官方客户端语音只播报本回合最终答复，不朗读过渡插话；桌面回复后台仅展示不自动朗读。",
+  "signature": "6PtbvzTB/GE6wHtwTp3tQTlnRjbqq2WTIgBuVh5zRLC26782FPZQdLD0Cgnbw4S7yU67YfmXgKVxRKRYIDctW/63bZSOLvwzaAfqAuqXy8Vv6CrxtmB9hOl4bohfg6dn+zrBwGB1nmVFk/GsX1J1TCBeXIWazIv1nbe18DycC+ruQlY+FiUyXppBFdZuj8GZbQFQnxAEOru1Ls3Mcg1XtIwLIh8P3JfIczs70qMbtlzJwXLl5RHhmwXKGhI6UseJuvg3s5G34HSGHTnHfPmulLOxH3oGKw8ctnFpusT/Wm2PZj6W1qVTsF9jcOwnHqvMZqqFgMoB+6rg9Vsb7MplaA=="
+}
