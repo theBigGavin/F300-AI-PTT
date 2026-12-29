@@ -66,11 +66,10 @@ android {
         applicationId 'com.f300.aiptt'
         minSdk 24
         targetSdk 28
-        // Build 38: 0.4.1 release with ASR latency/live corrections, Keystore-HMAC audit,
-        // ARMv7 NEON LayerNorm ORT, and real 37->38 OTA. Build 37 was the 0.4.0 rebuild after
-        // the Round 58 Device Owner silent OTA verification (test packages 35/36).
-        versionCode 38
-        versionName '0.4.1'
+        // Build 39 / 0.4.2: one-time OTA bootstrap onto the production HTTPS signed update
+        // source. Includes the R193-R197 official-client voice/display fixes verified on F300.
+        versionCode 40
+        versionName '0.4.2'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         // The split-decoder Piper streaming candidate, its models/JNI and benchmark-only
         // assets are packaged only in the debug variant. Production variants keep them out.

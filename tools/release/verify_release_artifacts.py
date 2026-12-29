@@ -41,13 +41,15 @@ DEBUG_ONLY_ASSETS = {
     "assets/models/tts-piper-streaming-a12/decoder.onnx",
     "assets/models/tts-piper-streaming-a12/encoder.onnx",
 }
+_GRADLE = (ROOT / "app" / "build.gradle").read_text(encoding="utf-8")
+EXPECTED_CODE = re.search(r"versionCode\s+(\d+)", _GRADLE).group(1)
+EXPECTED_NAME = re.search(r"versionName\s+'([^']+)'", _GRADLE).group(1)
 FILES = {
-    "kiosk": "F300-ShengTan-0.4.1-kiosk.apk",
-    "standalone": "F300-ShengTan-0.4.1-standalone.apk",
-    "release": "F300-ShengTan-0.4.1-release.apk",
-    "debug": "F300-ShengTan-0.4.1-debug.apk",
-    "debugTest": "F300-ShengTan-0.4.1-debug-androidTest.apk",
-    "releaseTest": "F300-ShengTan-0.4.1-release-androidTest.apk",
+    key: f"F300-ShengTan-{EXPECTED_NAME}-{suffix}.apk"
+    for key, suffix in {
+        "kiosk": "kiosk", "standalone": "standalone", "release": "release",
+        "debug": "debug", "debugTest": "debug-androidTest", "releaseTest": "release-androidTest",
+    }.items()
 }
 PRODUCTION = ("kiosk", "standalone", "release")
 
@@ -94,7 +96,7 @@ def find_java(explicit: str | None) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "dist" / "F300-ShengTan-0.4.1"))
+    ap.add_argument("--dist", default=str(ROOT / "dist" / f"F300-ShengTan-{EXPECTED_NAME}"))
     ap.add_argument("--sdk", default=str(ROOT / ".toolchain" / "android-sdk"))
     ap.add_argument("--java", default=None)
     ap.add_argument("--json-out", default=None)
@@ -141,7 +143,7 @@ def main() -> int:
         apk = dist / FILES[key]
         badging = run([str(aapt), "dump", "badging", str(apk)])
         m = re.search(r"package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'", badging.stdout)
-        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == "38" and m.group(3) == "0.4.1", m.group(0) if m else badging.stderr[:120])
+        gate.check(f"{key}: package/version", bool(m) and m.group(1) == "com.f300.aiptt" and m.group(2) == EXPECTED_CODE and m.group(3) == EXPECTED_NAME, m.group(0) if m else badging.stderr[:120])
 
         signer = run([java, "-jar", str(apksigner_jar), "verify", "--print-certs", str(apk)])
         cert = re.search(r"certificate SHA-256 digest: ([0-9a-fA-F]{64})", signer.stdout)

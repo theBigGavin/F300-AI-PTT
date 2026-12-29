@@ -5,13 +5,20 @@ import android.view.KeyEvent
 import org.json.JSONObject
 import java.io.File
 
+/** R198 production HTTPS update baseline; remote-upgrade only, does not expose DSH APIs. */
+internal const val PRODUCTION_UPDATE_URL = "https://f300.hermes.cc.cd/update-manifest.json"
+internal const val LEGACY_LOCAL_UPDATE_URL = "http://127.0.0.1:18080/update-manifest.json"
+internal fun normalizeConfiguredUpdateUrl(saved: String): String = saved.trim().let { value ->
+    if (value.isBlank() || value == LEGACY_LOCAL_UPDATE_URL) PRODUCTION_UPDATE_URL else value
+}
+
 data class AppConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val model: String = "",
     val systemPrompt: String = "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。",
     val testMode: Boolean = false,
-    val updateUrl: String = "",
+    val updateUrl: String = PRODUCTION_UPDATE_URL,
     /** Optional HTTPS (or loopback HTTP for tests) endpoint that receives the exported audit anchor JSON. */
     val auditAnchorUrl: String = "",
     /** Optional bearer token for auditAnchorUrl (kept only in private config.json; never logged or exported). */
@@ -101,7 +108,10 @@ data class AppConfig(
                         "你是简洁可靠的语音助手。回答适合朗读，默认使用中文，不使用 Markdown 表格。"
                     ),
                     testMode = root.optBoolean("testMode", false),
-                    updateUrl = root.optString("updateUrl", "").trim(),
+                    // Existing kiosk installations were provisioned with the USB/local test update
+                    // source. Build 39 bootstraps them once onto the production HTTPS static host;
+                    // future builds are delivered through the signed remote manifest.
+                    updateUrl = normalizeConfiguredUpdateUrl(root.optString("updateUrl", "")),
                     auditAnchorUrl = root.optString("auditAnchorUrl", "").trim(),
                     auditAnchorToken = root.optString("auditAnchorToken", "").trim(),
                     auditAnchorCaPem = root.optString("auditAnchorCaPem", "").trim(),
