@@ -19,7 +19,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $WorkDir) { $WorkDir = Join-Path $root '.cache\clean-clone-build' }
 $clean = [System.IO.Path]::GetFullPath($WorkDir)
-$version = '0.4.1'
+$version = ([regex]::Match((Get-Content -LiteralPath (Join-Path $root 'app\build.gradle') -Raw), "versionName\s+'([^']+)'")).Groups[1].Value
+if (-not $version) { throw 'Could not read versionName from app/build.gradle' }
 if ([System.IO.Path]::GetDirectoryName($clean) -ne [System.IO.Path]::GetFullPath((Join-Path $root '.cache'))) {
     throw "WorkDir must be a direct child of $root\.cache (got $clean)"
 }
