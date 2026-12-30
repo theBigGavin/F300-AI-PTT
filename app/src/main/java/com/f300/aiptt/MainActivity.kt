@@ -767,7 +767,8 @@ class MainActivity : Activity(), TeMainScreen.Listener {
                     // result exactly once from the pre-capture snapshot; only this final state enters undo.
                     capture.provisional = false
                     screen.restoreComposer(capture.base)
-                    acceptRecognizedText(text, capture.selection)
+                val displayText = SpokenNumberFormatter.normalizeForDisplay(text)
+                acceptRecognizedText(displayText, capture.selection)
                     Log.i("F300AsrPerf", "final uiApplied t=${SystemClock.elapsedRealtime() - recordingStartedAt}ms")
                 }
             } catch (error: Throwable) {
