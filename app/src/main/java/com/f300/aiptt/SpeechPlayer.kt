@@ -100,38 +100,46 @@ class SpeechPlayer(
                     VoiceThreads.thread("f300-audio-playback", Process.THREAD_PRIORITY_URGENT_AUDIO) { task.run() }
                 },
                 produce = { emit, active ->
-                    client.generateMixed(
-                            text,
-                            1.0f,
-                            active,
-                            timeoutMs = TtsTimeout.forText(text),
-                            onChunk = { samples ->
-                                val synthesizedAtMs = SystemClock.elapsedRealtime()
-                                producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))
-                                emit(IndexedAudio(index++, PreparedAudio(
-                                    PcmPlayback.prepare(samples, sampleRate),
-                                    sampleRate,
-                                    text,
-                                    synthesisStartedAtMs,
-                                    synthesizedAtMs,
-                                )))
-                                synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                            },
-                            onPcm16 = { pcm ->
-                                val synthesizedAtMs = SystemClock.elapsedRealtime()
-                                rawFirstChunkSeen.set(true)
-                                producedMs.addAndGet(pcm.size * 1000L / sampleRate.coerceAtLeast(1))
-                                emit(IndexedAudio(index++, PreparedAudio(
-                                    pcm,
-                                    sampleRate,
-                                    text,
-                                    synthesisStartedAtMs,
-                                    synthesizedAtMs,
-                                    rawPcm16 = true,
-                                )))
-                                synthesisStartedAtMs = SystemClock.elapsedRealtime()
-                            },
-                    )
+                    // R204: synthesize short natural clauses rather than the full reply as one
+                    // blocking request. First audio can start after the short opening clause;
+                    // subsequent clauses are synthesized while earlier audio plays.
+                    for ((pieceIndex, piece) in LowLatencySpeechSegments.split(text).withIndex()) {
+                        if (!active()) throw PlaybackCancelled()
+                        if (pieceIndex > 0) synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                        client.generateMixed(
+                                piece,
+                                1.0f,
+                                active,
+                                timeoutMs = TtsTimeout.forText(piece),
+                                onChunk = { samples ->
+                                    val synthesizedAtMs = SystemClock.elapsedRealtime()
+                                    rawFirstChunkSeen.set(true)
+                                    producedMs.addAndGet(samples.size * 1000L / sampleRate.coerceAtLeast(1))
+                                    emit(IndexedAudio(index++, PreparedAudio(
+                                        PcmPlayback.prepare(samples, sampleRate),
+                                        sampleRate,
+                                        text,
+                                        synthesisStartedAtMs,
+                                        synthesizedAtMs,
+                                    )))
+                                    synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                                },
+                                onPcm16 = { pcm ->
+                                    val synthesizedAtMs = SystemClock.elapsedRealtime()
+                                    rawFirstChunkSeen.set(true)
+                                    producedMs.addAndGet(pcm.size * 1000L / sampleRate.coerceAtLeast(1))
+                                    emit(IndexedAudio(index++, PreparedAudio(
+                                        pcm,
+                                        sampleRate,
+                                        text,
+                                        synthesisStartedAtMs,
+                                        synthesizedAtMs,
+                                        rawPcm16 = true,
+                                    )))
+                                    synthesisStartedAtMs = SystemClock.elapsedRealtime()
+                                },
+                        )
+                    }
                 },
                 consume = { indexed, active -> playback.write(indexed, active) },
             )
