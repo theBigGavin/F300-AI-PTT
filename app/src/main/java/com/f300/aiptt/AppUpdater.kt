@@ -169,6 +169,7 @@ internal class AppUpdater(private val context: Context, private val listener: Li
     private val executor = VoiceThreads.single("f300-updater", Process.THREAD_PRIORITY_BACKGROUND)
     @Volatile private var generation = 0
     @Volatile private var active: HttpURLConnection? = null
+    @Volatile private var downloader: SegmentedUpdateDownloader? = null
     @Volatile private var released = false
     private var pending: UpdateManifest? = null
 
@@ -204,158 +205,16 @@ internal class AppUpdater(private val context: Context, private val listener: Li
     fun download() {
         val manifest = pending ?: return
         val directory = File(context.getExternalFilesDir(null), "updates").apply { mkdirs() }
-        if (!directory.isDirectory) {
-            listener.onUpdateDownloadFailed("无法创建更新缓存目录")
-            return
-        }
+        if (!directory.isDirectory) { listener.onUpdateDownloadFailed("无法创建更新缓存目录"); return }
         val spaceError = UpdateDownloadPlan.freeSpaceError(directory.usableSpace, manifest.size)
-        if (spaceError != null) {
-            listener.onUpdateDownloadFailed(spaceError)
-            return
-        }
-        val target = File(directory, UpdateFileProvider.APK_NAME)
-        val temporary = File(directory, "${UpdateFileProvider.APK_NAME}.part")
-        val meta = File(directory, "${UpdateFileProvider.APK_NAME}.part.meta")
-        val ticket = ++generation
+        if (spaceError != null) { listener.onUpdateDownloadFailed(spaceError); return }
+        disconnectActive()
+        downloader?.cancel()
+        ++generation
         listener.onUpdateProgress(0, 0L, manifest.size)
-        executor.execute {
-            val urls = manifest.apkUrls
-            val resumeKey = "${manifest.sha256}:${manifest.size}"
-            try {
-                val oldKey = if (meta.isFile) meta.readText() else ""
-                if (oldKey != resumeKey) {
-                    temporary.delete()
-                    meta.writeText(resumeKey)
-                }
-            } catch (_: Throwable) {
-                temporary.delete()
-                meta.delete()
-            }
-            var lastError: Throwable? = null
-            for ((index, url) in urls.withIndex()) {
-                var attempt = 0
-                while (true) {
-                    var connection: HttpURLConnection? = null
-                    try {
-                        if (ticket != generation || released) return@execute
-                        val partial = if (temporary.isFile) temporary.length() else 0L
-                        if (partial >= manifest.size) temporary.delete()
-                        val existing = if (partial in 1 until manifest.size) partial else 0L
-                        connection = URL(url).openConnection() as HttpURLConnection
-                        active = connection
-                        connection.requestMethod = "GET"
-                        connection.connectTimeout = 15_000
-                        connection.readTimeout = 30_000
-                        connection.instanceFollowRedirects = true
-                        connection.setRequestProperty("User-Agent", "ShengTan/${BuildConfig.VERSION_NAME}")
-                        if (existing > 0L) connection.setRequestProperty("Range", "bytes=$existing-")
-                        val code = connection.responseCode
-                        if (code == 416) {
-                            temporary.delete()
-                            throw IOException("服务器拒绝断点续传（HTTP 416）")
-                        }
-                        if (code !in 200..299) throw IOException("下载失败：HTTP $code")
-                        val action = UpdateDownloadPlan.actionFor(
-                            existing, manifest.size, code, connection.getHeaderField("Content-Range"),
-                        )
-                        if (code == 206 && existing <= 0L) throw IOException("下载失败：服务器返回意外的部分内容")
-                        val resume = action == DownloadAction.RESUME
-                        if (!resume) temporary.delete()
-                        val startOffset = if (resume) existing else 0L
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        if (resume) {
-                            FileInputStream(temporary).use { existingInput ->
-                                val existingBuffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    val count = existingInput.read(existingBuffer)
-                                    if (count < 0) break
-                                    digest.update(existingBuffer, 0, count)
-                                }
-                            }
-                        }
-                        var downloaded = startOffset
-                        var lastReport = 0L
-                        connection.inputStream.use { input ->
-                            FileOutputStream(temporary, resume).use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    if (ticket != generation || released) throw IOException("更新已取消")
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    output.write(buffer, 0, count)
-                                    digest.update(buffer, 0, count)
-                                    downloaded += count
-                                    if (downloaded > manifest.size) throw IOException("更新包大小超出清单声明")
-                                    val now = SystemClock.elapsedRealtime()
-                                    if (now - lastReport >= 180L) {
-                                        lastReport = now
-                                        val percent = ((downloaded * 100L) / manifest.size).toInt().coerceIn(0, 100)
-                                        post(ticket) { listener.onUpdateProgress(percent, downloaded, manifest.size) }
-                                    }
-                                }
-                            }
-                        }
-                        if (downloaded != manifest.size) {
-                            throw IOException("连接中断：已下载 $downloaded / ${manifest.size} 字节，可续传")
-                        }
-                        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        if (actual != manifest.sha256) throw IOException("更新包 SHA-256 校验失败，已丢弃下载文件")
-                        if (target.exists() && !target.delete()) throw IOException("无法替换旧的更新缓存")
-                        if (!temporary.renameTo(target)) throw IOException("无法保存更新包")
-                        @Suppress("DEPRECATION")
-                        val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
-                        if (archive == null || archive.packageName != context.packageName) {
-                            target.delete()
-                            throw IOException("更新包不是声谈安装包")
-                        }
-                        @Suppress("DEPRECATION")
-                        val archiveCode = archive.versionCode
-                        if (archiveCode != manifest.versionCode) {
-                            target.delete()
-                            throw IOException("更新包版本不一致：清单 ${manifest.versionCode}，安装包 $archiveCode")
-                        }
-                        meta.delete()
-                        post(ticket) { listener.onUpdateDownloaded(target) }
-                        return@execute
-                    } catch (error: Throwable) {
-                        lastError = error
-                        // Keep a useful partial file for Range resume, but discard anything that is
-                        // already full-size or larger (corrupt/complete-but-rejected content).
-                        if (temporary.isFile && temporary.length() >= manifest.size) temporary.delete()
-                        if (ticket != generation || released) return@execute
-                        val hasPartial = temporary.isFile && temporary.length() in 1 until manifest.size
-                        val message = error.message.orEmpty()
-                        val retrySame = hasPartial && attempt == 0 &&
-                            !message.startsWith("下载失败：HTTP") &&
-                            !message.startsWith("更新包") &&
-                            !message.startsWith("服务器拒绝") &&
-                            message != "更新已取消"
-                        if (retrySame) {
-                            attempt += 1
-                            continue
-                        }
-                        if (index < urls.lastIndex) {
-                            val have = if (temporary.isFile) temporary.length() else 0L
-                            val percent = if (have > 0L) ((have * 100L) / manifest.size).toInt().coerceIn(0, 100) else 0
-                            post(ticket) { listener.onUpdateProgress(percent, have, manifest.size) }
-                        }
-                        break
-                    } finally {
-                        if (active === connection) active = null
-                        connection?.disconnect()
-                    }
-                }
-            }
-            if (ticket == generation && !released) {
-                if (!temporary.isFile || temporary.length() == 0L) {
-                    temporary.delete()
-                    meta.delete()
-                }
-                val base = readableUpdateError(lastError ?: IOException("没有可用的更新源"))
-                val message = if (urls.size > 1) "$base（已尝试 ${urls.size} 个更新源）" else base
-                post(ticket) { listener.onUpdateDownloadFailed(message) }
-            }
-        }
+        val next = SegmentedUpdateDownloader(context, listener)
+        downloader = next
+        next.start(manifest)
     }
 
     private fun fetchText(url: String, ticket: Int): String {
@@ -391,6 +250,8 @@ internal class AppUpdater(private val context: Context, private val listener: Li
 
     fun cancel() {
         generation++
+        downloader?.cancel()
+        downloader = null
         disconnectActive()
     }
 

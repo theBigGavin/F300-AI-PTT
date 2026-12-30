@@ -68,7 +68,7 @@ android {
         targetSdk 28
         // Build 39 / 0.4.2: one-time OTA bootstrap onto the production HTTPS signed update
         // source. Includes the R193-R197 official-client voice/display fixes verified on F300.
-        versionCode 42
+        versionCode 44
         versionName '0.4.2'
         buildConfigField 'boolean', 'KIOSK_DEFAULT', 'false'
         // The split-decoder Piper streaming candidate, its models/JNI and benchmark-only
