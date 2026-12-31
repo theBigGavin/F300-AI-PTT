@@ -103,7 +103,8 @@ class SpeechPlayer(
                     // R204: synthesize short natural clauses rather than the full reply as one
                     // blocking request. First audio can start after the short opening clause;
                     // subsequent clauses are synthesized while earlier audio plays.
-                    for ((pieceIndex, piece) in LowLatencySpeechSegments.split(text).withIndex()) {
+                    val pieces = if (STREAM_WHOLE_EXPERIMENT) listOf(text) else LowLatencySpeechSegments.split(text)
+                    for ((pieceIndex, piece) in pieces.withIndex()) {
                         if (!active()) throw PlaybackCancelled()
                         if (pieceIndex > 0) synthesisStartedAtMs = SystemClock.elapsedRealtime()
                         client.generateMixed(
@@ -437,6 +438,8 @@ class SpeechPlayer(
          * lookahead and compare frameworks.
          */
         @Volatile internal var INITIAL_BUFFER_MS: Long = 0L
+        /** R208 experiment: let one native request stream callbacks; start on first audio chunk. */
+        @Volatile internal var STREAM_WHOLE_EXPERIMENT: Boolean = false
 
         /** Enough lookahead to hide sentence-sized neural TTS bursts on the four-core A7. */
         internal fun targetBufferMs(text: String): Long {
