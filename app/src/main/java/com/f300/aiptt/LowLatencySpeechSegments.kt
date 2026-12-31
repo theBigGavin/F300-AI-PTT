@@ -8,7 +8,7 @@ package com.f300.aiptt
 internal object LowLatencySpeechSegments {
     private const val NATURAL = "，。！？；：,.!?;:\n"
     private val atomic = Regex("[A-Za-z0-9][A-Za-z0-9._%+/:#-]*")
-    fun split(text: String, firstMax: Int = 9, nextMax: Int = 20): List<String> {
+    fun split(text: String, firstMax: Int = 14, nextMax: Int = 16): List<String> {
         val clean = text.trim()
         if (clean.isEmpty()) return emptyList()
         if (clean.length <= firstMax) return listOf(clean)
@@ -25,7 +25,9 @@ internal object LowLatencySpeechSegments {
                 if (token != null) end = if (token.first > start) token.first else token.last + 1
             }
             if (end < clean.length && end <= start + limit) {
-                val floor = start + if (out.isEmpty()) minOf(6, limit) else minOf(10, limit)
+                // Avoid tiny prosodic fragments: their fixed synthesis overhead drains the
+                // playback cushion. Keep segments near the target length; a short final tail is fine.
+                val floor = start + if (out.isEmpty()) minOf(12, limit) else minOf(12, limit)
                 for (i in end - 1 downTo floor.coerceAtMost(end - 1)) {
                     if (clean[i] in NATURAL) { end = i + 1; break }
                 }
