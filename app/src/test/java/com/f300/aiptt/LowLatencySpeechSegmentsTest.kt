@@ -19,7 +19,7 @@ class LowLatencySpeechSegmentsTest {
         assertTrue(pieces.first().length <= 16)
         assertEquals(reply.replace(" ", ""), pieces.joinToString("").replace(" ", ""))
         assertTrue(pieces.all { it.isNotBlank() })
-        assertTrue(pieces.first().endsWith("，"))
+        assertTrue(pieces.first().length <= 9)
         assertEquals(1, pieces.sumOf { Regex("0\\.4\\.2").findAll(it).count() })
         assertEquals(1, pieces.sumOf { Regex("48\\.2%").findAll(it).count() })
     }

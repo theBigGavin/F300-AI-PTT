@@ -8,7 +8,7 @@ package com.f300.aiptt
 internal object LowLatencySpeechSegments {
     private const val NATURAL = "，。！？；：,.!?;:\n"
     private val atomic = Regex("[A-Za-z0-9][A-Za-z0-9._%+/:#-]*")
-    fun split(text: String, firstMax: Int = 16, nextMax: Int = 28): List<String> {
+    fun split(text: String, firstMax: Int = 9, nextMax: Int = 20): List<String> {
         val clean = text.trim()
         if (clean.isEmpty()) return emptyList()
         if (clean.length <= firstMax) return listOf(clean)
